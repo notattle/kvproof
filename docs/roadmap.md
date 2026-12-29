@@ -12,13 +12,13 @@ The block manager inside vLLM leads, because people can use it with the engine t
 ## Next
 
 1. No slowdown with an empty cache. Requests with the same beginning that arrive together will wait for the first one, instead of reading the same text again.
-2. The block manager in vLLM on one GPU. Rattle cannot prove GPU code, so the GPU stays trusted, and the proved program decides which memory each request can use.
-3. A real transfer of saved context between two vLLM processes, with cancels and late messages.
-4. A memory limit for each user, entries that expire, and a test of what timing still tells about other users.
+2. Simple to use: one install, two arguments for `vllm serve`, and no extra server. The backend sends the user's ID with each request, so a new user needs no setup. The operator names a shared system prompt once, and all users can reuse it.
+3. The block manager in vLLM on one GPU. Rattle cannot prove GPU code, so the GPU stays trusted, and the proved program decides which memory each request can use.
+4. A real transfer of saved context between two vLLM processes, with cancels and late messages.
+5. A memory limit for each user, entries that expire, and a test of what timing still tells about other users.
 
 ## Later
 
-- A customer ID for each request, for apps that send all their customers under one key
 - In our own engine: a benchmark against vLLM, faster math, small shared pages, many requests in one step, smaller number formats and a GPU
 - Development on Macs with an Apple processor
 
