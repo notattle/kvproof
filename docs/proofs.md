@@ -2,10 +2,29 @@
 
 This page has the exact claims of NoTattle: the proved rules, what is only tested, what we trust, and what is not covered.
 
+- [The threats](#the-threats)
 - [What is proved](#what-is-proved)
 - [What is only tested](#what-is-only-tested)
 - [What we trust](#what-we-trust)
 - [What is not covered](#what-is-not-covered)
+
+## The threats
+
+Each row is a way in which data can reach the wrong user, and what the code does about it. The build proves every row for all inputs, and not only for the ones that somebody thought of testing.
+
+| What can go wrong | What NoTattle does | Rule |
+|---|---|---|
+| A request runs as the wrong user | The user comes only from the key in this request, and the whole key has to match. The server keeps no user from an earlier request. | Right user |
+| A user finds another user's context | Each saved context has an owner. A lookup compares the owner. | Isolation |
+| Two different texts are taken for the same one | A lookup compares every token of the text, and not a hash (a short number computed from it). | Exact match |
+| Two saved contexts end up in the same memory | A block of memory never belongs to more than one entry. | No sharing |
+| Bytes of an earlier user are left in memory | A deleted block is overwritten with zeros before it is used again. The working memory holds exactly the loaded context and nothing older. | Scrubbing, Exact data, Clean start |
+| A prompt is too long, and the engine answers anyway | The server refuses the prompt. It never cuts it, and the model does not run. | Clear refusals, Right answer |
+| A response has parts of another response | The response is made only from this request and from what the engine wrote for it. | Right answer |
+| A user makes a context public | No request can do that. Only the operator can, when the server starts. | No public saves |
+| Memory goes to a new request while an old one still uses it | The block manager gives a block away only if no request and no running work holds it. A cancel does not free a block that work still writes. | No early reuse |
+| A late message about old work changes new work | Each request and each piece of work gets a number that is never used again. A message with an old number changes nothing. | Late messages |
+| The reuse count tells a user what others wrote | How much is reused depends only on the prompt and on entries that this user may read. | No influence |
 
 ## What is proved
 
@@ -61,6 +80,8 @@ The proof covers every format and every model that fit the traits `Format` and `
 `respond` as a whole has no promise that it never panics, because the model and the engine can. The short function `admit`, which calls the reading functions in order, has none either: Rattle does not allow that promise for a function that works with every `Format`. The proof does show that each place where `admit` cuts a piece out of the request is inside the request.
 
 ### The block manager
+
+The block manager decides which request may use which block of cache memory while many requests run at once. It never touches the memory itself. The engine tells it what happens, and it answers with block numbers. "Work" is a step of the model or a transfer, so anything that reads or writes blocks for some time.
 
 These rules hold after every sequence of messages, of any length, because each message keeps the invariants true.
 

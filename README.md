@@ -40,8 +40,7 @@ To chat with the model or start the server, see [the server](docs/server.md).
 
 | Page | Contents |
 |---|---|
-| [What is proved, and what is not](docs/proofs.md) | Every rule and where it is in the code, and the limits of the proofs |
-| [How it works](docs/design.md) | The threats, the crates, the cache, the engine and the block manager |
+| [What is proved, and what is not](docs/proofs.md) | The threats, every rule and where it is in the code, and the limits of the proofs |
 | [The planted bugs](docs/planted-bugs.md) | Each bug, the rule that it breaks, and whether the tests catch it |
 | [Inside vLLM](docs/vllm.md) | The block manager in a widely used engine, with speeds |
 | [Roadmap](docs/roadmap.md) | What is done and what comes next |

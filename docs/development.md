@@ -64,17 +64,7 @@ docker build -t notattle . && docker run --rm notattle
 
 If every step gives the expected result, the exit status is 0. Otherwise it is not 0.
 
-1. It makes sure that the compiler is the pinned one. The image also refuses a download whose SHA-256 checksum is wrong, such as a changed model file.
-2. It searches our text for unsafe code, foreign code, axioms, unproved parts and `requires` clauses. An axiom is a statement that is assumed without a proof.
-3. It builds everything from nothing, with every proof. This includes the proofs of Rattle's own library.
-4. It makes sure that the build reported no axiom.
-5. It runs the ordinary tests, with the 100,000 random sequences of messages.
-6. It runs the demo of the cache, and then the engine with a small model. The second one stops with an error if a text or a count is not the expected one.
-7. It compares the chat model with the reference, and runs a chat with and without the cache.
-8. It starts the server and talks to it with `curl`: Ana and Ben chat, one answer is streamed, and each kind of refusal is shown.
-9. It runs vLLM with its own block manager and with ours, and compares the two.
-10. It adds an unfinished proof and then an axiom to a copy of our proofs, and makes sure that the build refuses each one.
-11. It plants 28 bugs, one at a time.
+The titles of the steps in `verify.sh` say what it checks.
 
 To run one part, name it. The parts are `proofs`, `vllm`, `bugs-cache`, `bugs-engine`, `bugs-server` and `bugs-blocks`, for example:
 
@@ -111,23 +101,25 @@ Each push to `main` runs the full verification again, unless only documents chan
 
 ## Keep the documents up to date
 
+Do not write a document about something that the code, a comment or a command already shows, such as a list of functions, files or steps. Documents are for what the code cannot say: claims and their limits, reasons, measurements, plans, and how people work together. If a comment next to the code can say it, write the comment instead.
+
 A pull request that makes a page wrong has to fix that page. Do not leave it for later.
 
 | You changed | Update |
 |---|---|
 | A contract, or what is only tested or trusted | [proofs.md](proofs.md). Update the README too if its short list changes. |
-| How a part works | [design.md](design.md) |
 | An option, a limit or an answer of the server | [server.md](server.md) |
 | A planted bug, or a test that now catches one | [planted-bugs.md](planted-bugs.md), and each count of the bugs |
 | The adapter, or a new measurement | [vllm.md](vllm.md), with the machine and the number of runs |
-| A command, a tool, a version or a crate | This page and [structure.md](structure.md) |
+| A command, a tool or a version | This page |
+| A crate | [structure.md](structure.md) |
 | Something that is finished or planned | [roadmap.md](roadmap.md) |
 | A rule for contributors | The page with the rule, and `AGENTS.md` if agents need it |
 
 - Copy numbers and results from a real run, and never guess them. If something was not measured, write that.
 - Run each command that you document.
 - Remove text that is no longer true. Do not write "new" or "now", because that gets old.
-- `verify.sh docs` finds broken links, wrong counts of the bugs, crates that no page names, pages that the README does not link, and a README that is too long. It cannot find a wrong claim, so the reviewer has to look for that.
+- `verify.sh docs` finds broken links, wrong counts of the bugs, crates that [structure.md](structure.md) does not name, pages that the README does not link, and a README that is too long. It cannot find a wrong claim, so the reviewer has to look for that.
 
 ## Rules for a change
 
@@ -150,30 +142,3 @@ The image downloads these, each with a pinned checksum. None of them is in this 
 | [vLLM](https://github.com/vllm-project/vllm), only for one test, with 151 Python packages in the versions of [`packages.txt`](../vllm_plugin/packages.txt) | Apache 2.0 for vLLM |
 
 The code in `model/` follows the file format and the steps of [llama2.c](https://github.com/karpathy/llama2.c) by Andrej Karpathy.
-
-## Files
-
-| Path | Contents |
-|---|---|
-| `cache/src/lib.rt` | The cache, its contracts and its invariants |
-| `cache/src/tests.rt` | The ordinary tests |
-| `cache/specs/Lib.antt` | The definitions that the contracts use |
-| `cache/proofs/Invariants.antt` | The loop invariants (facts that hold on each turn of a loop) |
-| `cache/proofs/Lemmas.antt` | Small facts about lists, blocks and entries |
-| `cache/proofs/Lib.antt` | The proofs that we wrote by hand. Rattle's tactic, which searches for proofs, finds the rest. |
-| `demo/` | Ana, Ben and a public entry in the cache alone |
-| `engine/` | The engine, with its contracts, definitions, proofs and tests |
-| `model/` | The Llama model and its tokenizer |
-| `story/` | The real model with and without the cache, then Ana and Ben. `sample.txt` is the text from the model's readme. |
-| `server/` | The server's proved part, with its contracts, definitions, proofs and tests |
-| `serve/` | The server program: the loop, which is only tested, and the run with `curl` |
-| `blocks/` | The block manager, with its contracts, definitions, proofs and tests. `blocks/src/slow.rt` is the slow version of the rules for the tests. |
-| `plug/` | The program that runs the block manager beside another program |
-| `vllm_plugin/` | The adapter for vLLM 0.36.0, the two test programs, and the versions of the Python packages |
-| `chat/` | A chat in the terminal, with no server |
-| `compare/` | Compares the chat model with the reference |
-| `reference/` | The reference answers, and the Python script that made them |
-| `bugs/` | The planted bugs |
-| `verify.sh` | All steps of the verification |
-| `Dockerfile`, `modal_build.py` | The same image with all downloads, for Docker and for Modal |
-| `AGENTS.md`, `.claude/skills/` | Instructions for coding agents |

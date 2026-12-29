@@ -63,7 +63,7 @@ for page in pages:
 for crate in sorted(os.path.dirname(build) for build in glob.glob("*/BUILD.bazel")):
     if crate.startswith("bazel-"):
         continue
-    for page in ("docs/structure.md", "docs/development.md"):
+    for page in ("docs/structure.md",):
         if not re.search(rf"`{crate}[`/]", text[page]):
             problems.append(f"{page} does not name the crate {crate}")
 print("\n".join(problems) or f"{len(pages)} pages: every link works, and the counts fit")

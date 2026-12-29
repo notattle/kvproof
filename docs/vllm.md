@@ -1,5 +1,17 @@
 # The block manager inside vLLM
 
+`plug` runs our block manager as a program beside vLLM 0.36.0, and `vllm_plugin/notattle_vllm.py` connects the two. It uses vLLM's own option for a different scheduler, so none of vLLM's files change:
+
+```python
+LLM(model, scheduler_cls=NoTattleScheduler, block_size=32, async_scheduling=False)
+```
+
+vLLM cannot use a block that our manager did not give it, for two reasons. vLLM's own block pool is never created, so there is no other place to get a block from. And before each step, the adapter compares the blocks that vLLM is about to use with the manager's answers, and stops with an error if they differ.
+
+The user is the request's `cache_salt`, and a request without one is refused. The adapter also refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, async scheduling, pipeline or data parallelism, cache events, images or other media, prompt embeddings, and models with anything but one kind of full attention.
+
+## Results
+
 We ran vLLM 0.36.0 on a CPU with SmolLM2-135M-Instruct, once with vLLM's own block manager and once with ours.
 
 - 32 requests of four users ran at once, at temperature 0. In 10 rounds, all answers had the same tokens with both managers.

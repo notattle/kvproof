@@ -30,7 +30,7 @@ Never run another part of `verify.sh` on the working folder than `docs`. It edit
 - Contracts that others rely on are in `src/lib.rt`. All ordinary tests are in `src/tests.rt`.
 - Split a file by topic, and not by length. Add a file before you add a crate.
 - Use whole ordinary words. A test name is a true sentence, such as `another_user_finds_nothing`.
-- Each fact has one home in `docs/`. Link to it, and do not repeat it.
+- Do not document what the code, a comment or a command already shows. Each other fact has one home in `docs/`, so link to it.
 - Do not make files that nobody asked for, such as summaries, plans or notes.
 
 ## Documents and pull requests
