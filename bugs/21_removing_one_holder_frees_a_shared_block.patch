@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -119,7 +119,7 @@
+     'each: while at < blocks.len() {
+         let block = blocks[at];
+         if block < marks.len() {
+-            marks[block] = true;
++            marks[block] = !marks[block];
+         }
+         at += 1;
+     }

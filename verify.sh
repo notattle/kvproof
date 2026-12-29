@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proves, tests and attacks the cache and the engine, and runs the model. modal_build.py runs this in a new Modal container.
+# Proves, tests and attacks the cache, the engine and the block manager, and runs the model and vLLM. modal_build.py runs this in a new Modal container.
 # It exits with 0 only if every step below gives the expected result.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -21,9 +21,10 @@ echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  /opt/rat
 
 step "2. Our text takes no shortcut"
 BUILDS=(BUILD.bazel demo/BUILD.bazel model/BUILD.bazel engine/BUILD.bazel story/BUILD.bazel compare/BUILD.bazel
-  chat/BUILD.bazel server/BUILD.bazel serve/BUILD.bazel)
+  chat/BUILD.bazel server/BUILD.bazel serve/BUILD.bazel blocks/BUILD.bazel plug/BUILD.bazel)
 OURS=("${BUILDS[@]}" src specs proofs demo/src demo/proofs model/src engine/src engine/specs engine/proofs story/src story/proofs
-  compare/src chat/src server/src server/specs server/proofs serve/src serve/proofs)
+  compare/src chat/src server/src server/specs server/proofs serve/src serve/proofs
+  blocks/src blocks/specs blocks/proofs plug/src)
 # Comments don't count. In code they start with //, in AnTT with --, and in Bazel files with #.
 text() { grep -rn '' "${OURS[@]}" | sed -E 's@^([^:]*\.rt:[0-9]+:.*)//.*@\1@; s@^([^:]*\.antt:[0-9]+:)[[:space:]]*--.*@\1@; s@^([^:]*\.bazel:[0-9]+:)#.*@\1@'; }
 BANNED='\b(unsafe|extern|asm|axioms?|Axiom|by_hand|proved|unproved|unproved_tests|proves_on_build|cc_deps|rust_deps|assume|panics_only_if|total_if)\b'
@@ -42,7 +43,7 @@ quiet "$LOG"
 echo "bazel build //... exited with $status after $(($(date +%s) - start)) seconds"
 [ "$status" = 0 ] || stop "the proved build"
 [ -x bazel-bin/demo/demo.verdict ] || stop "the cache's demo has no verdict"
-for name in story compare chat serve; do
+for name in story compare chat serve plug; do
   [ -x "bazel-bin/$name/$name.verdict" ] || stop "the program $name has no verdict"
 done
 
@@ -54,8 +55,8 @@ fi
 echo "no axiom was printed, and no list of axioms was written"
 
 step "5. The ordinary tests"
-bazel test "${BAZEL_FLAGS[@]}" --test_output=all //:kvproof_test //engine:engine_test //server:server_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
-grep -E '^(ok|FAILED|failed)|passed' "$LOG"
+bazel test "${BAZEL_FLAGS[@]}" --test_output=all //:kvproof_test //engine:engine_test //server:server_test //blocks:blocks_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
+grep -E '^(ok|FAILED|failed|100000)|passed' "$LOG"
 
 step "6. The demos: the cache alone, then the engine with the real model"
 bazel-bin/demo/demo
@@ -84,7 +85,27 @@ refused() { # NAME PATTERN
   echo "bazel build exited with $status: refused, as expected"
 }
 
-step "9. The prover refuses a hole and a new axiom"
+step "9. The block manager inside vLLM 0.36.0, compared with vLLM's own"
+RUNS=$(mktemp -d)
+# Modal adds its own Python packages to a machine through this variable. vLLM runs without them.
+unset PYTHONPATH
+export NOTATTLE_PLUG="$PWD/bazel-bin/plug/plug" PYTHONDONTWRITEBYTECODE=1
+# Two lines name a file instead of a version: vLLM, and triton, whose address is in vLLM's own list.
+for sha256 in e1e801079127b367afb9404728bc55ad78134ad55d0e1b0c463f64e72e08f083 693f657501e6d791e889d5fd880d3b84a9bf4d8f3087dbb685534bb8533361fa; do
+  pip freeze 2>/dev/null | grep -q " @ .*#sha256=$sha256$" || stop "another file of vLLM or triton"
+done
+pip freeze 2>/dev/null | grep -v ' @ ' | diff - vllm_plugin/packages.txt || stop "another version of a Python package"
+echo "vLLM $(python3 -c 'import importlib.metadata as m; print(m.version("vllm"))') and $(wc -l <vllm_plugin/packages.txt) packages, each with the version in vllm_plugin/packages.txt"
+for program in cancel compare; do
+  for which in own notattle; do
+    LD_PRELOAD=/usr/local/lib/libiomp5.so python3 "vllm_plugin/$program.py" "$which" "$RUNS/$program-$which.json" >"$LOG" 2>&1 ||
+      { tail -40 "$LOG"; stop "$program.py $which"; }
+    grep -E '^(notattle|own|  )' "$LOG" || true
+  done
+  python3 "vllm_plugin/$program.py" check "$RUNS/$program-own.json" "$RUNS/$program-notattle.json" || stop "$program.py: the runs differ"
+done
+
+step "10. The prover refuses a hole and a new axiom"
 cp proofs/Lib.antt "$LOG.lib"
 printf '\nunfinished : (n m : ℕ) → n ≡ m\nunfinished n m = ?\n' >>proofs/Lib.antt
 refused "a hole" 'hole|goal'
@@ -93,12 +114,13 @@ printf '\naxiom cheat : (n m : ℕ) → n ≡ m\n' >>proofs/Lib.antt
 refused "an axiom" 'axiom'
 cp "$LOG.lib" proofs/Lib.antt
 
-step "10. The planted bugs, one at a time"
+step "11. The planted bugs, one at a time"
 TABLE=$(mktemp)
 # SOURCE and CRATE say which crate the next bugs are in.
 SOURCE=src/lib.rt
 # A bug is refused at a goal that nothing proves, or at a step of a proof that we wrote by hand.
 # For the second kind, STEP names the step (a `let` in proofs/Lib.antt) that the bug makes false.
+# CLAUSE is a clause of an ensures, or with a step it can be the name of another goal, such as a loop's.
 plant() { # PATCH FUNCTION CLAUSE RULE [STEP]
   local tests=${CRATE}_test
   printf '\n--- %s (breaks: %s)\n' "$1" "$4"
@@ -114,13 +136,13 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP]
     line=$(grep -oE -- "--> $proofs:[0-9]+" "$LOG" | head -1 | grep -oE '[0-9]+$')
     place=$(head -n "$line" "$proofs" | awk '/^pub / { theorem = $2 } $1 == "let" { step = $2 } END { print theorem, step }')
     echo "The proof fails at: $place"
-    [[ $place =~ ^$2-returns(-[A-Za-z_-]+)?-clause-$3\ $5$ ]] || { cat "$LOG"; stop "$1 was refused at another step"; }
+    [[ $place =~ ^$2-(returns(-[A-Za-z_-]+)?-clause-)?$3\ $5$ ]] || { cat "$LOG"; stop "$1 was refused at another step"; }
   fi
 
   # A buggy crate has no proof, so only an unproved build can run the tests on it.
   # That build is evidence about the tests alone.
   tar -cf "$LOG.builds" "${BUILDS[@]}"
-  sed -i -E 's/^(    name = "(kvproof|engine|model|server)(_test)?",)$/\1\n    proved = False,/' "${BUILDS[@]}"
+  sed -i -E 's/^(    name = "(kvproof|engine|model|server|blocks)(_test)?",)$/\1\n    proved = False,/' "${BUILDS[@]}"
   local status=0 caught
   bazel test "${BAZEL_FLAGS[@]}" --test_output=all "$tests" >"$LOG" 2>&1 || status=$?
   grep -qE '[0-9]+ passed, [0-9]+ failed' "$LOG" || { cat "$LOG"; stop "the tests did not run on $1"; }
@@ -129,7 +151,7 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP]
   if [ "$status" = 0 ]; then caught="none: missed"; else caught="${caught% failed} of $(grep -c '^#\[test\]' "${SOURCE%lib.rt}tests.rt")"; fi
   tar -xf "$LOG.builds"
   git apply -R -p1 "bugs/$1.patch"
-  printf '| %-42s | refused: %-16s | %-15s |\n' "$1" "$3" "$caught" >>"$TABLE"
+  printf '| %-46s | refused: %-19s | %-15s |\n' "$1" "$3" "$caught" >>"$TABLE"
 }
 plant 1_no_owner_check             impl-Cache-find       isolation        "isolation"
 plant 2_hash_only_match            impl-Cache-find       exact            "exact match"
@@ -153,9 +175,18 @@ plant 17_server_keeps_the_last_user        admit   right_user   "right user"   w
 plant 18_server_cuts_a_long_prompt         impl-Server-M-respond right_answer "right answer" prompted
 plant 19_server_repeats_the_last_response  impl-Server-M-respond right_answer "right answer" sent
 plant 20_server_saves_for_everybody        impl-Server-M-respond right_answer "right answer" saved
+CRATE=//blocks:blocks SOURCE=blocks/src/lib.rt
+plant 21_removing_one_holder_frees_a_shared_block  mark               each-preserved      "no early reuse"         next
+plant 22_cancel_leaves_unfilled_blocks_findable    impl-Manager-begin honest              "failure is not success"
+plant 23_cancel_frees_blocks_during_a_transfer     impl-Manager-used  jobs-preserved      "no early reuse"         holds_none
+plant 24_transfer_starts_from_released_blocks      impl-Manager-begin honest              "late messages"
+plant 25_late_done_ends_newer_work                 impl-Manager-job   found               "late messages"
+plant 26_rejected_work_counts_as_filled            impl-Manager-end   invariant_of-self-3 "failure is not success" filled_before
+plant 27_same_hash_counts_as_same_text             find               right               "right content"
+plant 28_lookup_drops_the_user                     find               right               "same user"
 
 step "Result"
-echo "| Planted bug                                | Proved build              | Tests that fail |"
-echo "|--------------------------------------------|---------------------------|-----------------|"
+echo "| Planted bug                                    | Proved build                 | Tests that fail |"
+echo "|------------------------------------------------|------------------------------|-----------------|"
 cat "$TABLE"
 echo "verify: all steps gave the expected result"

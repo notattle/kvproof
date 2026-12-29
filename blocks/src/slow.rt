@@ -1,0 +1,272 @@
+//! A second, slow version of the rules, for the tests only. It shares no code with the manager.
+//!
+//! It keeps a list of holders for each block, and the state of each single token of each request.
+
+#![dialect(Rust)]
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Token {
+    Waiting,
+    /// The ticket of the work that writes it.
+    Writing(u64),
+    Written,
+}
+
+pub struct Place {
+    /// Tickets of requests and of work.
+    pub holders: Vec<u64>,
+    /// The whole text up to the end of this block, once all of it is written.
+    pub text: Option<Vec<u32>>,
+    /// `None` is everybody.
+    pub reader: Option<Vec<u8>>,
+}
+
+pub struct Person {
+    pub ticket: u64,
+    pub user: Vec<u8>,
+    pub public: usize,
+    pub text: Vec<u32>,
+    pub places: Vec<usize>,
+    pub tokens: Vec<Token>,
+    pub spoiled: bool,
+}
+
+pub struct Task {
+    pub ticket: u64,
+    pub person: u64,
+    pub places: Vec<usize>,
+}
+
+pub struct Slow {
+    pub size: usize,
+    pub places: Vec<Place>,
+    pub persons: Vec<Person>,
+    pub tasks: Vec<Task>,
+    pub tickets: u64,
+}
+
+#[partial]
+#[unconfined]
+fn may_read(place: &Place, user: &[u8]) -> bool {
+    match &place.reader {
+        None => true,
+        Some(reader) => reader.as_slice() == user,
+    }
+}
+
+impl Slow {
+    #[partial]
+    #[unconfined]
+    pub fn new(count: usize, size: usize) -> Slow {
+        let mut places = Vec::new();
+        for _ in 0..count {
+            places.push(Place { holders: Vec::new(), text: None, reader: Some(Vec::new()) });
+        }
+        Slow { size, places, persons: Vec::new(), tasks: Vec::new(), tickets: 0 }
+    }
+
+    #[partial]
+    #[unconfined]
+    pub fn holds(&self, place: usize, user: &[u8], text: &[u32]) -> bool {
+        let place = &self.places[place];
+        may_read(place, user) && match &place.text {
+            None => false,
+            Some(own) => own.as_slice() == text,
+        }
+    }
+
+    /// How many blocks from the start of this text are there for this user.
+    #[partial]
+    #[unconfined]
+    pub fn matching(&self, user: &[u8], text: &[u32], most: usize) -> usize {
+        let mut count = 0;
+        while count < most && (count + 1) * self.size <= text.len() {
+            let start = &text[..(count + 1) * self.size];
+            let mut there = false;
+            for place in 0..self.places.len() {
+                if self.holds(place, user, start) {
+                    there = true;
+                }
+            }
+            if !there {
+                break;
+            }
+            count += 1;
+        }
+        count
+    }
+
+    #[partial]
+    #[unconfined]
+    pub fn idle(&self) -> usize {
+        let mut count = 0;
+        for place in &self.places {
+            if place.holders.is_empty() {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[partial]
+    #[unconfined]
+    pub fn person(&self, ticket: u64) -> Option<usize> {
+        for at in 0..self.persons.len() {
+            if self.persons[at].ticket == ticket {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    #[partial]
+    #[unconfined]
+    pub fn task(&self, ticket: u64) -> Option<usize> {
+        for at in 0..self.tasks.len() {
+            if self.tasks[at].ticket == ticket {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    #[partial]
+    #[unconfined]
+    fn next_ticket(&mut self) -> u64 {
+        self.tickets += 1;
+        self.tickets
+    }
+
+    /// The manager gave these blocks to a new request.
+    #[partial]
+    #[unconfined]
+    pub fn start(&mut self, user: &[u8], public: usize, text: &[u32], places: &[usize]) -> u64 {
+        let ticket = self.next_ticket();
+        for &place in places {
+            self.places[place].holders.push(ticket);
+        }
+        self.persons.push(Person {
+            ticket,
+            user: user.to_vec(),
+            public,
+            text: text.to_vec(),
+            places: places.to_vec(),
+            tokens: vec![Token::Written; places.len() * self.size],
+            spoiled: false,
+        });
+        ticket
+    }
+
+    #[partial]
+    #[unconfined]
+    pub fn give(&mut self, person: usize, places: &[usize]) {
+        for &place in places {
+            let person = &mut self.persons[person];
+            let end = (person.places.len() + 1) * self.size;
+            person.places.push(place);
+            for _ in 0..self.size {
+                person.tokens.push(Token::Waiting);
+            }
+            let reader = if end <= person.public { None } else { Some(person.user.to_vec()) };
+            self.places[place] = Place { holders: vec![person.ticket], text: None, reader };
+        }
+    }
+
+    /// Whether work up to `to` may start: `None` is no.
+    #[partial]
+    #[unconfined]
+    pub fn begin(&mut self, person: usize, to: usize) -> Option<u64> {
+        let tokens = self.persons[person].tokens.to_vec();
+        if self.persons[person].spoiled || to > tokens.len() {
+            return None;
+        }
+        for at in to..tokens.len() {
+            if tokens[at] != Token::Waiting {
+                return None;
+            }
+        }
+        let ticket = self.next_ticket();
+        for at in 0..to {
+            if tokens[at] == Token::Waiting {
+                self.persons[person].tokens[at] = Token::Writing(ticket);
+            }
+        }
+        let places = self.persons[person].places.to_vec();
+        for &place in &places {
+            self.places[place].holders.push(ticket);
+        }
+        self.tasks.push(Task { ticket, person: self.persons[person].ticket, places });
+        Some(ticket)
+    }
+
+    #[partial]
+    #[unconfined]
+    pub fn end(&mut self, task: usize, well: bool) {
+        let task = self.tasks.remove(task);
+        for &place in &task.places {
+            self.places[place].holders.retain(|&holder| holder != task.ticket);
+        }
+        let Some(at) = self.person(task.person) else {
+            return;
+        };
+        // The tokens that this work wrote, and whether all tokens before them are written.
+        let mut wrote = false;
+        let mut end = 0;
+        let mut good = well && !self.persons[at].spoiled;
+        for token in 0..self.persons[at].tokens.len() {
+            if self.persons[at].tokens[token] == Token::Writing(task.ticket) {
+                wrote = true;
+                end = token + 1;
+            }
+        }
+        for token in 0..end {
+            match self.persons[at].tokens[token] {
+                Token::Written => {}
+                Token::Writing(by) => if by != task.ticket { good = false; },
+                Token::Waiting => good = false,
+            }
+        }
+        if !wrote {
+            return;
+        }
+        if !good || end > self.persons[at].text.len() {
+            self.persons[at].spoiled = true;
+            return;
+        }
+        for token in 0..end {
+            self.persons[at].tokens[token] = Token::Written;
+        }
+        for place in 0..self.persons[at].places.len() {
+            let stop = (place + 1) * self.size;
+            let mut whole = true;
+            for token in stop - self.size..stop {
+                if self.persons[at].tokens[token] != Token::Written {
+                    whole = false;
+                }
+            }
+            if whole {
+                let text = self.persons[at].text[..stop].to_vec();
+                self.places[self.persons[at].places[place]].text = Some(text);
+            }
+        }
+    }
+
+    #[partial]
+    #[unconfined]
+    pub fn stop(&mut self, person: usize) {
+        let person = self.persons.remove(person);
+        for place in &mut self.places {
+            place.holders.retain(|&holder| holder != person.ticket);
+        }
+    }
+
+    #[partial]
+    #[unconfined]
+    pub fn clear(&mut self) {
+        for place in &mut self.places {
+            if place.holders.is_empty() {
+                place.text = None;
+            }
+        }
+    }
+}

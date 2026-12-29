@@ -1,0 +1,774 @@
+//! Decides which request may use which block of cache memory.
+//!
+//! It never touches the memory itself. An engine tells it what happens, and it answers with block numbers.
+//!
+//! Each `ensures` is a promise that the build proves for every input. The words that the promises use
+//! are in specs/Lib.antt.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from native.List use get_elem?, get_or, set };
+
+pub mod read;
+
+#[cfg(test)]
+mod slow;
+#[cfg(test)]
+mod tests;
+
+/// What we know about one block of the engine's memory.
+///
+/// `user`, `writer` and `place` say who got the block last: the user, the ticket of the request, and
+/// the place of the block in that request. If the block is filled, it holds exactly `tokens`.
+#[derive(Drop)]
+struct Block {
+    public: bool,
+    user: Vec<u8>,
+    writer: u64,
+    place: usize,
+    filled: bool,
+    tokens: Vec<u32>,
+    last: u64,
+}
+
+/// A running request. Its first `public` blocks are for everybody.
+///
+/// Work was started that writes its first `asked` tokens, and the first `done` are written.
+#[derive(Drop)]
+struct Request {
+    ticket: u64,
+    user: Vec<u8>,
+    public: usize,
+    tokens: Vec<u32>,
+    blocks: Vec<usize>,
+    asked: usize,
+    done: usize,
+    broken: bool,
+}
+
+/// Work that reads the blocks of a request, and writes its tokens `from..to`: a step of the model, or
+/// a transfer. It can still run after its request stopped.
+#[derive(Drop)]
+struct Job {
+    ticket: u64,
+    request: u64,
+    user: Vec<u8>,
+    blocks: Vec<usize>,
+    from: usize,
+    to: usize,
+}
+
+#[derive(Drop)]
+pub struct Started {
+    pub ticket: u64,
+    pub blocks: Vec<usize>,
+}
+
+#[derive(Drop)]
+pub enum Grown {
+    Given(Vec<usize>),
+    Full,
+    Unknown,
+}
+
+#[derive(Drop)]
+pub enum Begun {
+    Work(u64),
+    Refused,
+    Unknown,
+}
+
+/// The fields are private, so other crates can use only the functions below.
+///
+/// Each `ghost` line is an invariant: every function that changes a manager has to keep it true. So it
+/// is true after every sequence of calls, of any length.
+///
+/// - `ok`: each block of a request holds the right text, or is unfilled and the request's own.
+/// - `same_user`: all users of a block that isn't public are the same user.
+/// - `one_writer`: while work writes a block, nobody can find it, and no other request holds it.
+#[derive(Drop)]
+pub struct Manager {
+    size: usize,
+    blocks: Vec<Block>,
+    requests: Vec<Request>,
+    jobs: Vec<Job>,
+    next: u64,
+    clock: u64,
+    ghost sized: { 1 ≤ size },
+    ghost ok: { specs.Ok size blocks requests jobs next },
+    ghost same_user: { specs.SameUser blocks requests jobs },
+    ghost one_writer: { specs.OneWriter size blocks requests jobs },
+}
+
+fn can_use(user: &[u8], block: &Block) -> bool
+    ensures { result ≡ true ↔ specs.CanUse user.now block.now }
+{
+    block.public || block.user.as_slice() == user
+}
+
+/// Marks each of these blocks as used.
+fn mark(marks: &mut Vec<bool>, blocks: &[usize])
+    ensures length { length marks.new ≡ length marks.old }
+    ensures marked {
+        (b : ℕ) → b < length marks.old
+        → get_or marks.new b false ≡ (get_or marks.old b false || specs.has b blocks.now)
+    }
+{
+    let mut at = 0;
+    'each: while at < blocks.len() {
+        let block = blocks[at];
+        if block < marks.len() {
+            marks[block] = true;
+        }
+        at += 1;
+    }
+}
+
+/// How many blocks have no mark.
+fn count_idle(marks: &[bool]) -> usize
+    ensures { result ≡ specs.unmarked (length marks.now) marks.now }
+{
+    let mut idle = 0;
+    let mut at = 0;
+    'each: while at < marks.len() {
+        if !marks[at] {
+            idle += 1;
+        }
+        at += 1;
+    }
+    idle
+}
+
+/// Whether `one` is a better block to give away than `other`: an empty one, then the oldest.
+fn goes_first(one: &Block, other: &Block) -> bool {
+    if one.filled != other.filled {
+        return other.filled;
+    }
+    if one.last != other.last {
+        return one.last < other.last;
+    }
+    one.place > other.place
+}
+
+/// A block without a mark. It returns `None` only if each block has one.
+fn pick(blocks: &[Block], marks: &[bool]) -> Option<usize>
+    ensures unused { (b : ℕ) → result ≡ Some b → (b < length blocks.now) × (b < length marks.now) × (get_or marks.now b false ≡ false) }
+    ensures none { result ≡ None → (b : ℕ) → b < length blocks.now → b < length marks.now → get_or marks.now b false ≡ true }
+{
+    let mut best = None;
+    let mut at = 0;
+    'each: while at < blocks.len() && at < marks.len() {
+        if !marks[at] {
+            best = match best {
+                None => Some(at),
+                Some(old) => if goes_first(&blocks[at], &blocks[old]) { Some(at) } else { Some(old) },
+            };
+        }
+        at += 1;
+    }
+    best
+}
+
+/// This many different blocks without a mark.
+///
+/// - `count`: they are as many as asked for.
+/// - `unused`: each is a block without a mark.
+/// - `apart`: no block is there twice.
+/// - `none`: it returns `None` only if there are fewer blocks without a mark.
+fn choose(blocks: &[Block], marks: &mut Vec<bool>, count: usize) -> Option<Vec<usize>>
+    ensures count { (chosen : _) → result ≡ Some chosen → length chosen ≡ count }
+    ensures unused {
+        (chosen : _) → result ≡ Some chosen → (k b : ℕ) → get_elem? chosen k ≡ Some b
+        → (b < length blocks.now) × (get_or marks.old b false ≡ false)
+    }
+    ensures apart {
+        (chosen : _) → result ≡ Some chosen → (k k2 b : ℕ) → get_elem? chosen k ≡ Some b → get_elem? chosen k2 ≡ Some b → k ≡ k2
+    }
+    ensures none {
+        result ≡ None → length marks.old ≡ length blocks.now → specs.unmarked (length marks.old) marks.old < count
+    }
+{
+    let mut chosen = Vec::new();
+    'each: while chosen.len() < count {
+        match pick(blocks, marks) {
+            Some(block) => {
+                marks[block] = true;
+                chosen.push(block);
+            }
+            None => return None,
+        }
+    }
+    Some(chosen)
+}
+
+/// Writes into the blocks that they now belong to this request, from its place `first` on.
+fn hand_out(blocks: &mut Vec<Block>, request: &Request, chosen: &[usize], clock: u64)
+    ensures {
+        ((k b : ℕ) → get_elem? chosen.now k ≡ Some b → b < length blocks.old)
+        → blocks.new ≡ specs.handed request.now clock (length request.now.blocks) chosen.now blocks.old
+    }
+{
+    let first = request.blocks.len();
+    let mut at = 0;
+    'give: while at < chosen.len() {
+        let block = chosen[at];
+        if block < blocks.len() {
+            let place = first + at;
+            blocks[block] = Block {
+                public: place < request.public,
+                user: request.user.to_vec(),
+                writer: request.ticket,
+                place,
+                filled: false,
+                tokens: Vec::new(),
+                last: clock,
+            };
+        }
+        at += 1;
+    }
+}
+
+/// Records that a request's tokens up to `to` are written.
+///
+/// - `length`: no block is added.
+/// - `filled`: each block that this completes is filled with the text of the request up to its end.
+/// - `others`: no other block changes.
+fn fill(blocks: &mut Vec<Block>, request: &Request, to: usize, size: usize, clock: u64)
+    ensures length { length blocks.new ≡ length blocks.old }
+    ensures filled {
+        ((k k2 b : ℕ) → get_elem? request.now.blocks k ≡ Some b → get_elem? request.now.blocks k2 ≡ Some b
+          → request.now.done < (k + 1) * size → request.now.done < (k2 + 1) * size → k ≡ k2)
+        → (k b : ℕ) → get_elem? request.now.blocks k ≡ Some b → b < length blocks.old
+        → request.now.done < (k + 1) * size → (k + 1) * size ≤ to → to ≤ length request.now.tokens
+        → get_elem? blocks.new b ≡ Some (specs.made request.now k true (take ((k + 1) * size) request.now.tokens) clock)
+    }
+    ensures others {
+        (b : ℕ) → ((k : ℕ) → get_elem? request.now.blocks k ≡ Some b → request.now.done < (k + 1) * size → to < (k + 1) * size)
+        → get_elem? blocks.new b ≡ get_elem? blocks.old b
+    }
+{
+    let mut place = 0;
+    let mut end = 0;
+    'each: while place < request.blocks.len() && end <= to && to - end >= size && to <= request.tokens.len() {
+        end += size;
+        if end > request.done {
+            let block = request.blocks[place];
+            if block < blocks.len() {
+                blocks[block] = Block {
+                    public: place < request.public,
+                    user: request.user.to_vec(),
+                    writer: request.ticket,
+                    place,
+                    filled: true,
+                    tokens: request.tokens[..end].to_vec(),
+                    last: clock,
+                };
+            }
+        }
+        place += 1;
+    }
+}
+
+/// A filled block that `user` may read, with exactly these tokens from the start of a text.
+///
+/// - `right`: the block that it finds is filled, for this user or for everybody, with these tokens.
+/// - `useful`: if there is such a block, it doesn't return `None`.
+fn find(blocks: &[Block], user: &[u8], tokens: &[u32]) -> Option<usize>
+    ensures right {
+        (b : ℕ) → result ≡ Some b
+        → (block : _) × (get_elem? blocks.now b ≡ Some block) × (block.filled ≡ true) × specs.CanUse user.now block
+          × (block.tokens ≡ tokens.now)
+    }
+    ensures useful {
+        (b : ℕ) (block : _) → get_elem? blocks.now b ≡ Some block → block.filled ≡ true → specs.CanUse user.now block
+        → block.tokens ≡ tokens.now → result ≢ None
+    }
+{
+    let mut at = 0;
+    'scan: while at < blocks.len() {
+        let block = &blocks[at];
+        if block.filled && can_use(user, block) && block.tokens.as_slice() == tokens {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+impl Manager {
+    /// A manager for `count` blocks of `size` tokens each. `size` can't be 0.
+    pub fn new(count: usize, size: usize) -> Option<Manager>
+        ensures empty {
+            (manager : _) → result ≡ Some manager
+            → (length manager.blocks ≡ count) × (manager.size ≡ size) × (manager.requests ≡ []) × (manager.jobs ≡ [])
+        }
+        ensures nothing_filled {
+            (manager : _) (b : ℕ) (block : _) → result ≡ Some manager → get_elem? manager.blocks b ≡ Some block
+            → block.filled ≡ false
+        }
+    {
+        if size == 0 {
+            return None;
+        }
+        let mut blocks = Vec::new();
+        'make: while blocks.len() < count {
+            blocks.push(Block {
+                public: false,
+                user: Vec::new(),
+                writer: 0,
+                place: 0,
+                filled: false,
+                tokens: Vec::new(),
+                last: 0,
+            });
+        }
+        Some(Manager { size, blocks, requests: Vec::new(), jobs: Vec::new(), next: 1, clock: 0 })
+    }
+
+    /// The blocks that a request with this text can reuse, at most `most` of them.
+    ///
+    /// - `right`: the block at place `k` is filled, for this user or for everybody, with exactly the
+    ///   first `k + 1` blocks of this text.
+    /// - `fits`: they are at most `most`, and not longer than the text.
+    /// - `longest`: if it could be one more, no block with that text is there for this user.
+    pub fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
+        ensures right {
+            (k b : ℕ) → get_elem? result k ≡ Some b
+            → (block : _) × (get_elem? self.now.blocks b ≡ Some block)
+              × specs.Right user.now tokens.now ((k + 1) * self.now.size) block
+        }
+        ensures fits { (length result ≤ most) × (length result * self.now.size ≤ length tokens.now) }
+        ensures longest {
+            length result < most → (length result + 1) * self.now.size ≤ length tokens.now
+            → (b : ℕ) (block : _) → get_elem? self.now.blocks b ≡ Some block
+            → specs.Right user.now tokens.now ((length result + 1) * self.now.size) block → ⊥
+        }
+    {
+        let mut found = Vec::new();
+        let mut end = 0;
+        'grow: while found.len() < most && end <= tokens.len() && tokens.len() - end >= self.size {
+            let next = end + self.size;
+            match find(&self.blocks, user, &tokens[..next]) {
+                Some(block) => found.push(block),
+                None => return found,
+            }
+            end = next;
+        }
+        found
+    }
+
+    /// The place of the request with this ticket.
+    fn request(&self, ticket: u64) -> Option<usize>
+        ensures place { (i : ℕ) → result ≡ Some i → i < length self.now.requests }
+        ensures found {
+            (i : ℕ) → result ≡ Some i
+            → (request : _) × (get_elem? self.now.requests i ≡ Some request) × (request.ticket ≡ ticket)
+        }
+        ensures none {
+            result ≡ None → (i : ℕ) (request : _) → get_elem? self.now.requests i ≡ Some request → request.ticket ≢ ticket
+        }
+    {
+        let mut at = 0;
+        'scan: while at < self.requests.len() {
+            if self.requests[at].ticket == ticket {
+                return Some(at);
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// The place of the work with this ticket.
+    fn job(&self, ticket: u64) -> Option<usize>
+        ensures place { (i : ℕ) → result ≡ Some i → i < length self.now.jobs }
+        ensures found {
+            (i : ℕ) → result ≡ Some i
+            → (job : _) × (get_elem? self.now.jobs i ≡ Some job) × (job.ticket ≡ ticket)
+        }
+        ensures none {
+            result ≡ None → (i : ℕ) (job : _) → get_elem? self.now.jobs i ≡ Some job → job.ticket ≢ ticket
+        }
+    {
+        let mut at = 0;
+        'scan: while at < self.jobs.len() {
+            if self.jobs[at].ticket == ticket {
+                return Some(at);
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// A mark for each block that a request or a job uses.
+    fn used(&self) -> Vec<bool>
+        ensures length { length result ≡ length self.now.blocks }
+        ensures exact {
+            (b : ℕ) → b < length self.now.blocks → get_or result b false ≡ specs.in_use b self.now.requests self.now.jobs
+        }
+    {
+        let mut marks = vec![false; self.blocks.len()];
+        let mut at = 0;
+        'requests: while at < self.requests.len() {
+            mark(&mut marks, &self.requests[at].blocks);
+            at += 1;
+        }
+        let mut at = 0;
+        'jobs: while at < self.jobs.len() {
+            mark(&mut marks, &self.jobs[at].blocks);
+            at += 1;
+        }
+        marks
+    }
+
+    /// How many blocks no request and no job uses.
+    pub fn idle(&self) -> usize
+        ensures { result ≡ specs.idle (length self.now.blocks) self.now.requests self.now.jobs }
+    {
+        count_idle(&self.used())
+    }
+
+    /// Starts a request, and gives it the blocks that it can reuse. The first `public` tokens are for everybody.
+    ///
+    /// - `right`: each block that it gives is filled, for this user or for everybody, with exactly this
+    ///   text from its start.
+    /// - `longest`: if it could be one more block, no block with that text is there for this user.
+    /// - `new_ticket`: the ticket is one that no request and no job had before.
+    /// - `honest`: the request is the only change. Of its blocks, only those that lie whole in the first
+    ///   `public` tokens are for everybody.
+    /// - `unchanged`: after `None`, nothing changed. That happens only when no ticket is left.
+    pub fn start(&mut self, user: Vec<u8>, public: usize, tokens: Vec<u32>, most: usize) -> Option<Started>
+        ensures right {
+            (started : _) → result ≡ Some started → (k b : ℕ) → get_elem? started.blocks k ≡ Some b
+            → (block : _) × (get_elem? self.old.blocks b ≡ Some block)
+              × specs.Right user tokens ((k + 1) * self.old.size) block
+        }
+        ensures longest {
+            (started : _) → result ≡ Some started → length started.blocks < most
+            → (length started.blocks + 1) * self.old.size ≤ length tokens
+            → (b : ℕ) (block : _) → get_elem? self.old.blocks b ≡ Some block
+            → specs.Right user tokens ((length started.blocks + 1) * self.old.size) block → ⊥
+        }
+        ensures new_ticket {
+            (started : _) → result ≡ Some started → (started.ticket ≡ self.old.next) × (self.new.next ≡ self.old.next + 1)
+        }
+        ensures honest {
+            (started : _) → result ≡ Some started
+            → (self.new.blocks ≡ self.old.blocks) × (self.new.jobs ≡ self.old.jobs) × (self.new.size ≡ self.old.size)
+              × (request : _) × (self.new.requests ≡ self.old.requests ++ [ request ])
+              × (request.ticket ≡ started.ticket) × (request.user ≡ user) × (request.tokens ≡ tokens)
+              × (request.blocks ≡ started.blocks) × (request.public ≡ public / self.old.size)
+              × (request.asked ≡ length started.blocks * self.old.size) × (request.done ≡ request.asked)
+              × (request.broken ≡ false)
+        }
+        ensures unchanged { result ≡ None → (self.new ≡ self.old) × (self.old.next ≡ 18446744073709551615) }
+    {
+        if self.next == u64::MAX {
+            return None;
+        }
+        let ticket = self.next;
+        let blocks = self.look(&user, &tokens, most);
+        let done = blocks.len() * self.size;
+        let given = blocks.to_vec();
+        let public = public / self.size;
+        self.next += 1;
+        self.requests.push(Request { ticket, user, public, tokens, blocks, asked: done, done, broken: false });
+        Some(Started { ticket, blocks: given })
+    }
+
+    /// Gives a request `count` more blocks to write, if `reserve` more stay idle.
+    ///
+    /// - `unused`: no request and no job used any of these blocks.
+    /// - `apart`: no block is there twice.
+    /// - `count`: they are as many as asked for.
+    /// - `honest`: the request gets the blocks, they are empty now, and nothing else changes.
+    /// - `full`: it returns `Full` only when fewer than `count + reserve` blocks are idle.
+    /// - `late`: it returns `Unknown` exactly when no running request has this ticket.
+    /// - `unchanged`: after `Full` or `Unknown`, nothing changed.
+    pub fn grow(&mut self, ticket: u64, count: usize, reserve: usize) -> Grown
+        ensures unused {
+            (given : _) → result ≡ types.Given given → (k b : ℕ) → get_elem? given k ≡ Some b
+            → (b < length self.old.blocks) × (specs.in_use b self.old.requests self.old.jobs ≡ false)
+        }
+        ensures apart {
+            (given : _) → result ≡ types.Given given
+            → (k k2 b : ℕ) → get_elem? given k ≡ Some b → get_elem? given k2 ≡ Some b → k ≡ k2
+        }
+        ensures count { (given : _) → result ≡ types.Given given → length given ≡ count }
+        ensures honest {
+            (given : _) → result ≡ types.Given given
+            → (i : ℕ) × (request : _) × (get_elem? self.old.requests i ≡ Some request) × (request.ticket ≡ ticket)
+              × (self.new.requests ≡ set self.old.requests i (specs.with_blocks request given))
+              × (self.new.blocks ≡ specs.handed request self.old.clock (length request.blocks) given self.old.blocks)
+              × (self.new.jobs ≡ self.old.jobs) × (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size)
+        }
+        ensures full {
+            result ≡ types.Full → specs.idle (length self.old.blocks) self.old.requests self.old.jobs < count + reserve
+        }
+        ensures late {
+            result ≡ types.Unknown
+            → (i : ℕ) (request : _) → get_elem? self.old.requests i ≡ Some request → request.ticket ≢ ticket
+        }
+        ensures unchanged { ((given : _) → result ≢ types.Given given) → self.new ≡ self.old }
+    {
+        let Some(at) = self.request(ticket) else {
+            return Grown::Unknown;
+        };
+        let mut marks = self.used();
+        let idle = count_idle(&marks);
+        if idle < count || idle - count < reserve {
+            return Grown::Full;
+        }
+        let Some(chosen) = choose(&self.blocks, &mut marks, count) else {
+            return Grown::Full;
+        };
+        hand_out(&mut self.blocks, &self.requests[at], &chosen, self.clock);
+        self.requests[at].blocks.extend_from_slice(&chosen);
+        Grown::Given(chosen)
+    }
+
+    /// Adds tokens to the text of a request.
+    ///
+    /// - `honest`: they come after the tokens that it has, and nothing else changes.
+    /// - `late`: it returns `false` only when no running request has this ticket, and then nothing changes.
+    /// - `steady`: the next ticket doesn't change, so no ticket is used twice.
+    pub fn text(&mut self, ticket: u64, tokens: &[u32]) -> bool
+        ensures steady { (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) }
+        ensures honest {
+            result ≡ true
+            → (i : ℕ) × (request : _) × (get_elem? self.old.requests i ≡ Some request) × (request.ticket ≡ ticket)
+              × (self.new.requests ≡ set self.old.requests i (specs.with_tokens request tokens.now))
+              × (self.new.blocks ≡ self.old.blocks) × (self.new.jobs ≡ self.old.jobs)
+        }
+        ensures late {
+            result ≡ false
+            → (self.new ≡ self.old)
+              × ((i : ℕ) (request : _) → get_elem? self.old.requests i ≡ Some request → request.ticket ≢ ticket)
+        }
+    {
+        let Some(at) = self.request(ticket) else {
+            return false;
+        };
+        self.requests[at].tokens.extend_from_slice(tokens);
+        true
+    }
+
+    /// Starts work that uses the blocks of a request, and writes its tokens up to `to`.
+    ///
+    /// - `honest`: the work holds all blocks of the request, starts where the last work stopped, and
+    ///   writes only inside these blocks. The request remembers `to`, and nothing else changes.
+    /// - `new_ticket`: the ticket of the work is one that no request and no work had before.
+    /// - `late`: it returns `Unknown` only when no running request has this ticket.
+    /// - `unchanged`: after `Refused` or `Unknown`, nothing changed.
+    pub fn begin(&mut self, ticket: u64, to: usize) -> Begun
+        ensures honest {
+            (ticket2 : _) → result ≡ types.Work ticket2
+            → (i : ℕ) × (request : _) × (job : _) × (get_elem? self.old.requests i ≡ Some request)
+              × (request.ticket ≡ ticket) × (request.broken ≡ false)
+              × (self.new.requests ≡ set self.old.requests i (specs.with_asked request to))
+              × (self.new.jobs ≡ self.old.jobs ++ [ job ]) × (self.new.blocks ≡ self.old.blocks)
+              × (job.ticket ≡ ticket2) × (job.request ≡ ticket) × (job.user ≡ request.user) × (job.blocks ≡ request.blocks)
+              × (job.from ≡ request.asked) × (job.to ≡ to) × (to ≤ length request.blocks * self.old.size)
+              × (self.new.size ≡ self.old.size)
+        }
+        ensures new_ticket {
+            (ticket2 : _) → result ≡ types.Work ticket2 → (ticket2 ≡ self.old.next) × (self.new.next ≡ self.old.next + 1)
+        }
+        ensures late {
+            result ≡ types.Unknown
+            → (i : ℕ) (request : _) → get_elem? self.old.requests i ≡ Some request → request.ticket ≢ ticket
+        }
+        ensures unchanged { ((ticket2 : _) → result ≢ types.Work ticket2) → self.new ≡ self.old }
+    {
+        let Some(at) = self.request(ticket) else {
+            return Begun::Unknown;
+        };
+        let request = &self.requests[at];
+        let Some(room) = request.blocks.len().checked_mul(self.size) else {
+            return Begun::Refused;
+        };
+        if request.broken || to < request.asked || to > room || self.next == u64::MAX {
+            return Begun::Refused;
+        }
+        let job = Job {
+            ticket: self.next,
+            request: ticket,
+            user: request.user.to_vec(),
+            blocks: request.blocks.to_vec(),
+            from: request.asked,
+            to,
+        };
+        let begun = self.next;
+        self.next += 1;
+        self.requests[at].asked = to;
+        self.jobs.push(job);
+        Begun::Work(begun)
+    }
+
+    /// Ends work. Only if it went well, the blocks that it completed count as filled.
+    ///
+    /// - `released`: the work is gone, and all other work is still there.
+    /// - `only_right`: a block that is filled now was filled before with the same text, or this work went
+    ///   well, its request still runs and isn't broken, and the block holds the text of that request.
+    /// - `failure`: if the work failed or its request stopped, no block changes.
+    /// - `kept`: no request goes, and each keeps its ticket, its user and its blocks.
+    /// - `useful`: if the work went well, came right after the blocks that are done, and no other work still
+    ///   writes before its end, then each block that it completed can be found.
+    /// - `late`: it returns `false` only when no running work has this ticket, and then nothing changes.
+    /// - `steady`: the next ticket doesn't change, so no ticket is used twice.
+    pub fn end(&mut self, ticket: u64, well: bool) -> bool
+        ensures steady { (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) }
+        ensures useful {
+            result ≡ true → well ≡ true
+            → (i : ℕ) × (job : _) × (get_elem? self.old.jobs i ≡ Some job) × (job.ticket ≡ ticket)
+              × ((j : ℕ) (request : _) → get_elem? self.old.requests j ≡ Some request → request.ticket ≡ job.request
+                → request.broken ≡ false → job.from ≡ request.done → job.from < job.to → job.to ≤ request.asked
+                → job.to ≤ length request.tokens
+                → ((i2 : ℕ) (other : _) → get_elem? self.new.jobs i2 ≡ Some other → other.request ≡ job.request
+                  → other.from < other.to → job.to ≤ other.from)
+                → (k b : ℕ) → get_elem? request.blocks k ≡ Some b → (k + 1) * self.old.size ≤ job.to
+                → (block : _) × (get_elem? self.new.blocks b ≡ Some block)
+                  × specs.Right request.user request.tokens ((k + 1) * self.old.size) block)
+        }
+        ensures released {
+            result ≡ true
+            → (i : ℕ) × (job : _) × (get_elem? self.old.jobs i ≡ Some job) × (job.ticket ≡ ticket)
+              × (self.new.jobs ≡ take i self.old.jobs ++ drop (i + 1) self.old.jobs)
+        }
+        ensures only_right {
+            (b : ℕ) (block : _) → get_elem? self.new.blocks b ≡ Some block → block.filled ≡ true
+            → (get_elem? self.old.blocks b ≡ Some block)
+              ⊎ ((well ≡ true) × (i j k : ℕ) × (job : _) × (request : _)
+                × (get_elem? self.old.jobs i ≡ Some job) × (job.ticket ≡ ticket)
+                × (get_elem? self.old.requests j ≡ Some request) × (request.ticket ≡ job.request) × (request.broken ≡ false)
+                × (get_elem? request.blocks k ≡ Some b) × ((k + 1) * self.old.size ≤ job.to)
+                × (block ≡ specs.made request k true (take ((k + 1) * self.old.size) request.tokens) block.last))
+        }
+        ensures failure {
+            (well ≡ false)
+              ⊎ ((i j : ℕ) (job : _) (request : _) → get_elem? self.old.jobs i ≡ Some job → job.ticket ≡ ticket
+                → get_elem? self.old.requests j ≡ Some request → request.ticket ≢ job.request)
+            → self.new.blocks ≡ self.old.blocks
+        }
+        ensures kept {
+            (length self.new.requests ≡ length self.old.requests)
+            × ((i : ℕ) (request : _) → get_elem? self.old.requests i ≡ Some request
+              → (after : _) × (get_elem? self.new.requests i ≡ Some after) × (after.ticket ≡ request.ticket)
+                × (after.user ≡ request.user) × (after.blocks ≡ request.blocks) × (after.tokens ≡ request.tokens))
+        }
+        ensures late {
+            result ≡ false
+            → (self.new ≡ self.old) × ((i : ℕ) (job : _) → get_elem? self.old.jobs i ≡ Some job → job.ticket ≢ ticket)
+        }
+    {
+        let Some(at) = self.job(ticket) else {
+            return false;
+        };
+        let job = self.jobs.remove(at);
+        if job.from >= job.to {
+            return true;
+        }
+        let Some(of) = self.request(job.request) else {
+            return true;
+        };
+        let request = &self.requests[of];
+        let whole = well && !request.broken && job.from == request.done && job.to <= request.asked
+            && job.to <= request.tokens.len() && self.none_before(job.request, job.to);
+        if whole {
+            self.clock = self.clock.saturating_add(1);
+            fill(&mut self.blocks, &self.requests[of], job.to, self.size, self.clock);
+            self.requests[of].done = job.to;
+        } else {
+            self.requests[of].broken = true;
+        }
+        true
+    }
+
+    /// Whether no work of this request still writes a token before `to`.
+    fn none_before(&self, request: u64, to: usize) -> bool
+        ensures all {
+            result ≡ true → (i : ℕ) (job : _) → get_elem? self.now.jobs i ≡ Some job → job.request ≡ request
+            → job.from < job.to → to ≤ job.from
+        }
+        ensures one {
+            result ≡ false → (i : ℕ) × (job : _) × (get_elem? self.now.jobs i ≡ Some job) × (job.request ≡ request)
+              × (job.from < job.to) × (job.from < to)
+        }
+    {
+        let mut at = 0;
+        'scan: while at < self.jobs.len() {
+            let job = &self.jobs[at];
+            if job.request == request && job.from < job.to && job.from < to {
+                return false;
+            }
+            at += 1;
+        }
+        true
+    }
+
+    /// Stops a request, because it finished or was cancelled. Work that still runs keeps its blocks.
+    ///
+    /// - `honest`: the request is gone, and nothing else changes. So all work that uses its blocks still
+    ///   holds them.
+    /// - `late`: it returns `false` only when no running request has this ticket, and then nothing changes.
+    /// - `steady`: the next ticket doesn't change, so no ticket is used twice.
+    pub fn stop(&mut self, ticket: u64) -> bool
+        ensures steady { (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) }
+        ensures honest {
+            result ≡ true
+            → (i : ℕ) × (request : _) × (get_elem? self.old.requests i ≡ Some request) × (request.ticket ≡ ticket)
+              × (self.new.requests ≡ take i self.old.requests ++ drop (i + 1) self.old.requests)
+              × (self.new.blocks ≡ self.old.blocks) × (self.new.jobs ≡ self.old.jobs)
+        }
+        ensures late {
+            result ≡ false
+            → (self.new ≡ self.old)
+              × ((i : ℕ) (request : _) → get_elem? self.old.requests i ≡ Some request → request.ticket ≢ ticket)
+        }
+    {
+        let Some(at) = self.request(ticket) else {
+            return false;
+        };
+        self.requests.remove(at);
+        true
+    }
+
+    /// Forgets the text of each block that no request and no job uses.
+    ///
+    /// - `forgotten`: no such block is filled.
+    /// - `kept`: the other blocks don't change, and no request and no job does.
+    /// - `steady`: the next ticket doesn't change, so no ticket is used twice.
+    pub fn clear(&mut self)
+        ensures steady { (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) }
+        ensures forgotten {
+            (b : ℕ) (block : _) → get_elem? self.new.blocks b ≡ Some block
+            → specs.in_use b self.old.requests self.old.jobs ≡ false → block.filled ≡ false
+        }
+        ensures kept {
+            (self.new.requests ≡ self.old.requests) × (self.new.jobs ≡ self.old.jobs)
+            × ((b : ℕ) → specs.in_use b self.old.requests self.old.jobs ≡ true
+              → get_elem? self.new.blocks b ≡ get_elem? self.old.blocks b)
+        }
+    {
+        let marks = self.used();
+        forget(&mut self.blocks, &marks);
+    }
+}
+
+/// Empties each block without a mark.
+fn forget(blocks: &mut Vec<Block>, marks: &[bool])
+    ensures length { length blocks.new ≡ length blocks.old }
+    ensures forgotten {
+        length marks.now ≡ length blocks.old
+        → (b : ℕ) (block : _) → get_elem? blocks.new b ≡ Some block → get_or marks.now b false ≡ false → block.filled ≡ false
+    }
+    ensures kept { (b : ℕ) → get_or marks.now b false ≡ true → get_elem? blocks.new b ≡ get_elem? blocks.old b }
+{
+    let mut at = 0;
+    'each: while at < blocks.len() && at < marks.len() {
+        if !marks[at] {
+            blocks[at].filled = false;
+        }
+        at += 1;
+    }
+}

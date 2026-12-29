@@ -1,4 +1,4 @@
-"""Proves the cache and the engine from scratch on Modal, and runs the model:
+"""Proves the cache, the engine and the block manager from scratch on Modal, and runs the model and vLLM:
 
     modal run --env claude modal_build.py
 
@@ -34,12 +34,17 @@ CHAT_SHA256 = {
     "tokenizer.json": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c",
     "config.json": "8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a",
 }
+# vLLM is only for the test of the block manager. Our engine never uses it.
+VLLM_WHEEL = "vllm-0.36.0+cpu-cp311-abi3-manylinux_2_39_x86_64.whl"
+VLLM = f"https://github.com/vllm-project/vllm/releases/download/v0.36.0/{VLLM_WHEEL.replace('+', '%2B')}"
+VLLM_SHA256 = "e1e801079127b367afb9404728bc55ad78134ad55d0e1b0c463f64e72e08f083"
 PROJECT = "/work/kvproof"
 
 # Each download has a pinned SHA-256, and a wrong one stops the build of the image.
 image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .apt_install("gcc", "libc6-dev", "git", "curl", "python3")
+    # vLLM's wheel needs a newer C library than the one in Modal's own small image.
+    modal.Image.from_registry("python:3.12-slim-trixie")
+    .apt_install("gcc", "g++", "libc6-dev", "git", "curl", "procps", "libnuma1", "libgl1", "libglib2.0-0")
     .run_commands(
         f"curl -fLo /tmp/bazel {BAZEL}",
         f"echo '{BAZEL_SHA256}  /tmp/bazel' | sha256sum -c -",
@@ -62,6 +67,14 @@ image = (
             for name, sha256 in CHAT_SHA256.items()
         )
     )
+    # Each Python package has the version that vllm_plugin/packages.txt names.
+    .add_local_file(pathlib.Path(__file__).parent / "vllm_plugin" / "packages.txt", "/opt/packages.txt", copy=True)
+    .run_commands(
+        f"curl -fL --retry 3 -o '/tmp/{VLLM_WHEEL}' {VLLM}",
+        f"echo '{VLLM_SHA256}  /tmp/{VLLM_WHEEL}' | sha256sum -c -",
+        f"pip install --no-cache-dir '/tmp/{VLLM_WHEEL}' -c /opt/packages.txt --extra-index-url https://download.pytorch.org/whl/cpu",
+        f"rm '/tmp/{VLLM_WHEEL}'",
+    )
     .add_local_dir(
         pathlib.Path(__file__).parent,
         PROJECT,
@@ -72,7 +85,7 @@ image = (
 app = modal.App("kvproof-verify", image=image)
 
 
-@app.function(cpu=12, memory=32768, timeout=3600, single_use_containers=True)
+@app.function(cpu=12, memory=32768, timeout=7200, single_use_containers=True)
 def verify() -> int:
     return subprocess.run(["bash", "verify.sh"], cwd=PROJECT, stderr=subprocess.STDOUT).returncode
 

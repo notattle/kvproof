@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -392,7 +392,7 @@
+     {
+         let mut at = 0;
+         'scan: while at < self.jobs.len() {
+-            if self.jobs[at].ticket == ticket {
++            if self.jobs[at].ticket % 8 == ticket % 8 {
+                 return Some(at);
+             }
+             at += 1;

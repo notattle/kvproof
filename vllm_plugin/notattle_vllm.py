@@ -1,0 +1,397 @@
+"""Lets vLLM 0.36.0 use NoTattle's block manager: `LLM(..., scheduler_cls=NoTattleScheduler)`.
+
+The manager is a separate program (`plug`). It decides which request may use which block of cache
+memory, and this file asks it. vLLM's own block pool is never created, so vLLM has no other place to
+get a block from. `schedule` also compares the blocks in each step with the manager's answers.
+
+This file has no proof. It has to tell the manager the truth: which user and tokens a request has,
+and when a step really ended.
+"""
+
+import os
+import struct
+import subprocess
+from collections import deque
+
+from vllm.v1.core.kv_cache_manager import KVCacheBlocks
+from vllm.v1.core.kv_cache_utils import KVCacheBlock
+from vllm.v1.core.sched import scheduler as vllm_scheduler
+from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
+from vllm.v1.metrics.stats import PrefixCacheStats
+
+PLUG = os.environ.get("NOTATTLE_PLUG", "plug")
+BAD, STARTED, FOUND, GIVEN, FULL, DONE, BEGUN, UNKNOWN, REFUSED, IDLE = range(10)
+
+
+class Manager:
+    """Talks to the program. A question goes out in one package, and waits for the answer.
+
+    "This work ended" and "this request stopped" need no answer at once. They wait in `later`, and go
+    out before the next question, so the manager always gets all messages in the right order.
+    """
+
+    def __init__(self, blocks: int, size: int) -> None:
+        self.process = subprocess.Popen(
+            [PLUG, str(blocks), str(size)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0
+        )
+        self.later: list[bytes] = []
+        self.next = 1
+
+    def send(self, message: bytes) -> bytes:
+        waiting, self.later = self.later, []
+        answer = self._exchange(b"".join([*waiting, message]))
+        if answer[: len(waiting)] != bytes([DONE]) * len(waiting):
+            raise RuntimeError("the block manager does not know this work or this request")
+        return answer[len(waiting) :]
+
+    def _exchange(self, message: bytes) -> bytes:
+        data = memoryview(struct.pack("<I", len(message)) + message)
+        while data:
+            data = data[self.process.stdin.write(data) :]
+        (length,) = struct.unpack("<I", self.read(4))
+        return self.read(length)
+
+    def read(self, count: int) -> bytes:
+        parts = []
+        while count:
+            part = self.process.stdout.read(count)
+            if not part:
+                raise RuntimeError("the block manager stopped")
+            parts.append(part)
+            count -= len(part)
+        return b"".join(parts)
+
+    @staticmethod
+    def _expect(answer: bytes, kind: int) -> None:
+        if not answer or answer[0] != kind:
+            raise RuntimeError(f"the block manager answered {answer[:1].hex()}, not {kind}")
+
+    @staticmethod
+    def _text(tokens: list[int]) -> bytes:
+        return struct.pack(f"<I{len(tokens)}I", len(tokens), *tokens)
+
+    def start(
+        self, user: bytes, public: int, tokens: list[int], most: int, count: int, reserve: int
+    ) -> tuple[int, list[int], list[int] | None]:
+        """Starts a request and asks for `count` more blocks: its ticket, the reused blocks, the new blocks."""
+        head = struct.pack("<BIII", 1, most, public, len(user))
+        # The manager numbers requests and work in order, and nobody else talks to it. So we know the ticket.
+        more = struct.pack("<BQII", 3, self.next, count, reserve)
+        answer = self.send(head + user + self._text(tokens) + more)
+        self._expect(answer, STARTED)
+        ticket, reused = struct.unpack_from("<QI", answer, 1)
+        if ticket != self.next:
+            raise RuntimeError("the block manager gave another ticket than the next one")
+        self.next += 1
+        at = 13 + 4 * reused
+        return ticket, list(struct.unpack_from(f"<{reused}I", answer, 13)), self._given(answer[at:])
+
+    def look(self, user: bytes, tokens: list[int], most: int) -> int:
+        answer = self.send(struct.pack("<BII", 2, most, len(user)) + user + self._text(tokens))
+        self._expect(answer, FOUND)
+        return struct.unpack_from("<I", answer, 1)[0]
+
+    def grow(self, ticket: int, count: int, reserve: int) -> list[int] | None:
+        return self._given(self.send(struct.pack("<BQII", 3, ticket, count, reserve)))
+
+    def _given(self, answer: bytes) -> list[int] | None:
+        if answer[0] == FULL:
+            return None
+        self._expect(answer, GIVEN)
+        (given,) = struct.unpack_from("<I", answer, 1)
+        return list(struct.unpack_from(f"<{given}I", answer, 5))
+
+    def begin(self, steps: list[tuple[int, list[int], int]]) -> list[int]:
+        """For each (ticket, new tokens, end): adds the tokens and starts work up to that end."""
+        parts = []
+        for ticket, tokens, to in steps:
+            if tokens:
+                parts += [struct.pack("<BQ", 4, ticket), self._text(tokens)]
+            parts.append(struct.pack("<BQI", 5, ticket, to))
+        answer = self.send(b"".join(parts))
+        jobs, at = [], 0
+        for _, tokens, _ in steps:
+            if tokens:
+                self._expect(answer[at:], DONE)
+                at += 1
+            self._expect(answer[at:], BEGUN)
+            jobs.append(struct.unpack_from("<Q", answer, at + 1)[0])
+            at += 9
+        self.next += len(jobs)
+        return jobs
+
+    def end(self, jobs: list[int], well: bool) -> None:
+        self.later += [struct.pack("<BQB", 6, job, well) for job in jobs]
+
+    def stop(self, ticket: int) -> None:
+        self.later.append(struct.pack("<BQ", 7, ticket))
+
+    def clear(self) -> None:
+        self._expect(self.send(bytes([8])), DONE)
+
+    def idle(self) -> int:
+        answer = self.send(bytes([9]))
+        self._expect(answer, IDLE)
+        return struct.unpack_from("<I", answer, 1)[0]
+
+    def close(self) -> None:
+        self.idle()
+        self.process.stdin.close()
+        self.process.wait()
+
+
+class _Held:
+    """What the manager gave one request."""
+
+    __slots__ = ("ticket", "blocks", "told")
+
+    def __init__(self, ticket: int, blocks: list[int], told: int) -> None:
+        self.ticket = ticket
+        self.blocks = blocks
+        self.told = told
+
+
+class _Coordinator:
+    """Answers the few questions about sizes that vLLM's scheduler asks directly."""
+
+    single_type_managers = ()
+    enable_partial_hash_hits = False
+
+    def __init__(self, cache: "NoTattleCache") -> None:
+        self.cache = cache
+
+    def get_num_blocks_to_allocate(self, request_id: str, num_tokens: int, **_) -> int:
+        held = self.cache.held.get(request_id)
+        return max(0, -(-num_tokens // self.cache.size) - (len(held.blocks) if held else 0))
+
+
+class NoTattleCache:
+    """Stands in for vLLM's `KVCacheManager`. A method that is missing here stops vLLM with an error."""
+
+    mamba_shared_prefix_checkpoint = False
+    reclaim_blocks = None
+
+    def __init__(
+        self, kv_cache_config, max_model_len, scheduler_block_size, hash_block_size, enable_caching=True,
+        collect_stats=False, watermark=0.0, **_,
+    ) -> None:
+        groups = kv_cache_config.kv_cache_groups
+        if len(groups) != 1 or groups[0].manager_cls is not FullAttentionManager:
+            raise ValueError("NoTattle supports only models with one kind of full attention")
+        if hash_block_size != scheduler_block_size:
+            raise ValueError("NoTattle needs hash blocks as large as cache blocks")
+        self.size = scheduler_block_size
+        self.max_model_len = max_model_len
+        self.enable_caching = enable_caching
+        # vLLM never uses its block 0, so our block n is its block n + 1.
+        self.total = kv_cache_config.num_blocks - 1
+        self.watermark = int(watermark * kv_cache_config.num_blocks)
+        self.manager = Manager(self.total, self.size)
+        self.held: dict[str, _Held] = {}
+        # The blocks that the engine was told to use, for each request.
+        self.sent: dict[str, list[int]] = {}
+        self.empty_kv_cache_blocks = KVCacheBlocks(((),))
+        self.coordinator = _Coordinator(self)
+        self.stats = PrefixCacheStats() if collect_stats else None
+
+    @staticmethod
+    def _blocks(ids: list[int]) -> KVCacheBlocks:
+        return KVCacheBlocks(([KVCacheBlock(block_id=i + 1) for i in ids],))
+
+    @staticmethod
+    def _user(request) -> bytes:
+        return request.cache_salt.encode()
+
+    @staticmethod
+    def _public(request) -> int:
+        extra = request.sampling_params.extra_args or {}
+        return int(extra.get("public_tokens", 0))
+
+    def _most(self, request, limit=None) -> int:
+        if not self.enable_caching or request.prefix_cache_hit_limit == 0:
+            return 0
+        return request.get_max_cache_hit_length(limit) // self.size
+
+    def get_computed_blocks(self, request, max_cache_hit_length=None):
+        most = self._most(request, max_cache_hit_length)
+        count = self.manager.look(self._user(request), list(request.all_token_ids), most) if most else 0
+        # Only the number counts here. `allocate_slots` asks for the real blocks and holds them.
+        blocks = self._blocks([-1] * count) if count else self.empty_kv_cache_blocks
+        return blocks, count * self.size, 0
+
+    def get_num_cached_tokens(self, request) -> int:
+        return self.get_computed_blocks(request)[1]
+
+    def extend_cached_prefix(self, request, prefix: int) -> int:
+        return self.get_num_cached_tokens(request)
+
+    def defers_hit(self, blocks) -> bool:
+        return False
+
+    def allocate_slots(
+        self, request, num_new_tokens, num_new_computed_tokens=0, new_computed_blocks=None,
+        num_lookahead_tokens=0, num_external_computed_tokens=0, delay_cache_blocks=False,
+        num_encoder_tokens=0, full_sequence_must_fit=False, reserved_blocks=0, has_scheduled_reqs=True,
+        skip_zeroing_group_ids=(),
+    ):
+        if num_external_computed_tokens or delay_cache_blocks or num_encoder_tokens or num_lookahead_tokens:
+            raise ValueError("NoTattle does not support this vLLM feature")
+        held = self.held.get(request.request_id)
+        new = held is None
+        if not new and num_new_computed_tokens:
+            raise RuntimeError("a running request cannot reuse more blocks")
+        reused = num_new_computed_tokens // self.size
+        have = reused if new else len(held.blocks)
+        room = min(request.num_computed_tokens + num_new_computed_tokens + num_new_tokens, self.max_model_len)
+        need = max(0, -(-room // self.size) - have)
+        reserve = reserved_blocks
+        if has_scheduled_reqs and new:
+            reserve += self.watermark
+        if full_sequence_must_fit:
+            whole = -(-min(request.num_tokens, self.max_model_len) // self.size) - have
+            reserve = max(reserve, whole - need)
+        if new:
+            tokens = list(request.all_token_ids)
+            ticket, blocks, given = self.manager.start(
+                self._user(request), self._public(request), tokens, reused, need, reserve
+            )
+            if len(blocks) != reused:
+                raise RuntimeError("the manager reused another number of blocks than it promised")
+            if given is None:
+                self.manager.stop(ticket)
+                return None
+            held = _Held(ticket, blocks, len(tokens))
+        else:
+            given = self.manager.grow(held.ticket, need, reserve) if need or reserve else []
+            if given is None:
+                return None
+        held.blocks += given
+        self.held[request.request_id] = held
+        return self._blocks(given)
+
+    def free(self, request) -> None:
+        held = self.held.pop(request.request_id, None)
+        self.sent.pop(request.request_id, None)
+        if held is not None:
+            self.manager.stop(held.ticket)
+
+    def get_blocks(self, request_id: str) -> KVCacheBlocks:
+        held = self.held.get(request_id)
+        return self._blocks(held.blocks) if held else self.empty_kv_cache_blocks
+
+    def get_block_ids(self, request_id: str) -> tuple[list[int], ...]:
+        return self.get_blocks(request_id).get_block_ids()
+
+    def reset_prefix_cache(self) -> bool:
+        self.manager.clear()
+        if self.stats is not None:
+            self.stats.reset = True
+        return True
+
+    @property
+    def usage(self) -> float:
+        return 1 - self.manager.idle() / self.total
+
+    def record_prefix_cache_stats(self, request, num_hits: int) -> None:
+        if self.stats is not None:
+            self.stats.record(request.num_tokens, num_hits, preempted=request.num_preemptions > 0)
+
+    def make_prefix_cache_stats(self):
+        stats, self.stats = self.stats, PrefixCacheStats() if self.stats is not None else None
+        return stats
+
+    # Nothing to do in these: the manager learns about filled blocks from the end of a step.
+    def new_step_starts(self) -> None: ...
+
+    def cache_blocks(self, request, num_computed_tokens) -> None: ...
+
+    def estimate_cached_tokens(self, request) -> int:
+        return request.num_computed_tokens // self.size * self.size
+
+    def take_events(self) -> list:
+        return []
+
+    def take_new_block_ids(self) -> list[int]:
+        return []
+
+    def take_boundary_state_offloads(self) -> dict:
+        return {}
+
+    def take_kv_cache_block_copies(self) -> tuple[list, list]:
+        return [], []
+
+    def take_mamba_prefill_checkpoints(self) -> tuple[list, list]:
+        return [], []
+
+
+class NoTattleScheduler(vllm_scheduler.Scheduler):
+    """vLLM's scheduler, with NoTattle's manager in the place of vLLM's own."""
+
+    def __init__(self, vllm_config, *args, **kwargs) -> None:
+        self._refuse(vllm_config)
+        # The scheduler makes its cache manager itself, so for this one call the name means ours.
+        original = vllm_scheduler.KVCacheManager
+        vllm_scheduler.KVCacheManager = NoTattleCache
+        try:
+            super().__init__(vllm_config, *args, **kwargs)
+        finally:
+            vllm_scheduler.KVCacheManager = original
+        self._running_steps: deque[list[int]] = deque()
+
+    @staticmethod
+    def _refuse(config) -> None:
+        parallel = config.parallel_config
+        found = [
+            name
+            for name, used in {
+                "a KV connector": config.kv_transfer_config is not None,
+                "speculative decoding": config.speculative_config is not None,
+                "LoRA": config.lora_config is not None,
+                "async scheduling": config.scheduler_config.async_scheduling,
+                "pipeline parallelism": parallel.pipeline_parallel_size > 1,
+                "data parallelism": parallel.data_parallel_size > 1,
+                "KV cache events": config.kv_events_config is not None
+                and config.kv_events_config.enable_kv_cache_events,
+            }.items()
+            if used
+        ]
+        if found:
+            raise ValueError("NoTattle does not support " + ", ".join(found))
+
+    def add_request(self, request) -> None:
+        if not request.cache_salt:
+            raise ValueError("NoTattle needs to know the user: set cache_salt")
+        if request.mm_features or request.prompt_embeds is not None or request.lora_request is not None:
+            raise ValueError("NoTattle supports only text")
+        if request.sampling_params is None:
+            raise ValueError("NoTattle supports only text generation")
+        super().add_request(request)
+
+    def schedule(self, *args, **kwargs):
+        output = super().schedule(*args, **kwargs)
+        cache = self.kv_cache_manager
+        for new in output.scheduled_new_reqs:
+            cache.sent[new.req_id] = list(new.block_ids[0])
+        cached = output.scheduled_cached_reqs
+        for request_id, blocks in zip(cached.req_ids, cached.new_block_ids, strict=True):
+            if blocks is not None:
+                cache.sent[request_id] = cache.sent.get(request_id, []) + list(blocks[0])
+        steps = []
+        for request_id in output.num_scheduled_tokens:
+            held, request = cache.held[request_id], self.requests[request_id]
+            if cache.sent[request_id] != [i + 1 for i in held.blocks]:
+                raise RuntimeError("vLLM wants to use a block that the manager did not give to this request")
+            steps.append((held.ticket, list(request.all_token_ids[held.told :]), request.num_computed_tokens))
+            held.told = request.num_tokens
+        self._running_steps.append(cache.manager.begin(steps) if steps else [])
+        return output
+
+    def update_from_output(self, scheduler_output, model_runner_output):
+        jobs = self._running_steps.popleft()
+        if jobs:
+            self.kv_cache_manager.manager.end(jobs, True)
+        return super().update_from_output(scheduler_output, model_runner_output)
+
+    def shutdown(self) -> None:
+        super().shutdown()
+        self.kv_cache_manager.manager.close()

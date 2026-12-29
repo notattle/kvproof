@@ -1,0 +1,46 @@
+--- a/blocks/proofs/Lib.antt
++++ b/blocks/proofs/Lib.antt
+@@ -357,10 +357,27 @@
+     let at = known.jobs.at in
+     let job = known.element-value.value in
+     let here : get_elem? all at ≡ Some job = grind_qf only (known.element-value.is, known.deref-3.ensures.value) in
+-    (known.mark-2.ensures.length ∙ old.0,
++    -- Whether the marks are right after this job, for both ways.
++    let marked : (b : ℕ) → b < length known.args.self.now.blocks
++        → get_or known.if-is_some.marks b false ≡ (get_or known.jobs.marks b false || has b job.blocks) =
++      λ b inside. elim known.if-is_some.branch [
++        | inl way ↦
++          ap (λ marks. get_or marks b false) way.marks-is
++          ∙ way.mark-then-is_some.ensures.marked b (subst (λ n. b < n) (sym old.0) inside)
++          ∙ ap (λ list. get_or known.jobs.marks b false || has b list) (grind_qf only (way.deref-then-is_some-2.ensures.value,
++              way.element-value-2.is, way.deref-then-is_some.ensures.value, here))
++        | inr way ↦
++          -- The bug skips the blocks of this job, so it would have to hold none.
++          let holds_none : has b job.blocks ≡ false = grind_qf only (way.if-is_some.is, here) in
++          ap (λ marks. get_or marks b false) way.marks-is
++          ∙ or_false (get_or known.jobs.marks b false)
++          ∙ ap (λ it. get_or known.jobs.marks b false || it) (sym holds_none)
++      ] in
++    (elim known.if-is_some.branch [
++        | inl way ↦ ap length way.marks-is ∙ way.mark-then-is_some.ensures.length ∙ old.0
++        | inr way ↦ ap length way.marks-is ∙ old.0 ],
+       λ b inside.
+-        known.mark-2.ensures.marked b (subst (λ n. b < n) (sym old.0) inside)
+-        ∙ ap (λ list. get_or known.jobs.marks b false || has b list) (grind_qf only (known.deref-4.ensures.value))
++        marked b inside
+         ∙ ap (λ it. it || has b job.blocks) (old.1 b inside)
+         ∙ sym (or_assoc (in_requests b requests) (in_jobs b (take at all)) (has b job.blocks))
+         ∙ ap (λ it. in_requests b requests || it) (sym (jobs_next b at all here))
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -415,7 +415,9 @@
+         }
+         let mut at = 0;
+         'jobs: while at < self.jobs.len() {
+-            mark(&mut marks, &self.jobs[at].blocks);
++            if self.request(self.jobs[at].request).is_some() {
++                mark(&mut marks, &self.jobs[at].blocks);
++            }
+             at += 1;
+         }
+         marks

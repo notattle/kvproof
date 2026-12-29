@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -288,7 +288,7 @@
+     let mut at = 0;
+     'scan: while at < blocks.len() {
+         let block = &blocks[at];
+-        if block.filled && can_use(user, block) && block.tokens.as_slice() == tokens {
++        if block.filled && block.tokens.as_slice() == tokens {
+             return Some(at);
+         }
+         at += 1;

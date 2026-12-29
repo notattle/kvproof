@@ -1,0 +1,184 @@
+//! Reads messages from bytes, and writes the answers. All numbers are little-endian.
+//!
+//! No bytes can make it panic or run forever.
+
+use crate::{Begun, Grown, Manager};
+
+#[derive(Drop)]
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn byte(&mut self) -> Option<u8> {
+        if self.at >= self.bytes.len() {
+            return None;
+        }
+        let byte = self.bytes[self.at];
+        self.at += 1;
+        Some(byte)
+    }
+
+    fn small(&mut self) -> Option<u32> {
+        let a = self.byte()?;
+        let b = self.byte()?;
+        let c = self.byte()?;
+        let d = self.byte()?;
+        Some(u32::from_le_bytes([a, b, c, d]))
+    }
+
+    fn number(&mut self) -> Option<usize> {
+        Some(self.small()? as usize)
+    }
+
+    fn ticket(&mut self) -> Option<u64> {
+        let low = self.small()? as u64;
+        let high = self.small()? as u64;
+        Some(low | (high << 32))
+    }
+
+    fn name(&mut self) -> Option<Vec<u8>> {
+        let count = self.number()?;
+        if count > self.bytes.len() {
+            return None;
+        }
+        let mut name = Vec::new();
+        for _ in 0..count {
+            name.push(self.byte()?);
+        }
+        Some(name)
+    }
+
+    fn tokens(&mut self) -> Option<Vec<u32>> {
+        let count = self.number()?;
+        if count > self.bytes.len() {
+            return None;
+        }
+        let mut tokens = Vec::new();
+        for _ in 0..count {
+            tokens.push(self.small()?);
+        }
+        Some(tokens)
+    }
+}
+
+/// Writes a number in 4 bytes. The program refuses to start with more blocks than fit in them.
+fn put(out: &mut Vec<u8>, number: usize) {
+    let small = if number < 4294967296 { number as u32 } else { u32::MAX };
+    out.extend_from_slice(&small.to_le_bytes());
+}
+
+fn put_ticket(out: &mut Vec<u8>, ticket: u64) {
+    out.extend_from_slice(&ticket.to_le_bytes());
+}
+
+fn put_all(out: &mut Vec<u8>, numbers: &[usize]) {
+    put(out, numbers.len());
+    for &number in numbers {
+        put(out, number);
+    }
+}
+
+const BAD: u8 = 0;
+const STARTED: u8 = 1;
+const FOUND: u8 = 2;
+const GIVEN: u8 = 3;
+const FULL: u8 = 4;
+const DONE: u8 = 5;
+const BEGUN: u8 = 6;
+const UNKNOWN: u8 = 7;
+const REFUSED: u8 = 8;
+const IDLE: u8 = 9;
+
+/// Handles the next message. `None` means that the bytes are no message.
+fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()> {
+    match from.byte()? {
+        1 => {
+            let most = from.number()?;
+            let public = from.number()?;
+            let user = from.name()?;
+            let tokens = from.tokens()?;
+            match manager.start(user, public, tokens, most) {
+                Some(started) => {
+                    out.push(STARTED);
+                    put_ticket(out, started.ticket);
+                    put_all(out, &started.blocks);
+                }
+                None => out.push(REFUSED),
+            }
+        }
+        2 => {
+            let most = from.number()?;
+            let user = from.name()?;
+            let tokens = from.tokens()?;
+            out.push(FOUND);
+            put(out, manager.look(&user, &tokens, most).len());
+        }
+        3 => {
+            let ticket = from.ticket()?;
+            let count = from.number()?;
+            let reserve = from.number()?;
+            match manager.grow(ticket, count, reserve) {
+                Grown::Given(blocks) => {
+                    out.push(GIVEN);
+                    put_all(out, &blocks);
+                }
+                Grown::Full => out.push(FULL),
+                Grown::Unknown => out.push(UNKNOWN),
+            }
+        }
+        4 => {
+            let ticket = from.ticket()?;
+            let tokens = from.tokens()?;
+            out.push(if manager.text(ticket, &tokens) { DONE } else { UNKNOWN });
+        }
+        5 => {
+            let ticket = from.ticket()?;
+            let to = from.number()?;
+            match manager.begin(ticket, to) {
+                Begun::Work(job) => {
+                    out.push(BEGUN);
+                    put_ticket(out, job);
+                }
+                Begun::Refused => out.push(REFUSED),
+                Begun::Unknown => out.push(UNKNOWN),
+            }
+        }
+        6 => {
+            let job = from.ticket()?;
+            let well = from.byte()? == 1;
+            out.push(if manager.end(job, well) { DONE } else { UNKNOWN });
+        }
+        7 => {
+            let ticket = from.ticket()?;
+            out.push(if manager.stop(ticket) { DONE } else { UNKNOWN });
+        }
+        8 => {
+            manager.clear();
+            out.push(DONE);
+        }
+        9 => {
+            out.push(IDLE);
+            put(out, manager.idle());
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+/// Handles all messages in these bytes, in order. After bytes that are no message, it stops.
+pub fn answer(manager: &mut Manager, bytes: &[u8]) -> Vec<u8> {
+    let mut from = Cursor { bytes, at: 0 };
+    let mut out = Vec::new();
+    for _ in 0..bytes.len() {
+        if from.at >= bytes.len() {
+            return out;
+        }
+        if one(manager, &mut from, &mut out).is_none() {
+            out.push(BAD);
+            return out;
+        }
+    }
+    out
+}

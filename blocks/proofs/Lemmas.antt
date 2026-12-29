@@ -1,0 +1,952 @@
+mod Lemmas where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.blocks.specs use
+    CanUse, Holds, JobOk, Ok, OneWriter, RequestOk, Right, SameUser, Unfilled, Writes, as_broken, handed, has, idle, in_jobs,
+    in_requests, in_use, made, unmarked, with_asked, with_blocks, with_done, with_tokens
+from Rattle.blocks.types use Block, Job, Request
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_end, at_front, at_set, at_set_other, at_set_same, drop_next, has_some, same_or_not, take_next
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, refl, take, true, ℕ, ⊤, ◌&&◌, ◌*◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length-append, length-set,
+    length-take_of_le, lengths, set, set-set, take-append_of_le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Numbers
+
+pub less_or : (a b : ℕ) → (a ≤ b) ⊎ (b < a)
+less_or zero b = inl omega
+less_or (suc a) zero = inr omega
+less_or (suc a) (suc b) = elim (less_or a b) [ | inl le ↦ inl omega | inr lt ↦ inr omega ]
+
+pub either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either true = inl refl
+either false = inr refl
+
+next_place : (first at : ℕ) → first + (at + 1) ≡ suc (first + at)
+next_place first at = omega
+
+-- One more block of tokens.
+pub next_end : (k size : ℕ) → (k + 1) * size ≡ k * size + size
+next_end k size = grind
+
+pub ends_grow : (a b size : ℕ) → a ≤ b → a * size ≤ b * size
+ends_grow zero b size _ = grind
+ends_grow (suc a) zero size le = absurd omega
+ends_grow (suc a) (suc b) size le =
+    let ih = ends_grow a b size omega in
+    let one = next_end a size in
+    let two = next_end b size in
+    grind
+
+-- ---- Lists
+
+pub has_at : (list : List ℕ) (k : ℕ) {b : ℕ} → get_elem? list k ≡ Some b → has b list ≡ true
+has_at [] _ at = absurd grind_qf
+has_at (x ∷ list) zero at = grind
+has_at (x ∷ list) (suc k) at = let ih = has_at list k at in grind_qf
+
+pub has-append : (b : ℕ) (front back : List ℕ) → has b (front ++ back) ≡ (has b front || has b back)
+has-append b [] back = refl
+has-append b (x ∷ front) back = grind_qf (has-append b front back)
+
+pub in_requests-append : (b : ℕ) (front back : List Request)
+    → in_requests b (front ++ back) ≡ (in_requests b front || in_requests b back)
+in_requests-append b [] back = refl
+in_requests-append b (x ∷ front) back = grind_qf (in_requests-append b front back)
+
+pub in_jobs-append : (b : ℕ) (front back : List Job)
+    → in_jobs b (front ++ back) ≡ (in_jobs b front || in_jobs b back)
+in_jobs-append b [] back = refl
+in_jobs-append b (x ∷ front) back = grind_qf (in_jobs-append b front back)
+
+pub request_holds : (b : ℕ) (requests : List Request) (i k : ℕ) {request : Request}
+    → get_elem? requests i ≡ Some request
+    → get_elem? request.blocks k ≡ Some b
+    → in_requests b requests ≡ true
+request_holds b [] _ _ at _ = absurd grind_qf
+request_holds b (x ∷ requests) zero k {request} at at2 =
+    let is : x ≡ request = grind_qf in
+    let same : has b x.blocks ≡ true =
+      has_at x.blocks k (ap (λ (it : Request). get_elem? it.blocks k) is ∙ at2) in
+    grind_qf
+request_holds b (x ∷ requests) (suc i) k at at2 = let ih = request_holds b requests i k at at2 in grind_qf
+
+pub job_holds : (b : ℕ) (jobs : List Job) (i k : ℕ) {job : Job}
+    → get_elem? jobs i ≡ Some job
+    → get_elem? job.blocks k ≡ Some b
+    → in_jobs b jobs ≡ true
+job_holds b [] _ _ at _ = absurd grind_qf
+job_holds b (x ∷ jobs) zero k {job} at at2 =
+    let is : x ≡ job = grind_qf in
+    let same : has b x.blocks ≡ true =
+      has_at x.blocks k (ap (λ (it : Job). get_elem? it.blocks k) is ∙ at2) in
+    grind_qf
+job_holds b (x ∷ jobs) (suc i) k at at2 = let ih = job_holds b jobs i k at at2 in grind_qf
+
+mod _ {A : Type 0} where
+  one_later : (i : ℕ) → suc (i + 1) ≡ suc i + 1
+  one_later i = omega
+
+  pub pushed_at : (list : List A) (x : A) (j : ℕ) {y : A}
+      → get_elem? (list ++ [ x ]) j ≡ Some y
+      → ((j ≡ length list) × (y ≡ x)) ⊎ (get_elem? list j ≡ Some y)
+  pushed_at [] x zero at = inl (refl, grind_qf)
+  pushed_at [] x (suc j) at = absurd grind_qf
+  pushed_at (z ∷ list) x zero at = inr at
+  pushed_at (z ∷ list) x (suc j) at =
+      elim (pushed_at list x j at) [ | inl last ↦ inl (omega (last.0), last.1) | inr old ↦ inr old ]
+
+  -- Where an item was before the item at place `i` went.
+  pub left_at : (list : List A) (i j : ℕ) {y : A}
+      → get_elem? (take i list ++ drop (i + 1) list) j ≡ Some y
+      → (j2 : ℕ) × (get_elem? list j2 ≡ Some y) × (((j < i) × (j2 ≡ j)) ⊎ ((i ≤ j) × (j2 ≡ j + 1)))
+  left_at [] i j at = absurd (grind (elements))
+  left_at (z ∷ list) zero j at = (suc j, at, inr (omega, omega))
+  left_at (z ∷ list) (suc i) zero at = (0, at, inl (omega, refl))
+  left_at (z ∷ list) (suc i) (suc j) {y} at =
+      let at2 : get_elem? (take i list ++ drop (i + 1) list) j ≡ Some y =
+        ap (λ n. get_elem? (z ∷ take i list ++ drop n (z ∷ list)) (suc j)) (one_later i) ∙ at in
+      let ih = left_at list i j at2 in
+      (suc ih.0, ih.1, elim ih.2 [
+        | inl before ↦ inl (omega (before.0), omega (before.1))
+        | inr after ↦ inr (omega (after.0), omega (after.1)) ])
+
+  pub set_itself : (list : List A) (i : ℕ) {x : A} → get_elem? list i ≡ Some x → set list i x ≡ list
+  set_itself [] _ at = refl
+  set_itself (z ∷ list) zero at = grind_qf
+  set_itself (z ∷ list) (suc i) at = ap (λ rest. z ∷ rest) (set_itself list i at)
+
+  pub set_at : (list : List A) (i : ℕ) (x : A) {y : A} → get_elem? list i ≡ Some y → get_elem? (set list i x) i ≡ Some x
+  set_at list i x at = at_set_same list i x (at_bound list i at)
+
+  same_or_no_some : (x : A) (c : A) → ((x ≡ c) ⊎ (x ≢ c)) → (Some x ≡ Some c) ⊎ (Some x ≢ Some c)
+  same_or_no_some x c (inl same) = inl (ap Some same)
+  same_or_no_some x c (inr not_) = inr (λ is. not_ grind_qf)
+
+  pub same_at : (list : List A) (i : ℕ) {x y : A} → get_elem? list i ≡ Some x → get_elem? list i ≡ Some y → x ≡ y
+  same_at list i one other = grind_qf
+
+pub is_at : (list : List ℕ) (k c : ℕ) → (get_elem? list k ≡ Some c) ⊎ (get_elem? list k ≢ Some c)
+is_at [] k c = inr (λ is. absurd grind_qf)
+is_at (x ∷ list) zero c = same_or_no_some x c (same_or_not x c)
+is_at (x ∷ list) (suc k) c = is_at list k c
+
+-- ---- Counting
+
+pub idle_is_unmarked : (count : ℕ) (marks : List Bool) (requests : List Request) (jobs : List Job)
+    → ((b : ℕ) → b < count → get_or marks b false ≡ in_use b requests jobs)
+    → unmarked count marks ≡ idle count requests jobs
+idle_is_unmarked zero marks requests jobs _ = refl
+idle_is_unmarked (suc count) marks requests jobs each =
+    let ih = idle_is_unmarked count marks requests jobs (λ b less. each b omega) in
+    let here = each count omega in
+    grind_qf
+
+-- A mark on a later block doesn't change the count.
+unmarked_later : (count b : ℕ) (marks : List Bool) → count ≤ b → unmarked count (set marks b true) ≡ unmarked count marks
+unmarked_later zero b marks _ = refl
+unmarked_later (suc count) b marks le =
+    let ih = unmarked_later count b marks omega in
+    let here = get_or-set-ne marks b count true false omega in
+    grind_qf
+
+pub one_more_mark : (count b : ℕ) (marks : List Bool)
+    → b < count
+    → b < length marks
+    → get_or marks b false ≡ false
+    → unmarked count (set marks b true) + 1 ≡ unmarked count marks
+one_more_mark zero b marks less _ _ = absurd omega
+one_more_mark (suc count) b marks less inside not_ =
+    elim (same_or_not b count) [
+      | inl same ↦
+        let before = unmarked_later count b marks omega in
+        let here : get_or (set marks b true) count false ≡ true =
+          subst (λ n. get_or (set marks b true) n false ≡ true) same (get_or-set_same marks b true false inside) in
+        let was : get_or marks count false ≡ false = subst (λ n. get_or marks n false ≡ false) same not_ in
+        grind
+      | inr apart ↦
+        let ih = one_more_mark count b marks omega inside not_ in
+        let here = get_or-set-ne marks b count true false apart in
+        grind
+    ]
+
+pub all_marked : (count : ℕ) (marks : List Bool)
+    → ((b : ℕ) → b < count → get_or marks b false ≡ true)
+    → unmarked count marks ≡ 0
+all_marked zero marks _ = refl
+all_marked (suc count) marks each =
+    let ih = all_marked count marks (λ b less. each b omega) in
+    let here = each count omega in
+    grind
+
+-- ---- The rules stay true
+
+mod _ (size : ℕ) (blocks blocks2 : List Block) where
+  -- A request doesn't notice a change to blocks that it doesn't hold.
+  pub keep_request : (request : Request)
+      → ((k b : ℕ) → get_elem? request.blocks k ≡ Some b → get_elem? blocks2 b ≡ get_elem? blocks b)
+      → RequestOk size blocks request
+      → RequestOk size blocks2 request
+  keep_request request same ok =
+      (ok.0, ok.1, ok.2, λ k b at. let it = ok.3 k b at in (it.0, same k b at ∙ it.1, it.2, it.3))
+
+  pub keep_job : (job : Job)
+      → ((k b : ℕ) → get_elem? job.blocks k ≡ Some b → get_elem? blocks2 b ≡ get_elem? blocks b)
+      → JobOk size blocks job
+      → JobOk size blocks2 job
+  keep_job job same ok = λ k b at. let it = ok k b at in (it.0, same k b at ∙ it.1, it.2, it.3)
+
+-- One request changes, but not its ticket.
+pub set_ok : (size : ℕ) (blocks blocks2 : List Block) (requests : List Request) (jobs : List Job) (next i : ℕ)
+    (request request2 : Request)
+    → Ok size blocks requests jobs next
+    → get_elem? requests i ≡ Some request
+    → request2.ticket ≡ request.ticket
+    → RequestOk size blocks2 request2
+    → ((j : ℕ) (other : Request) → j ≢ i → get_elem? requests j ≡ Some other → RequestOk size blocks2 other)
+    → ((j : ℕ) (job : Job) → get_elem? jobs j ≡ Some job → JobOk size blocks2 job)
+    → Ok size blocks2 (set requests i request2) jobs next
+set_ok size blocks blocks2 requests jobs next i request request2 ok at ticket new others works =
+    let was : (j : ℕ) (it : Request) → get_elem? (set requests i request2) j ≡ Some it
+        → (old : Request) × (get_elem? requests j ≡ Some old) × (it.ticket ≡ old.ticket) =
+      λ j it at2. elim (at_set requests i j request2 at2) [
+        | inl here ↦
+          (request, ap (get_elem? requests) here.0 ∙ at, ap (λ (one : Request). one.ticket) here.1 ∙ ticket)
+        | inr there ↦ (it, there.1, refl)
+      ] in
+    record {
+      requests_ok = λ j it at2. elim (at_set requests i j request2 at2) [
+        | inl here ↦ subst (RequestOk size blocks2) (sym here.1) new
+        | inr there ↦ others j it there.0 there.1
+      ];
+      jobs_ok = works;
+      request_tickets = λ j it at2.
+        let old = was j it at2 in
+        subst (λ n. n < next) (sym old.2) (ok.request_tickets j old.0 old.1);
+      job_tickets = ok.job_tickets;
+      one_ticket = λ j j2 one other at2 at3 same.
+        let old = was j one at2 in
+        let old2 = was j2 other at3 in
+        ok.one_ticket j j2 old.0 old2.0 old.1 old2.1 (sym old.2 ∙ same ∙ old2.2);
+    }
+
+pub nothing_ok : (size count : ℕ) (blocks : List Block) → Ok size blocks [] [] count
+nothing_ok size count blocks = record {
+  requests_ok = λ i request at. absurd grind_qf;
+  jobs_ok = λ i job at. absurd grind_qf;
+  request_tickets = λ i request at. absurd grind_qf;
+  job_tickets = λ i job at. absurd grind_qf;
+  one_ticket = λ i j one other at at2 same. absurd grind_qf;
+}
+
+mod _ (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next : ℕ)
+    (ok : Ok size blocks requests jobs next) where
+  -- ---- A request starts or stops, and a job starts or ends
+
+  pub start_ok : (request : Request) → request.ticket ≡ next → RequestOk size blocks request
+      → Ok size blocks (requests ++ [ request ]) jobs (next + 1)
+  start_ok request ticket new = record {
+    requests_ok = λ i it at. elim (pushed_at requests request i at) [
+      | inl last ↦ subst (RequestOk size blocks) (sym last.1) new
+      | inr old ↦ ok.requests_ok i it old
+    ];
+    jobs_ok = ok.jobs_ok;
+    request_tickets = λ i it at. elim (pushed_at requests request i at) [
+      | inl last ↦ let is = ap (λ (one : Request). one.ticket) last.1 ∙ ticket in omega
+      | inr old ↦ let less = ok.request_tickets i it old in omega
+    ];
+    job_tickets = λ i job at. let less = ok.job_tickets i job at in (omega (less.0), omega (less.1));
+    one_ticket = λ i j one other at at2 same.
+      elim (pushed_at requests request i at) [
+        | inl last ↦ elim (pushed_at requests request j at2) [
+          | inl last2 ↦ last.0 ∙ sym last2.0
+          | inr old2 ↦
+            let less = ok.request_tickets j other old2 in
+            let is = ap (λ (it : Request). it.ticket) last.1 ∙ ticket in
+            absurd omega
+          ]
+        | inr old ↦ elim (pushed_at requests request j at2) [
+          | inl last2 ↦
+            let less = ok.request_tickets i one old in
+            let is = ap (λ (it : Request). it.ticket) last2.1 ∙ ticket in
+            absurd omega
+          | inr old2 ↦ ok.one_ticket i j one other old old2 same
+          ]
+      ];
+  }
+
+  pub begin_ok : (job : Job) → job.ticket ≡ next → job.request < next → JobOk size blocks job
+      → Ok size blocks requests (jobs ++ [ job ]) (next + 1)
+  begin_ok job ticket of new = record {
+    requests_ok = ok.requests_ok;
+    jobs_ok = λ i it at. elim (pushed_at jobs job i at) [
+      | inl last ↦ subst (JobOk size blocks) (sym last.1) new
+      | inr old ↦ ok.jobs_ok i it old
+    ];
+    request_tickets = λ i it at. let less = ok.request_tickets i it at in omega;
+    job_tickets = λ i it at. elim (pushed_at jobs job i at) [
+      | inl last ↦
+        let is = ap (λ (one : Job). one.ticket) last.1 ∙ ticket in
+        let is2 = ap (λ (one : Job). one.request) last.1 in
+        (omega (is), omega (is2, of))
+      | inr old ↦ let less = ok.job_tickets i it old in (omega (less.0), omega (less.1))
+    ];
+    one_ticket = ok.one_ticket;
+  }
+
+  pub stop_ok : (i : ℕ) → Ok size blocks (take i requests ++ drop (i + 1) requests) jobs next
+  stop_ok i = record {
+    requests_ok = λ j it at. let old = left_at requests i j at in ok.requests_ok old.0 it old.1;
+    jobs_ok = ok.jobs_ok;
+    request_tickets = λ j it at. let old = left_at requests i j at in ok.request_tickets old.0 it old.1;
+    job_tickets = ok.job_tickets;
+    one_ticket = λ j j2 one other at at2 same.
+      let old = left_at requests i j at in
+      let old2 = left_at requests i j2 at2 in
+      let is : old.0 ≡ old2.0 = ok.one_ticket old.0 old2.0 one other old.1 old2.1 same in
+      elim old.2 [
+        | inl before ↦ elim old2.2 [
+          | inl before2 ↦ omega (is, before.1, before2.1)
+          | inr after2 ↦ absurd (omega (is, before.0, before.1, after2.0, after2.1))
+          ]
+        | inr after ↦ elim old2.2 [
+          | inl before2 ↦ absurd (omega (is, after.0, after.1, before2.0, before2.1))
+          | inr after2 ↦ omega (is, after.1, after2.1)
+          ]
+      ];
+  }
+
+  pub ended_ok : (i : ℕ) → Ok size blocks requests (take i jobs ++ drop (i + 1) jobs) next
+  ended_ok i = record {
+    requests_ok = ok.requests_ok;
+    jobs_ok = λ j it at. let old = left_at jobs i j at in ok.jobs_ok old.0 it old.1;
+    request_tickets = ok.request_tickets;
+    job_tickets = λ j it at. let old = left_at jobs i j at in ok.job_tickets old.0 it old.1;
+    one_ticket = ok.one_ticket;
+  }
+
+  -- Only blocks that nobody uses change.
+  pub forget_ok : (blocks2 : List Block)
+      → ((b : ℕ) → in_use b requests jobs ≡ true → get_elem? blocks2 b ≡ get_elem? blocks b)
+      → Ok size blocks2 requests jobs next
+  forget_ok blocks2 same = record {
+    requests_ok = λ i request at.
+      keep_request size blocks blocks2 request
+        (λ k b at2. same b (let held = request_holds b requests i k at at2 in grind_qf)) (ok.requests_ok i request at);
+    jobs_ok = λ i job at.
+      keep_job size blocks blocks2 job
+        (λ k b at2. same b (let held = job_holds b jobs i k at at2 in grind_qf)) (ok.jobs_ok i job at);
+    request_tickets = ok.request_tickets;
+    job_tickets = ok.job_tickets;
+    one_ticket = ok.one_ticket;
+  }
+
+  mod _ (i : ℕ) (request : Request) (at : get_elem? requests i ≡ Some request) where
+    mine : RequestOk size blocks request
+    mine = ok.requests_ok i request at
+
+    pub broken_ok : Ok size blocks (set requests i (as_broken request)) jobs next
+    broken_ok =
+        set_ok size blocks blocks requests jobs next i request (as_broken request) ok at refl mine
+          (λ j other _ at2. ok.requests_ok j other at2) ok.jobs_ok
+
+    -- More text leaves the start of the text as it was.
+    pub text_ok : (more : List ℕ) → Ok size blocks (set requests i (with_tokens request more)) jobs next
+    text_ok more =
+        set_ok size blocks blocks requests jobs next i request (with_tokens request more) ok at refl
+          (mine.0, mine.1, (let long = length-append request.tokens more in let le = mine.2 in omega),
+            λ k b at2.
+              let it = mine.3 k b at2 in
+              (it.0, it.1,
+                λ done.
+                  let right = it.2 done in
+                  (right.0, right.1,
+                    right.2 ∙ sym (take-append_of_le ((k + 1) * size) request.tokens more (let le = mine.2 in omega))),
+                it.3))
+          (λ j other _ at3. ok.requests_ok j other at3) ok.jobs_ok
+
+    pub asked_ok : (to : ℕ) → request.asked ≤ to → to ≤ length request.blocks * size
+        → Ok size blocks (set requests i (with_asked request to)) jobs next
+    asked_ok to more fits =
+        set_ok size blocks blocks requests jobs next i request (with_asked request to) ok at refl
+          ((let le = mine.0 in omega), fits, mine.2, mine.3) (λ j other _ at2. ok.requests_ok j other at2) ok.jobs_ok
+
+    -- A new job may use every block of its request, and writes only unfilled ones.
+    pub job_ok : (job : Job) → job.request ≡ request.ticket → job.user ≡ request.user → job.blocks ≡ request.blocks
+        → job.from ≡ request.asked → JobOk size blocks job
+    job_ok job of user same from = λ k b at2.
+        let it = mine.3 k b (ap (λ list. get_elem? list k) (sym same) ∙ at2) in
+        let may : CanUse request.user it.0 =
+          elim (less_or ((k + 1) * size) request.done) [
+            | inl past ↦ (it.2 past).1
+            | inr not_yet ↦ inr (it.3 not_yet).4
+          ] in
+        (it.0, it.1, subst (λ who. CanUse who it.0) (sym user) may,
+          λ writes.
+            let not_yet : request.done < (k + 1) * size =
+              let le = mine.0 in let less = writes.1 in let is = from in omega in
+            let new = it.3 not_yet in
+            (new.0, new.1 ∙ sym of, new.2))
+
+    -- ---- A request gets one idle block
+
+    pub give_ok : (clock b : ℕ) → 1 ≤ size → b < length blocks → in_use b requests jobs ≡ false
+        → Ok size (set blocks b (made request (length request.blocks) false [] clock))
+            (set requests i (with_blocks request [ b ])) jobs next
+    give_ok clock b sized inside free =
+        let place = length request.blocks in
+        let new = made request place false [] clock in
+        let blocks2 = set blocks b new in
+        let apart : (j k c : ℕ) (other : Request) → get_elem? requests j ≡ Some other → get_elem? other.blocks k ≡ Some c
+            → get_elem? blocks2 c ≡ get_elem? blocks c =
+          λ j k c other at2 at3.
+            at_set_other blocks b c new
+              (λ same.
+                let held = request_holds c requests j k at2 at3 in
+                let held2 : in_requests b requests ≡ true = subst (λ n. in_requests n requests ≡ true) same held in
+                absurd grind_qf) in
+        let apart2 : (j k c : ℕ) (job : Job) → get_elem? jobs j ≡ Some job → get_elem? job.blocks k ≡ Some c
+            → get_elem? blocks2 c ≡ get_elem? blocks c =
+          λ j k c job at2 at3.
+            at_set_other blocks b c new
+              (λ same.
+                let held = job_holds c jobs j k at2 at3 in
+                let held2 : in_jobs b jobs ≡ true = subst (λ n. in_jobs n jobs ≡ true) same held in
+                absurd grind_qf) in
+        let old = keep_request size blocks blocks2 request (λ k c at3. apart i k c request at at3) mine in
+        let longer : length (request.blocks ++ [ b ]) ≡ place + 1 = length-append request.blocks [ b ] in
+        set_ok size blocks blocks2 requests jobs next i request (with_blocks request [ b ]) ok at refl
+          (old.0,
+            (let le = old.1 in let one = next_end place size in
+              subst (λ n. request.asked ≤ n * size) (sym longer) (omega (le, one))),
+            old.2,
+            λ k c at3. elim (pushed_at request.blocks b k at3) [
+              | inl last ↦
+                (new,
+                  ap (get_elem? blocks2) last.1 ∙ at_set_same blocks b new inside,
+                  λ past.
+                    let one = next_end k size in
+                    let le = old.0 in
+                    let le2 = old.1 in
+                    let is : k * size ≡ place * size = ap (λ n. n * size) last.0 in
+                    absurd (omega (one, le, le2, is, past, sized)),
+                  λ _. (refl, refl, sym last.0, ap (λ n. ltb n request.public) (sym last.0), refl))
+              | inr before ↦ old.3 k c before
+            ])
+          (λ j other _ at2. keep_request size blocks blocks2 other (λ k c. apart j k c other at2) (ok.requests_ok j other at2))
+          (λ j job at2. keep_job size blocks blocks2 job (λ k c. apart2 j k c job at2) (ok.jobs_ok j job at2))
+
+    -- ---- The blocks that a job completed become filled
+
+    -- A block at place `k` that was filled, or that another place or request writes, doesn't change.
+    unchanged : (blocks2 : List Block) (to : ℕ)
+        → ((b : ℕ)
+            → ((k : ℕ) → get_elem? request.blocks k ≡ Some b → request.done < (k + 1) * size → to < (k + 1) * size)
+            → get_elem? blocks2 b ≡ get_elem? blocks b)
+        → (c : ℕ) (block : Block) → get_elem? blocks c ≡ Some block
+        → ((k : ℕ) → get_elem? request.blocks k ≡ Some c → request.done < (k + 1) * size → Unfilled request k block
+            → (k + 1) * size ≤ to → ⊥)
+        → get_elem? blocks2 c ≡ Some block
+    unchanged blocks2 to others c block there not_ =
+        others c (λ k at2 not_yet. elim (less_or ((k + 1) * size) to) [
+          | inl past ↦
+            let it = mine.3 k c at2 in
+            let same : it.0 ≡ block = same_at blocks c it.1 there in
+            absurd (not_ k at2 not_yet (subst (Unfilled request k) same (it.3 not_yet)) past)
+          | inr later ↦ later
+        ]) ∙ there
+
+    -- Whether a block became filled now.
+    pub now_filled : (blocks2 : List Block) (to : ℕ)
+        → ((b : ℕ)
+            → ((k : ℕ) → get_elem? request.blocks k ≡ Some b → request.done < (k + 1) * size → to < (k + 1) * size)
+            → get_elem? blocks2 b ≡ get_elem? blocks b)
+        → (c : ℕ) (block : Block) → get_elem? blocks c ≡ Some block
+        → ((k : ℕ) × (get_elem? request.blocks k ≡ Some c) × (request.done < (k + 1) * size) × ((k + 1) * size ≤ to))
+          ⊎ (get_elem? blocks2 c ≡ Some block)
+    now_filled blocks2 to others c block there =
+        let kept = unchanged blocks2 to others in
+        let here = block.place in
+        let end_ : (k : ℕ) → block.place ≡ k → (k + 1) * size ≡ (here + 1) * size =
+          λ k is. ap (λ n. (n + 1) * size) (sym is) in
+        elim (less_or ((here + 1) * size) to) [
+          | inr later ↦ inr (kept c block there (λ k _ _ new past.
+              let is = end_ k new.2 in absurd (omega (is, later, past))))
+          | inl past ↦ elim (less_or ((here + 1) * size) request.done) [
+            | inl old ↦ inr (kept c block there (λ k _ not_yet new _.
+                let is = end_ k new.2 in absurd (omega (is, old, not_yet))))
+            | inr not_yet ↦ elim (is_at request.blocks here c) [
+              | inl at2 ↦ inl (here, at2, not_yet, past)
+              | inr not_ ↦ inr (kept c block there (λ k at2 _ new _.
+                  not_ (ap (get_elem? request.blocks) new.2 ∙ at2)))
+              ]
+            ]
+        ]
+
+    -- Two unfilled places of a request never have the same block.
+    pub places_apart : (k k2 b : ℕ) → get_elem? request.blocks k ≡ Some b → get_elem? request.blocks k2 ≡ Some b
+        → request.done < (k + 1) * size → request.done < (k2 + 1) * size → k ≡ k2
+    places_apart k k2 b at2 at3 new new2 =
+        let one = mine.3 k b at2 in
+        let two = mine.3 k2 b at3 in
+        let same : one.0 ≡ two.0 = same_at blocks b one.1 two.1 in
+        sym (one.3 new).2 ∙ ap (λ (it : Block). it.place) same ∙ (two.3 new2).2
+
+    pub place_inside : (k b : ℕ) → get_elem? request.blocks k ≡ Some b → b < length blocks
+    place_inside k b at2 = at_bound blocks b (mine.3 k b at2).1
+
+    pub done_ok : (blocks2 : List Block) (clock to : ℕ)
+        → request.done ≤ to → to ≤ request.asked → to ≤ length request.tokens
+        → ((k b : ℕ) → get_elem? request.blocks k ≡ Some b → request.done < (k + 1) * size → (k + 1) * size ≤ to
+            → get_elem? blocks2 b ≡ Some (made request k true (take ((k + 1) * size) request.tokens) clock))
+        → ((b : ℕ)
+            → ((k : ℕ) → get_elem? request.blocks k ≡ Some b → request.done < (k + 1) * size → to < (k + 1) * size)
+            → get_elem? blocks2 b ≡ get_elem? blocks b)
+        → ((j : ℕ) (job : Job) → get_elem? jobs j ≡ Some job → job.request ≡ request.ticket → job.from < job.to
+            → to ≤ job.from)
+        → Ok size blocks2 (set requests i (with_done request to)) jobs next
+    done_ok blocks2 clock to more fits known filled others alone =
+        let kept = unchanged blocks2 to others in
+        let touched = now_filled blocks2 to others in
+        set_ok size blocks blocks2 requests jobs next i request (with_done request to) ok at refl
+          (fits, mine.1, known,
+            λ k c at2.
+              let it = mine.3 k c at2 in
+              elim (less_or ((k + 1) * size) request.done) [
+                | inl past ↦
+                  let right = it.2 past in
+                  (it.0,
+                    kept c it.0 it.1 (λ k2 _ _ new _. absurd (let not_ = new.0 in let yes_ = right.0 in grind_qf)),
+                    λ _. right,
+                    λ not_yet. absurd (omega (past, not_yet, more)))
+                | inr not_yet ↦
+                  let new = it.3 not_yet in
+                  elim (less_or ((k + 1) * size) to) [
+                    | inl now_ ↦
+                      (made request k true (take ((k + 1) * size) request.tokens) clock,
+                        filled k c at2 not_yet now_,
+                        λ _. (refl, inr refl, refl),
+                        λ later. absurd (omega (now_, later)))
+                    | inr later ↦
+                      (it.0,
+                        kept c it.0 it.1 (λ k2 _ _ new2 past.
+                          let same : k ≡ k2 = sym new.2 ∙ new2.2 in
+                          absurd (let is = ap (λ n. (n + 1) * size) same in omega (is, past, later))),
+                        λ past. absurd (omega (past, later)),
+                        λ _. new)
+                  ]
+              ])
+          (λ j other differs at2.
+            let theirs = ok.requests_ok j other at2 in
+            (theirs.0, theirs.1, theirs.2,
+              λ k c at3.
+                let it = theirs.3 k c at3 in
+                (it.0,
+                  kept c it.0 it.1 (λ k2 _ _ new _.
+                    elim (less_or ((k + 1) * size) other.done) [
+                      | inl past ↦ absurd (let not_ = new.0 in let yes_ = (it.2 past).0 in grind_qf)
+                      | inr not_yet ↦
+                        differs (ok.one_ticket j i other request at2 at (sym (it.3 not_yet).1 ∙ new.1))
+                    ]),
+                  it.2, it.3)))
+          (λ j job at2.
+            let work = ok.jobs_ok j job at2 in
+            λ k c at3.
+              let it = work k c at3 in
+              elim (touched c it.0 it.1) [
+                | inr same ↦ (it.0, same, it.2, it.3)
+                | inl now_ ↦
+                  let k2 = now_.0 in
+                  let was = mine.3 k2 c now_.1 in
+                  let new : Unfilled request k2 it.0 =
+                    subst (Unfilled request k2) (same_at blocks c was.1 it.1) (was.3 now_.2) in
+                  (made request k2 true (take ((k2 + 1) * size) request.tokens) clock,
+                    filled k2 c now_.1 now_.2 now_.3,
+                    elim it.2 [
+                      | inl public ↦ inl (sym new.3 ∙ public)
+                      | inr user ↦ inr (sym new.4 ∙ user)
+                    ],
+                    λ writes.
+                      let old = it.3 writes in
+                      let after : to ≤ job.from =
+                        alone j job at2 (sym old.1 ∙ new.1) writes.0 in
+                      let is = ap (λ n. (n + 1) * size) (sym old.2 ∙ new.2) in
+                      absurd (let less = writes.1 in let past = now_.3 in omega (is, after, less, past)))
+              ])
+
+-- ---- Many blocks at once
+
+handed_same : (request request2 : Request) (clock k : ℕ) (list : List ℕ) (blocks : List Block)
+    → ((k2 : ℕ) → made request2 k2 false [] clock ≡ made request k2 false [] clock)
+    → handed request2 clock k list blocks ≡ handed request clock k list blocks
+handed_same request request2 clock k [] blocks same = refl
+handed_same request request2 clock k (b ∷ list) blocks same =
+    ap (λ it. handed request2 clock (suc k) list (set blocks b it)) (same k)
+    ∙ handed_same request request2 clock (suc k) list (set blocks b (made request k false [] clock)) same
+
+-- After one request changed, a block that its new version doesn't hold is as idle as before.
+still_idle : (b i : ℕ) (requests : List Request) (request2 : Request)
+    → in_requests b requests ≡ false
+    → has b request2.blocks ≡ false
+    → in_requests b (set requests i request2) ≡ false
+still_idle b i [] request2 none _ = none
+still_idle b zero (x ∷ requests) request2 none new = grind_qf
+still_idle b (suc i) (x ∷ requests) request2 none new =
+    let rest : in_requests b requests ≡ false = grind_qf in
+    let ih = still_idle b i requests request2 rest new in
+    grind_qf
+
+held_false : (b i : ℕ) (requests : List Request) {request : Request}
+    → get_elem? requests i ≡ Some request
+    → in_requests b requests ≡ false
+    → has b request.blocks ≡ false
+held_false b i [] at _ = absurd grind_qf
+held_false b zero (x ∷ requests) {request} at none =
+    let same : x ≡ request = grind_qf in
+    subst (λ (it : Request). has b it.blocks ≡ false) same grind_qf
+held_false b (suc i) (x ∷ requests) at none = held_false b i requests at grind_qf
+
+pub handed_ok : (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next : ℕ)
+    → Ok size blocks requests jobs next
+    → (i : ℕ) (request : Request)
+    → get_elem? requests i ≡ Some request
+    → (clock : ℕ) (list : List ℕ)
+    → 1 ≤ size
+    → ((k b : ℕ) → get_elem? list k ≡ Some b → (b < length blocks) × (in_use b requests jobs ≡ false))
+    → ((k k2 b : ℕ) → get_elem? list k ≡ Some b → get_elem? list k2 ≡ Some b → k ≡ k2)
+    → Ok size (handed request clock (length request.blocks) list blocks) (set requests i (with_blocks request list)) jobs next
+handed_ok size blocks requests jobs next ok i request at clock [] sized idle_ apart =
+    let same : with_blocks request [] ≡ request =
+      ap (λ all. record {
+        ticket = request.ticket; user = request.user; public = request.public; tokens = request.tokens;
+        blocks = all; asked = request.asked; done = request.done; broken = request.broken }) (append-nil request.blocks) in
+    subst (λ all. Ok size blocks all jobs next)
+      (sym (ap (set requests i) same ∙ set_itself requests i at)) ok
+handed_ok size blocks requests jobs next ok i request at clock (b ∷ list) sized idle_ apart =
+    let first = idle_ 0 b refl in
+    let place = length request.blocks in
+    let request2 = with_blocks request [ b ] in
+    let blocks2 = set blocks b (made request place false [] clock) in
+    let requests2 = set requests i request2 in
+    let ok2 = give_ok size blocks requests jobs next ok i request at clock b sized first.0 first.1 in
+    let at2 : get_elem? requests2 i ≡ Some request2 = set_at requests i request2 at in
+    let ih = handed_ok size blocks2 requests2 jobs next ok2 i request2 at2 clock list sized
+      (λ k c at3.
+        let it = idle_ (suc k) c at3 in
+        let none : in_requests c requests ≡ false = let not_ = it.1 in grind_qf in
+        let none2 : in_jobs c jobs ≡ false = let not_ = it.1 in grind_qf in
+        let differs : b ≢ c = λ same.
+          absurd (let is = apart 0 (suc k) b refl (at3 ∙ ap Some (sym same)) in omega is) in
+        let new : has c (request.blocks ++ [ b ]) ≡ false =
+          has-append c request.blocks [ b ]
+          ∙ (let old = held_false c i requests at none in grind) in
+        let rest = still_idle c i requests request2 none new in
+        ((let less = it.0 in let long = length-set blocks b (made request place false [] clock) in omega), grind_qf))
+      (λ k k2 c at3 at4. let is = apart (suc k) (suc k2) c at3 at4 in omega is) in
+    let longer : length request2.blocks ≡ suc place = let one = length-append request.blocks [ b ] in omega one in
+    let left : handed request2 clock (length request2.blocks) list blocks2 ≡ handed request clock (suc place) list blocks2 =
+      ap (λ n. handed request2 clock n list blocks2) longer
+      ∙ handed_same request request2 clock (suc place) list blocks2 (λ k2. refl) in
+    let right : set requests2 i (with_blocks request2 list) ≡ set requests i (with_blocks request (b ∷ list)) =
+      set-set requests i request2 (with_blocks request2 list)
+      ∙ ap (λ all. set requests i (record {
+          ticket = request.ticket; user = request.user; public = request.public; tokens = request.tokens;
+          blocks = all; asked = request.asked; done = request.done; broken = request.broken }))
+          (append_assoc request.blocks [ b ] list) in
+    subst (λ all. Ok size all (set requests i (with_blocks request (b ∷ list))) jobs next) left
+      (subst (λ all. Ok size (handed request2 clock (length request2.blocks) list blocks2) all jobs next) right ih)
+
+-- ---- What the rules promise about users and writers
+
+may_use : (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next : ℕ)
+    → Ok size blocks requests jobs next
+    → (user : List ℕ) (b : ℕ) (block : Block)
+    → get_elem? blocks b ≡ Some block
+    → Holds user b requests jobs
+    → CanUse user block
+may_use size blocks requests jobs next ok user b block there (inl held) =
+    let i = held.0 in
+    let k = held.1 in
+    let request = held.2 in
+    let it = (ok.requests_ok i request held.3).3 k b held.5 in
+    let may : CanUse request.user it.0 =
+      elim (less_or ((k + 1) * size) request.done) [
+        | inl past ↦ (it.2 past).1
+        | inr not_yet ↦ inr (it.3 not_yet).4
+      ] in
+    subst (λ who. CanUse who block) held.4 (subst (CanUse request.user) (same_at blocks b it.1 there) may)
+may_use size blocks requests jobs next ok user b block there (inr held) =
+    let job = held.2 in
+    let it = ok.jobs_ok held.0 job held.3 held.1 b held.5 in
+    subst (λ who. CanUse who block) held.4 (subst (CanUse job.user) (same_at blocks b it.1 there) it.2)
+
+only_user : (user : List ℕ) (block : Block) → block.public ≡ false → CanUse user block → block.user ≡ user
+only_user user block private (inl public) = absurd grind_qf
+only_user user block private (inr same) = same
+
+mod _ (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next : ℕ)
+    (ok : Ok size blocks requests jobs next) where
+  pub same_user_holds : SameUser blocks requests jobs
+  same_user_holds b block one other there private held held2 =
+      sym (only_user one block private (may_use size blocks requests jobs next ok one b block there held))
+      ∙ only_user other block private (may_use size blocks requests jobs next ok other b block there held2)
+
+  pub one_writer_holds : OneWriter size blocks requests jobs
+  one_writer_holds i k b job at at2 writes =
+      let it = ok.jobs_ok i job at k b at2 in
+      let mine = it.3 writes in
+      ((λ block there. subst (λ (one : Block). one.filled ≡ false) (same_at blocks b it.1 there) mine.0),
+        (λ i2 k2 other at3 at4 writes2.
+          let it2 = ok.jobs_ok i2 other at3 k2 b at4 in
+          sym (it2.3 writes2).1 ∙ ap (λ (one : Block). one.writer) (same_at blocks b it2.1 it.1) ∙ mine.1),
+        λ i2 k2 request at3 at4.
+          let it2 = (ok.requests_ok i2 request at3).3 k2 b at4 in
+          let same : it2.0 ≡ it.0 = same_at blocks b it2.1 it.1 in
+          elim (less_or ((k2 + 1) * size) request.done) [
+            | inl past ↦
+              let full : it.0.filled ≡ true = subst (λ (one : Block). one.filled ≡ true) same (it2.2 past).0 in
+              absurd (let not_ = mine.0 in grind_qf)
+            | inr not_yet ↦
+              sym (it2.3 not_yet).1 ∙ ap (λ (one : Block). one.writer) same ∙ mine.1
+          ])
+
+-- ---- One round of each loop
+
+pub mark_next : (marks marks2 old : List Bool) (list : List ℕ) (at x : ℕ)
+    → get_elem? list at ≡ Some x
+    → length marks ≡ length old
+    → ((x < length marks) × (marks2 ≡ set marks x true)) ⊎ ((length marks ≤ x) × (marks2 ≡ marks))
+    → ((b : ℕ) → b < length old → get_or marks b false ≡ (get_or old b false || has b (take at list)))
+    → (b : ℕ) → b < length old → get_or marks2 b false ≡ (get_or old b false || has b (take (at + 1) list))
+mark_next marks marks2 old list at x here long change before b inside =
+    let more : has b (take (at + 1) list) ≡ (has b (take at list) || has b [ x ]) =
+      ap (has b) (take_next list at here) ∙ has-append b (take at list) [ x ] in
+    let was = before b inside in
+    elim change [
+      | inl set_ ↦ elim (same_or_not x b) [
+        | inl same ↦
+          let there : get_or marks2 b false ≡ true =
+            ap (λ all. get_or all b false) set_.1
+            ∙ subst (λ n. get_or (set marks x true) n false ≡ true) same (get_or-set_same marks x true false set_.0) in
+          let found : has b [ x ] ≡ true = grind in
+          grind_qf
+        | inr apart ↦
+          let there : get_or marks2 b false ≡ get_or marks b false =
+            ap (λ all. get_or all b false) set_.1 ∙ get_or-set-ne marks x b true false apart in
+          let none : has b [ x ] ≡ false = grind in
+          grind_qf
+        ]
+      | inr same ↦
+        let there : get_or marks2 b false ≡ get_or marks b false = ap (λ all. get_or all b false) same.1 in
+        let none : has b [ x ] ≡ false = let less = same.0 in grind in
+        grind_qf
+    ]
+
+pub chosen_next : (marks marks2 old : List Bool) (chosen chosen2 : List ℕ) (size x : ℕ)
+    → marks2 ≡ set marks x true
+    → chosen2 ≡ chosen ++ [ x ]
+    → x < size
+    → x < length marks
+    → get_or marks x false ≡ false
+    → length marks ≡ length old
+    → ((k b : ℕ) → get_elem? chosen k ≡ Some b
+        → (b < size) × (get_or old b false ≡ false) × (get_or marks b false ≡ true))
+    → ((k k2 b : ℕ) → get_elem? chosen k ≡ Some b → get_elem? chosen k2 ≡ Some b → k ≡ k2)
+    → ((b : ℕ) → get_or old b false ≡ true → get_or marks b false ≡ true)
+    → (unmarked (length marks) marks + length chosen ≡ unmarked (length old) old)
+    → ((k b : ℕ) → get_elem? chosen2 k ≡ Some b
+        → (b < size) × (get_or old b false ≡ false) × (get_or marks2 b false ≡ true))
+      × ((k k2 b : ℕ) → get_elem? chosen2 k ≡ Some b → get_elem? chosen2 k2 ≡ Some b → k ≡ k2)
+      × ((b : ℕ) → get_or old b false ≡ true → get_or marks2 b false ≡ true)
+      × (unmarked (length marks2) marks2 + length chosen2 ≡ unmarked (length old) old)
+chosen_next marks marks2 old chosen chosen2 size x is is2 inside inside2 free long good apart still count =
+    let marked : get_or marks2 x false ≡ true =
+      ap (λ all. get_or all x false) is ∙ get_or-set_same marks x true false inside2 in
+    let stay : (b : ℕ) → get_or marks b false ≡ true → get_or marks2 b false ≡ true =
+      λ b yes_. elim (same_or_not x b) [
+        | inl same ↦ subst (λ n. get_or marks2 n false ≡ true) same marked
+        | inr differs ↦ ap (λ all. get_or all b false) is ∙ get_or-set-ne marks x b true false differs ∙ yes_
+      ] in
+    let was_free : get_or old x false ≡ false =
+      elim (either (get_or old x false)) [
+        | inl yes_ ↦ absurd (let now_ = still x yes_ in grind_qf)
+        | inr not_ ↦ not_
+      ] in
+    let last : (k b : ℕ) → get_elem? chosen2 k ≡ Some b
+        → ((k ≡ length chosen) × (b ≡ x)) ⊎ (get_elem? chosen k ≡ Some b) =
+      λ k b at. pushed_at chosen x k (ap (λ all. get_elem? all k) (sym is2) ∙ at) in
+    ((λ k b at. elim (last k b at) [
+        | inl new ↦
+          (subst (λ n. n < size) (sym new.1) inside,
+            subst (λ n. get_or old n false ≡ false) (sym new.1) was_free,
+            subst (λ n. get_or marks2 n false ≡ true) (sym new.1) marked)
+        | inr old_ ↦ let it = good k b old_ in (it.0, it.1, stay b it.2)
+      ]),
+      (λ k k2 b at at2. elim (last k b at) [
+        | inl new ↦ elim (last k2 b at2) [
+          | inl new2 ↦ new.0 ∙ sym new2.0
+          | inr old2 ↦
+            absurd (let it = (good k2 b old2).2 in let it2 = subst (λ n. get_or marks n false ≡ false) (sym new.1) free in grind_qf)
+          ]
+        | inr old_ ↦ elim (last k2 b at2) [
+          | inl new2 ↦
+            absurd (let it = (good k b old_).2 in let it2 = subst (λ n. get_or marks n false ≡ false) (sym new2.1) free in grind_qf)
+          | inr old2 ↦ apart k k2 b old_ old2
+          ]
+      ]),
+      (λ b yes_. stay b (still b yes_)),
+      (let one = one_more_mark (length marks) x marks inside2 inside2 free in
+        let same : unmarked (length marks2) marks2 ≡ unmarked (length marks) (set marks x true) =
+          ap (λ all. unmarked (length all) all) is ∙ ap (λ n. unmarked n (set marks x true)) (length-set marks x true) in
+        let more : length chosen2 ≡ length chosen + 1 = ap length is2 ∙ length-append chosen [ x ] in
+        omega (one, same, more, count)))
+
+pub handed_next : (request : Request) (clock first at : ℕ) (chosen : List ℕ) (blocks : List Block) (x : ℕ)
+    → get_elem? chosen at ≡ Some x
+    → handed request clock (first + (at + 1)) (drop (at + 1) chosen) (set blocks x (made request (first + at) false [] clock))
+      ≡ handed request clock (first + at) (drop at chosen) blocks
+handed_next request clock first at chosen blocks x here =
+    ap (λ n. handed request clock n (drop (at + 1) chosen) (set blocks x (made request (first + at) false [] clock)))
+      (next_place first at)
+    ∙ sym (ap (λ list. handed request clock (first + at) list blocks) (drop_next chosen at here))
+
+mod _ (size to clock : ℕ) (request : Request) (old : List Block) where
+  -- Whether the block at place `k` has to be filled.
+  abbrev pub FilledBefore : (place : ℕ) → List Block → Type 0
+  FilledBefore place blocks =
+      ((k k2 b : ℕ) → get_elem? request.blocks k ≡ Some b → get_elem? request.blocks k2 ≡ Some b
+        → request.done < (k + 1) * size → request.done < (k2 + 1) * size → k ≡ k2)
+      → (k b : ℕ) → get_elem? request.blocks k ≡ Some b → b < length old → k < place
+      → request.done < (k + 1) * size
+      → get_elem? blocks b ≡ Some (made request k true (take ((k + 1) * size) request.tokens) clock)
+
+  abbrev pub OthersSame : List Block → Type 0
+  OthersSame blocks =
+      (b : ℕ)
+      → ((k : ℕ) → get_elem? request.blocks k ≡ Some b → request.done < (k + 1) * size → to < (k + 1) * size)
+      → get_elem? blocks b ≡ get_elem? old b
+
+  pub fill_next : (blocks blocks2 : List Block) (place x : ℕ)
+      → get_elem? request.blocks place ≡ Some x
+      → length blocks ≡ length old
+      → (place + 1) * size ≤ to
+      → ((request.done < (place + 1) * size) × (x < length blocks)
+          × (blocks2 ≡ set blocks x (made request place true (take ((place + 1) * size) request.tokens) clock)))
+        ⊎ (((request.done < (place + 1) * size → length blocks ≤ x)) × (blocks2 ≡ blocks))
+      → FilledBefore place blocks
+      → OthersSame blocks
+      → FilledBefore (place + 1) blocks2 × OthersSame blocks2
+  fill_next blocks blocks2 place x here long fits (inl new) before same =
+      let block = made request place true (take ((place + 1) * size) request.tokens) clock in
+      ((λ apart k b at inside less not_yet. elim (same_or_not k place) [
+          | inl is ↦
+            let which : x ≡ b = same_at request.blocks place here (ap (get_elem? request.blocks) (sym is) ∙ at) in
+            ap (λ all. get_elem? all b) new.2
+            ∙ subst (λ n. get_elem? (set blocks x block) n ≡ Some block) which (at_set_same blocks x block new.1)
+            ∙ ap (λ n. Some (made request n true (take ((n + 1) * size) request.tokens) clock)) (sym is)
+          | inr differs ↦
+            ap (λ all. get_elem? all b) new.2
+            ∙ at_set_other blocks x b block
+                (λ is. differs (apart k place b at (here ∙ ap Some (sym is)) not_yet new.0))
+            ∙ before apart k b at inside (omega (less, differs)) not_yet
+        ]),
+        (λ b none.
+          ap (λ all. get_elem? all b) new.2
+          ∙ at_set_other blocks x b block
+              (λ is. absurd (let later = none place (here ∙ ap Some (sym is)) new.0 in omega (later, fits)))
+          ∙ same b none))
+  fill_next blocks blocks2 place x here long fits (inr kept) before same =
+      ((λ apart k b at inside less not_yet. elim (same_or_not k place) [
+          | inl is ↦
+            let which : x ≡ b = same_at request.blocks place here (ap (get_elem? request.blocks) (sym is) ∙ at) in
+            let after = kept.0 (subst (λ n. request.done < (n + 1) * size) is not_yet) in
+            absurd (omega (after, which, inside, long))
+          | inr differs ↦
+            ap (λ all. get_elem? all b) kept.1 ∙ before apart k b at inside (omega (less, differs)) not_yet
+        ]),
+        (λ b none. ap (λ all. get_elem? all b) kept.1 ∙ same b none))
+
+-- The parts of a new block can be equal without being written the same way.
+pub made_is : (request : Request) (k : ℕ) (filled : Bool) (text : List ℕ) (clock : ℕ) {user : List ℕ} {place : ℕ} {tokens : List ℕ}
+    → user ≡ request.user
+    → place ≡ k
+    → tokens ≡ text
+    → record {
+        public = ltb place request.public; user = user; writer = request.ticket; place = place; filled = filled;
+        tokens = tokens; last = clock }
+      ≡ made request k filled text clock
+made_is request k filled text clock {user} {place} {tokens} one two three =
+    let new : List ℕ → ℕ → List ℕ → Block = λ user2 place2 tokens2. record {
+        public = ltb place2 request.public; user = user2; writer = request.ticket; place = place2; filled = filled;
+        tokens = tokens2; last = clock } in
+    ap (λ it. new it place tokens) one ∙ ap (λ it. new request.user it tokens) two ∙ ap (new request.user k) three
+
+pub requests_next : (b at : ℕ) (requests : List Request) {request : Request}
+    → get_elem? requests at ≡ Some request
+    → in_requests b (take (at + 1) requests) ≡ (in_requests b (take at requests) || has b request.blocks)
+requests_next b at requests {request} here =
+    ap (in_requests b) (take_next requests at here) ∙ in_requests-append b (take at requests) [ request ] ∙ grind_qf
+
+pub jobs_next : (b at : ℕ) (jobs : List Job) {job : Job}
+    → get_elem? jobs at ≡ Some job
+    → in_jobs b (take (at + 1) jobs) ≡ (in_jobs b (take at jobs) || has b job.blocks)
+jobs_next b at jobs {job} here =
+    ap (in_jobs b) (take_next jobs at here) ∙ in_jobs-append b (take at jobs) [ job ] ∙ grind_qf
+
+pub or_false : (a : Bool) → a ≡ (a || false)
+or_false true = refl
+or_false false = refl
+
+pub at_or : {A : Type 0} (list : List A) (i : ℕ) (other : A) {x : A} → get_elem? list i ≡ Some x → get_or list i other ≡ x
+at_or [] _ _ at = grind_qf
+at_or (y ∷ list) zero _ at = grind_qf
+at_or (y ∷ list) (suc i) other at = at_or list i other at
+
+pub or_assoc : (a b c : Bool) → (a || (b || c)) ≡ ((a || b) || c)
+or_assoc true b c = refl
+or_assoc false b c = refl
+
+pub forget_next : (blocks old : List Block) (marks : List Bool) (at : ℕ) (block empty : Block)
+    → get_elem? blocks at ≡ Some block
+    → empty.filled ≡ false
+    → get_or marks at false ≡ false
+    → ((b : ℕ) (one : Block) → b < at → get_elem? blocks b ≡ Some one → get_or marks b false ≡ false → one.filled ≡ false)
+    → ((b : ℕ) → get_or marks b false ≡ true → get_elem? blocks b ≡ get_elem? old b)
+    → ((b : ℕ) (one : Block) → b < at + 1 → get_elem? (set blocks at empty) b ≡ Some one → get_or marks b false ≡ false
+        → one.filled ≡ false)
+      × ((b : ℕ) → get_or marks b false ≡ true → get_elem? (set blocks at empty) b ≡ get_elem? old b)
+forget_next blocks old marks at block empty here none free gone same =
+    ((λ b one less there not_ .
+        elim (at_set blocks at b empty there) [
+          | inl new ↦ ap (λ (it : Block). it.filled) new.1 ∙ none
+          | inr kept ↦ gone b one (let differs = kept.0 in omega) kept.1 not_
+        ]),
+      (λ b yes_.
+        at_set_other blocks at b empty (λ is. absurd (let no_ = subst (λ n. get_or marks n false ≡ false) (sym is) free in grind_qf))
+        ∙ same b yes_))
+
+-- After one request changed, each request keeps its ticket, its user, its blocks and its text.
+pub all_kept : (requests : List Request) (i : ℕ) (request request2 : Request)
+    → get_elem? requests i ≡ Some request
+    → (request2.ticket ≡ request.ticket) × (request2.user ≡ request.user) × (request2.blocks ≡ request.blocks)
+      × (request2.tokens ≡ request.tokens)
+    → (length (set requests i request2) ≡ length requests)
+      × ((j : ℕ) (one : Request) → get_elem? requests j ≡ Some one
+        → (after : Request) × (get_elem? (set requests i request2) j ≡ Some after) × (after.ticket ≡ one.ticket)
+          × (after.user ≡ one.user) × (after.blocks ≡ one.blocks) × (after.tokens ≡ one.tokens))
+all_kept requests i request request2 at same =
+    (length-set requests i request2,
+      λ j one there. elim (same_or_not i j) [
+        | inl is ↦
+          let which : request ≡ one = same_at requests i at (ap (get_elem? requests) is ∙ there) in
+          (request2,
+            subst (λ n. get_elem? (set requests i request2) n ≡ Some request2) is (set_at requests i request2 at),
+            same.0 ∙ ap (λ (it : Request). it.ticket) which, same.1 ∙ ap (λ (it : Request). it.user) which,
+            same.2 ∙ ap (λ (it : Request). it.blocks) which, same.3 ∙ ap (λ (it : Request). it.tokens) which)
+        | inr apart ↦ (one, at_set_other requests i j request2 (λ is. apart (sym is)) ∙ there, refl, refl, refl, refl)
+      ])

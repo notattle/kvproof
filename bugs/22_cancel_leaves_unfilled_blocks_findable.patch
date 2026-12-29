@@ -1,0 +1,61 @@
+--- a/blocks/proofs/Lib.antt
++++ b/blocks/proofs/Lib.antt
+@@ -519,48 +519,6 @@
+       sized = was.sized; ok = ok2;
+       same_user = same_user_holds old.size old.blocks known.borrow-remove.new old.jobs old.next ok2;
+       one_writer = one_writer_holds old.size old.blocks known.borrow-remove.new old.jobs old.next ok2;
+-    }
+-
+-pub impl-Manager-begin-invariant_of-self {𝓁} : impl-Manager-begin-invariant_of-self-goal {𝓁}
+-impl-Manager-begin-invariant_of-self known =
+-    let old = known.args.self.old in
+-    let was = known.ranges.self-invariant in
+-    let size = old.size in
+-    let i = known.in-Some.field-0 in
+-    let to = known.args.to in
+-    let request = known.element-value.value in
+-    let here : get_elem? old.requests i ≡ Some request =
+-      grind_qf only (known.element-value.is, known.deref-request.ensures.value) in
+-    let found = known.request-at.ensures.found i known.in-Some.is in
+-    let ticket : request.ticket ≡ known.args.ticket =
+-      ap (λ (it : Request). it.ticket) (same_at old.requests i here found.1) ∙ found.2 in
+-    let user : known.to_vec.result ≡ request.user =
+-      equal_clones _ _ known.to_vec.ensures.value ∙ grind_qf only (known.deref.ensures.value) in
+-    let blocks_ : known.to_vec-2.result ≡ request.blocks =
+-      equal_clones _ _ known.to_vec-2.ensures.value ∙ grind_qf only (known.deref-2.ensures.value) in
+-    let room : known.in-Some-checked_mul.field-0 ≡ length request.blocks * size =
+-      let len = known.len.ensures.value in
+-      let mul = known.checked_mul-room.ensures.value in
+-      let some_ = known.in-Some-checked_mul.is in
+-      grind_qf only (len, mul, some_) in
+-    let fits : to ≤ length request.blocks * size = let a = known.if-to-room.is in omega in
+-    let job : Job = record {
+-      ticket = old.next; request = known.args.ticket; user = known.to_vec.result; blocks = known.to_vec-2.result;
+-      from = request.asked; to = to } in
+-    let work = job_ok size old.blocks old.requests old.jobs old.next was.ok i request here job (sym ticket) user blocks_ refl in
+-    let older = was.ok.request_tickets i request here in
+-    let ok1 = asked_ok size old.blocks old.requests old.jobs old.next was.ok i request here to known.if-to-asked.is fits in
+-    let requests2 : known.borrow-deref_mut.new ≡ set old.requests i (with_asked request to) =
+-      grind_qf only (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value,
+-        known.element-value-2.is, here) in
+-    let ok2 = subst (λ all. Ok size old.blocks known.borrow-deref_mut.new all (old.next + 1)) (sym known.push.ensures.value)
+-      (subst (λ all. Ok size old.blocks all (old.jobs ++ [ job ]) (old.next + 1)) (sym requests2)
+-        (begin_ok size old.blocks (set old.requests i (with_asked request to)) old.jobs old.next ok1 job refl
+-          (subst (λ n. n < old.next) ticket older) work)) in
+-    record {
+-      sized = was.sized; ok = ok2;
+-      same_user = same_user_holds size old.blocks known.borrow-deref_mut.new known.borrow-push.new (old.next + 1) ok2;
+-      one_writer = one_writer_holds size old.blocks known.borrow-deref_mut.new known.borrow-push.new (old.next + 1) ok2;
+     }
+ 
+ -- The rules after work left the list.
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -601,6 +601,7 @@
+         let begun = self.next;
+         self.next += 1;
+         self.requests[at].asked = to;
++        fill(&mut self.blocks, &self.requests[at], to, self.size, self.clock);
+         self.jobs.push(job);
+         Begun::Work(begun)
+     }

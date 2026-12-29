@@ -1,0 +1,147 @@
+-- The words that the contracts in src/lib.rt use.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.blocks.types use Block, Job, Request
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, eqb, false, length, ltb, take, true, ℕ, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or, set
+
+-- ---- Who may use a block
+
+-- A block is for everybody, or for the user that it was given to.
+abbrev pub CanUse : (user : List ℕ) → Block → Type 0
+CanUse user block = (block.public ≡ true) ⊎ (block.user ≡ user)
+
+abbrev pub has : (number : ℕ) → List ℕ → Bool
+has _ [] = false
+has number (x ∷ rest) = eqb x number || has number rest
+
+abbrev pub in_requests : (block : ℕ) → List Request → Bool
+in_requests _ [] = false
+in_requests block (request ∷ rest) = has block request.blocks || in_requests block rest
+
+abbrev pub in_jobs : (block : ℕ) → List Job → Bool
+in_jobs _ [] = false
+in_jobs block (job ∷ rest) = has block job.blocks || in_jobs block rest
+
+-- A block is in use while a request or a job holds it.
+abbrev pub in_use : (block : ℕ) → List Request → List Job → Bool
+in_use block requests jobs = in_requests block requests || in_jobs block jobs
+
+-- How many of the first `count` blocks are not in use.
+abbrev pub idle : (count : ℕ) → List Request → List Job → ℕ
+idle zero _ _ = 0
+idle (suc count) requests jobs = idle count requests jobs + cond (in_use count requests jobs) 0 1
+
+-- How many of the first `count` marks are missing.
+abbrev pub unmarked : (count : ℕ) → List Bool → ℕ
+unmarked zero _ = 0
+unmarked (suc count) marks = unmarked count marks + cond (get_or marks count false) 0 1
+
+-- This user has a request or a job that holds the block.
+abbrev pub Holds : (user : List ℕ) (block : ℕ) → List Request → List Job → Type 0
+Holds user block requests jobs =
+    ((i k : ℕ) × (request : Request) × (get_elem? requests i ≡ Some request) × (request.user ≡ user)
+      × (get_elem? request.blocks k ≡ Some block))
+    ⊎ ((i k : ℕ) × (job : Job) × (get_elem? jobs i ≡ Some job) × (job.user ≡ user)
+      × (get_elem? job.blocks k ≡ Some block))
+
+-- ---- What a block holds
+
+-- The block is filled, this user may read it, and it holds exactly the tokens up to `end` of this text.
+abbrev pub Right : (user : List ℕ) (tokens : List ℕ) (end : ℕ) → Block → Type 0
+Right user tokens end block = (block.filled ≡ true) × CanUse user block × (block.tokens ≡ take end tokens)
+
+-- A block that this request writes and that isn't filled yet, at place `k` of the request.
+abbrev pub Unfilled : Request → (k : ℕ) → Block → Type 0
+Unfilled request k block =
+    (block.filled ≡ false) × (block.writer ≡ request.ticket) × (block.place ≡ k)
+    × (block.public ≡ ltb k request.public) × (block.user ≡ request.user)
+
+-- This job writes at least one token of the block at place `k`.
+abbrev pub Writes : (size : ℕ) → Job → (k : ℕ) → Type 0
+Writes size job k = (job.from < job.to) × (job.from < (k + 1) * size) × (k * size < job.to)
+
+-- ---- The rules
+
+-- Each block of a request holds the right text if the request passed its end, and is unfilled otherwise.
+abbrev pub RequestOk : (size : ℕ) → List Block → Request → Type 0
+RequestOk size blocks request =
+    (request.done ≤ request.asked) × (request.asked ≤ length request.blocks * size)
+    × (request.done ≤ length request.tokens)
+    × ((k b : ℕ) → get_elem? request.blocks k ≡ Some b
+        → (block : Block) × (get_elem? blocks b ≡ Some block)
+          × ((k + 1) * size ≤ request.done → Right request.user request.tokens ((k + 1) * size) block)
+          × (request.done < (k + 1) * size → Unfilled request k block))
+
+-- A job uses only blocks that its user may use. The blocks that it writes are unfilled, and were
+-- given to its request.
+abbrev pub JobOk : (size : ℕ) → List Block → Job → Type 0
+JobOk size blocks job =
+    (k b : ℕ) → get_elem? job.blocks k ≡ Some b
+    → (block : Block) × (get_elem? blocks b ≡ Some block) × CanUse job.user block
+      × (Writes size job k → (block.filled ≡ false) × (block.writer ≡ job.request) × (block.place ≡ k))
+
+pub record Ok (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next : ℕ) : Type 0 where
+  pub requests_ok : (i : ℕ) (request : Request) → get_elem? requests i ≡ Some request → RequestOk size blocks request
+  pub jobs_ok : (i : ℕ) (job : Job) → get_elem? jobs i ≡ Some job → JobOk size blocks job
+  pub request_tickets : (i : ℕ) (request : Request) → get_elem? requests i ≡ Some request → request.ticket < next
+  pub job_tickets : (i : ℕ) (job : Job) → get_elem? jobs i ≡ Some job → (job.ticket < next) × (job.request < next)
+  pub one_ticket : (i j : ℕ) (one other : Request) → get_elem? requests i ≡ Some one → get_elem? requests j ≡ Some other
+      → one.ticket ≡ other.ticket → i ≡ j
+
+-- All users of a block that isn't public are the same user.
+abbrev pub SameUser : List Block → List Request → List Job → Type 0
+SameUser blocks requests jobs =
+    (b : ℕ) (block : Block) (one other : List ℕ) → get_elem? blocks b ≡ Some block → block.public ≡ false
+    → Holds one b requests jobs → Holds other b requests jobs → one ≡ other
+
+-- While a job writes a block, the block isn't filled, so nobody can find it. Each other job that
+-- writes it, and each request that holds it, is of the same request.
+abbrev pub OneWriter : (size : ℕ) → List Block → List Request → List Job → Type 0
+OneWriter size blocks requests jobs =
+    (i k b : ℕ) (job : Job) → get_elem? jobs i ≡ Some job → get_elem? job.blocks k ≡ Some b → Writes size job k
+    → ((block : Block) → get_elem? blocks b ≡ Some block → block.filled ≡ false)
+      × ((i2 k2 : ℕ) (other : Job) → get_elem? jobs i2 ≡ Some other → get_elem? other.blocks k2 ≡ Some b
+          → Writes size other k2 → other.request ≡ job.request)
+      × ((i2 k2 : ℕ) (request : Request) → get_elem? requests i2 ≡ Some request → get_elem? request.blocks k2 ≡ Some b
+          → request.ticket ≡ job.request)
+
+-- ---- What the functions do
+
+-- The block at place `k` of a request: `text` is `[]` as long as it isn't filled.
+abbrev pub made : Request → (k : ℕ) (filled : Bool) (text : List ℕ) (clock : ℕ) → Block
+made request k filled text clock = record {
+  public = ltb k request.public; user = request.user; writer = request.ticket; place = k; filled = filled;
+  tokens = text; last = clock }
+
+-- These blocks go to a request, from place `k` on.
+abbrev pub handed : Request → (clock k : ℕ) → List ℕ → List Block → List Block
+handed _ _ _ [] blocks = blocks
+handed request clock k (b ∷ rest) blocks =
+    handed request clock (suc k) rest (set blocks b (made request k false [] clock))
+
+abbrev pub with_blocks : Request → List ℕ → Request
+with_blocks request more = record {
+  ticket = request.ticket; user = request.user; public = request.public; tokens = request.tokens;
+  blocks = request.blocks ++ more; asked = request.asked; done = request.done; broken = request.broken }
+
+abbrev pub with_tokens : Request → List ℕ → Request
+with_tokens request more = record {
+  ticket = request.ticket; user = request.user; public = request.public; tokens = request.tokens ++ more;
+  blocks = request.blocks; asked = request.asked; done = request.done; broken = request.broken }
+
+abbrev pub with_asked : Request → ℕ → Request
+with_asked request asked = record {
+  ticket = request.ticket; user = request.user; public = request.public; tokens = request.tokens;
+  blocks = request.blocks; asked = asked; done = request.done; broken = request.broken }
+
+abbrev pub with_done : Request → ℕ → Request
+with_done request done = record {
+  ticket = request.ticket; user = request.user; public = request.public; tokens = request.tokens;
+  blocks = request.blocks; asked = request.asked; done = done; broken = request.broken }
+
+abbrev pub as_broken : Request → Request
+as_broken request = record {
+  ticket = request.ticket; user = request.user; public = request.public; tokens = request.tokens;
+  blocks = request.blocks; asked = request.asked; done = request.done; broken = true }

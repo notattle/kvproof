@@ -1,0 +1,157 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.blocks.crate.given use
+    choose-given, count_idle-given, fill-given, find-given, forget-given, hand_out-given, impl-Manager-job-given,
+    impl-Manager-look-given, impl-Manager-new-given, impl-Manager-none_before-given, impl-Manager-request-given,
+    impl-Manager-used-given, mark-given, pick-given
+from Rattle.blocks.specs use CanUse, Right, handed, has, in_jobs, in_requests, made, unmarked
+from RattleGenerated.Prelude use
+    None, Some, [], cond, drop, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or
+
+-- The first `at` blocks of the list are marked.
+abbrev pub mark {𝓁} : mark-given {𝓁, _}
+mark = record {
+  each = λ now.
+      (length now.marks.old ≡ length now.args.marks.old)
+      × ((b : ℕ) → b < length now.args.marks.old
+          → get_or now.marks.old b false ≡ (get_or now.args.marks.old b false || has b (take now.at now.blocks.now)));
+  each-measure = λ now. length now.blocks - now.at;
+}
+
+abbrev pub count_idle {𝓁} : count_idle-given {𝓁, _}
+count_idle = record {
+  each = λ now. (now.idle ≡ unmarked now.at now.marks.now) × (now.at ≤ length now.marks.now) × (now.idle ≤ now.at);
+  each-measure = λ now. length now.marks - now.at;
+}
+
+-- `best` has no mark, and it is `None` only if the first `at` blocks all have one.
+abbrev pub pick {𝓁} : pick-given {𝓁, _}
+pick = record {
+  each = λ now.
+      ((b : ℕ) → now.best ≡ Some b
+        → (b < length now.blocks.now) × (b < length now.marks.now) × (get_or now.marks.now b false ≡ false))
+      × (now.best ≡ None → (b : ℕ) → b < now.at → get_or now.marks.now b false ≡ true);
+  each-measure = λ now. length now.blocks - now.at;
+}
+
+-- The chosen blocks had no mark, they have one now, and nothing else changed.
+abbrev pub choose {𝓁} : choose-given {𝓁, _}
+choose = record {
+  each = λ now.
+      (length now.marks.old ≡ length now.args.marks.old) × (length now.chosen ≤ now.count)
+      × ((k b : ℕ) → get_elem? now.chosen k ≡ Some b
+          → (b < length now.blocks.now) × (get_or now.args.marks.old b false ≡ false) × (get_or now.marks.old b false ≡ true))
+      × ((k k2 b : ℕ) → get_elem? now.chosen k ≡ Some b → get_elem? now.chosen k2 ≡ Some b → k ≡ k2)
+      × ((b : ℕ) → get_or now.args.marks.old b false ≡ true → get_or now.marks.old b false ≡ true)
+      × (unmarked (length now.marks.old) now.marks.old + length now.chosen
+          ≡ unmarked (length now.args.marks.old) now.args.marks.old);
+  each-measure = λ now. now.count - length now.chosen;
+}
+
+-- What is left to hand out leads to the same end as handing out everything from the start.
+abbrev pub hand_out {𝓁} : hand_out-given {𝓁, _}
+hand_out = record {
+  give = λ now.
+      (now.at ≤ length now.chosen.now) × (length now.blocks.old ≡ length now.args.blocks.old)
+      × (((k b : ℕ) → get_elem? now.chosen.now k ≡ Some b → b < length now.args.blocks.old)
+          → handed now.request.now now.clock (length now.request.now.blocks + now.at) (drop now.at now.chosen.now) now.blocks.old
+            ≡ handed now.request.now now.clock (length now.request.now.blocks) now.chosen.now now.args.blocks.old);
+  give-measure = λ now. length now.chosen - now.at;
+}
+
+-- The blocks at the places before `place` are filled if they had to be, and no other block changed.
+abbrev pub fill {𝓁} : fill-given {𝓁, _}
+fill = record {
+  each = λ now.
+      (length now.blocks.old ≡ length now.args.blocks.old) × (now.end ≡ now.place * now.size)
+      × (now.place ≤ length now.request.now.blocks) × ((now.end ≤ now.to) ⊎ (now.place ≡ 0))
+      × (((k k2 b : ℕ) → get_elem? now.request.now.blocks k ≡ Some b → get_elem? now.request.now.blocks k2 ≡ Some b
+            → now.request.now.done < (k + 1) * now.size → now.request.now.done < (k2 + 1) * now.size → k ≡ k2)
+          → (k b : ℕ) → get_elem? now.request.now.blocks k ≡ Some b → b < length now.args.blocks.old → k < now.place
+          → now.request.now.done < (k + 1) * now.size
+          → get_elem? now.blocks.old b
+            ≡ Some (made now.request.now k true (take ((k + 1) * now.size) now.request.now.tokens) now.clock))
+      × ((b : ℕ)
+          → ((k : ℕ) → get_elem? now.request.now.blocks k ≡ Some b → now.request.now.done < (k + 1) * now.size
+              → now.to < (k + 1) * now.size)
+          → get_elem? now.blocks.old b ≡ get_elem? now.args.blocks.old b);
+  each-measure = λ now. length now.request.blocks - now.place;
+}
+
+-- No block before `at` is a match.
+abbrev pub find {𝓁} : find-given {𝓁, _}
+find = record {
+  scan = λ now.
+      (b : ℕ) (block : _) → b < now.at → get_elem? now.blocks.now b ≡ Some block → block.filled ≡ true
+      → CanUse now.user.now block → block.tokens ≢ now.tokens.now;
+  scan-measure = λ now. length now.blocks - now.at;
+}
+
+abbrev pub forget {𝓁} : forget-given {𝓁, _}
+forget = record {
+  each = λ now.
+      (length now.blocks.old ≡ length now.args.blocks.old)
+      × ((b : ℕ) (block : _) → b < now.at → get_elem? now.blocks.old b ≡ Some block → get_or now.marks.now b false ≡ false
+          → block.filled ≡ false)
+      × ((b : ℕ) → get_or now.marks.now b false ≡ true → get_elem? now.blocks.old b ≡ get_elem? now.args.blocks.old b);
+  each-measure = λ now. length now.blocks - now.at;
+}
+
+abbrev pub impl-Manager-new {𝓁} : impl-Manager-new-given {𝓁, _}
+impl-Manager-new = record {
+  make = λ now.
+      (length now.blocks ≤ now.count)
+      × ((b : ℕ) (block : _) → get_elem? now.blocks b ≡ Some block → block.filled ≡ false);
+  make-measure = λ now. now.count - length now.blocks;
+}
+
+-- The blocks found so far hold the text up to `end`.
+abbrev pub impl-Manager-look {𝓁} : impl-Manager-look-given {𝓁, _}
+impl-Manager-look = record {
+  grow = λ now.
+      (now.end ≡ length now.found * now.self.now.size) × (length now.found ≤ now.most) × (now.end ≤ length now.tokens.now)
+      × ((k b : ℕ) → get_elem? now.found k ≡ Some b
+          → (block : _) × (get_elem? now.self.now.blocks b ≡ Some block)
+            × Right now.user.now now.tokens.now ((k + 1) * now.self.now.size) block);
+  grow-measure = λ now. now.most - length now.found;
+}
+
+abbrev pub impl-Manager-request {𝓁} : impl-Manager-request-given {𝓁, _}
+impl-Manager-request = record {
+  scan = λ now.
+      (i : ℕ) (request : _) → i < now.at → get_elem? now.self.now.requests i ≡ Some request → request.ticket ≢ now.ticket;
+  scan-measure = λ now. length now.self.requests - now.at;
+}
+
+abbrev pub impl-Manager-job {𝓁} : impl-Manager-job-given {𝓁, _}
+impl-Manager-job = record {
+  scan = λ now.
+      (i : ℕ) (job : _) → i < now.at → get_elem? now.self.now.jobs i ≡ Some job → job.ticket ≢ now.ticket;
+  scan-measure = λ now. length now.self.jobs - now.at;
+}
+
+-- The blocks of the first `at` requests are marked, and then those of the first `at` jobs too.
+abbrev pub impl-Manager-used {𝓁} : impl-Manager-used-given {𝓁, _}
+impl-Manager-used = record {
+  requests = λ now.
+      (length now.marks ≡ length now.self.now.blocks)
+      × ((b : ℕ) → b < length now.self.now.blocks
+          → get_or now.marks b false ≡ in_requests b (take now.at now.self.now.requests));
+  requests-measure = λ now. length now.self.requests - now.at;
+  jobs = λ now.
+      (length now.marks ≡ length now.self.now.blocks)
+      × ((b : ℕ) → b < length now.self.now.blocks
+          → get_or now.marks b false
+            ≡ (in_requests b now.self.now.requests || in_jobs b (take now.at now.self.now.jobs)));
+  jobs-measure = λ now. length now.self.jobs - now.at;
+}
+
+abbrev pub impl-Manager-none_before {𝓁} : impl-Manager-none_before-given {𝓁, _}
+impl-Manager-none_before = record {
+  scan = λ now.
+      (i : ℕ) (job : _) → i < now.at → get_elem? now.self.now.jobs i ≡ Some job → job.request ≡ now.request
+      → job.from < job.to → now.to ≤ job.from;
+  scan-measure = λ now. length now.self.jobs - now.at;
+}

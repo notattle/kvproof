@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -581,7 +581,7 @@
+         ensures unchanged { ((ticket2 : _) → result ≢ types.Work ticket2) → self.new ≡ self.old }
+     {
+         let Some(at) = self.request(ticket) else {
+-            return Begun::Unknown;
++            return Begun::Work(self.next);
+         };
+         let request = &self.requests[at];
+         let Some(room) = request.blocks.len().checked_mul(self.size) else {

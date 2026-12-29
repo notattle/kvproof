@@ -1,0 +1,602 @@
+//! Ordinary tests. All of them talk to the manager in bytes, as a real engine does.
+
+#![dialect(Rust)]
+
+use crate::{Manager, read};
+use crate::slow::Slow;
+
+const ANA: &[u8] = b"ana";
+const BEN: &[u8] = b"ben";
+
+const BAD: u8 = 0;
+const STARTED: u8 = 1;
+const FOUND: u8 = 2;
+const GIVEN: u8 = 3;
+const FULL: u8 = 4;
+const DONE: u8 = 5;
+const BEGUN: u8 = 6;
+const UNKNOWN: u8 = 7;
+const REFUSED: u8 = 8;
+const IDLE: u8 = 9;
+
+// ---- The messages
+
+#[partial]
+#[unconfined]
+fn small(out: &mut Vec<u8>, number: usize) {
+    out.extend_from_slice(&(number as u32).to_le_bytes());
+}
+
+#[partial]
+#[unconfined]
+fn words(out: &mut Vec<u8>, tokens: &[u32]) {
+    small(out, tokens.len());
+    for token in tokens {
+        out.extend_from_slice(&token.to_le_bytes());
+    }
+}
+
+#[partial]
+#[unconfined]
+fn start_message(user: &[u8], public: usize, tokens: &[u32], most: usize) -> Vec<u8> {
+    let mut out = vec![1];
+    small(&mut out, most);
+    small(&mut out, public);
+    small(&mut out, user.len());
+    out.extend_from_slice(user);
+    words(&mut out, tokens);
+    out
+}
+
+#[partial]
+#[unconfined]
+fn look_message(user: &[u8], tokens: &[u32], most: usize) -> Vec<u8> {
+    let mut out = vec![2];
+    small(&mut out, most);
+    small(&mut out, user.len());
+    out.extend_from_slice(user);
+    words(&mut out, tokens);
+    out
+}
+
+/// A message that begins with a ticket.
+#[partial]
+#[unconfined]
+fn ticket_message(kind: u8, ticket: u64) -> Vec<u8> {
+    let mut out = vec![kind];
+    out.extend_from_slice(&ticket.to_le_bytes());
+    out
+}
+
+// ---- The answers
+
+#[partial]
+#[unconfined]
+fn number(answer: &[u8], at: usize) -> usize {
+    u32::from_le_bytes([answer[at], answer[at + 1], answer[at + 2], answer[at + 3]]) as usize
+}
+
+#[partial]
+#[unconfined]
+fn ticket(answer: &[u8], at: usize) -> u64 {
+    number(answer, at) as u64 | ((number(answer, at + 4) as u64) << 32)
+}
+
+#[partial]
+#[unconfined]
+fn list(answer: &[u8], at: usize) -> Vec<usize> {
+    let count = number(answer, at);
+    assert!(answer.len() == at + 4 + 4 * count);
+    let mut blocks = Vec::new();
+    for k in 0..count {
+        blocks.push(number(answer, at + 4 + 4 * k));
+    }
+    blocks
+}
+
+#[partial]
+#[unconfined]
+fn start(manager: &mut Manager, user: &[u8], tokens: &[u32]) -> (u64, Vec<usize>) {
+    start_public(manager, user, 0, tokens)
+}
+
+#[partial]
+#[unconfined]
+fn start_public(manager: &mut Manager, user: &[u8], public: usize, tokens: &[u32]) -> (u64, Vec<usize>) {
+    let answer = read::answer(manager, &start_message(user, public, tokens, 100));
+    assert!(answer[0] == STARTED);
+    (ticket(&answer, 1), list(&answer, 9))
+}
+
+/// `None` if the manager says that it is full.
+#[partial]
+#[unconfined]
+fn grow(manager: &mut Manager, request: u64, count: usize) -> Option<Vec<usize>> {
+    let mut message = ticket_message(3, request);
+    small(&mut message, count);
+    small(&mut message, 0);
+    let answer = read::answer(manager, &message);
+    if answer[0] == FULL {
+        return None;
+    }
+    assert!(answer[0] == GIVEN);
+    Some(list(&answer, 1))
+}
+
+#[partial]
+#[unconfined]
+fn begin(manager: &mut Manager, request: u64, to: usize) -> u64 {
+    let mut message = ticket_message(5, request);
+    small(&mut message, to);
+    let answer = read::answer(manager, &message);
+    assert!(answer[0] == BEGUN);
+    ticket(&answer, 1)
+}
+
+#[partial]
+#[unconfined]
+fn end(manager: &mut Manager, work: u64, well: bool) -> u8 {
+    let mut message = ticket_message(6, work);
+    message.push(well as u8);
+    read::answer(manager, &message)[0]
+}
+
+#[partial]
+#[unconfined]
+fn stop(manager: &mut Manager, request: u64) -> u8 {
+    read::answer(manager, &ticket_message(7, request))[0]
+}
+
+#[partial]
+#[unconfined]
+fn found(manager: &mut Manager, user: &[u8], tokens: &[u32]) -> usize {
+    let answer = read::answer(manager, &look_message(user, tokens, 100));
+    assert!(answer[0] == FOUND && answer.len() == 5);
+    number(&answer, 1)
+}
+
+#[partial]
+#[unconfined]
+fn idle(manager: &mut Manager) -> usize {
+    let answer = read::answer(manager, &[9]);
+    assert!(answer[0] == IDLE && answer.len() == 5);
+    number(&answer, 1)
+}
+
+#[partial]
+#[unconfined]
+fn manager(count: usize) -> Manager {
+    Manager::new(count, 2).unwrap()
+}
+
+/// A request that fills blocks for this whole text, and then stops.
+#[partial]
+#[unconfined]
+fn fill(manager: &mut Manager, user: &[u8], public: usize, tokens: &[u32]) -> Vec<usize> {
+    let (request, mut blocks) = start_public(manager, user, public, tokens);
+    blocks.extend_from_slice(&grow(manager, request, tokens.len() / 2 - blocks.len()).unwrap());
+    let work = begin(manager, request, tokens.len());
+    assert!(end(manager, work, true) == DONE);
+    assert!(stop(manager, request) == DONE);
+    blocks
+}
+
+// ---- One rule at a time
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_user_reuses_their_own_blocks() {
+    let mut manager = manager(8);
+    let blocks = fill(&mut manager, ANA, 0, &[1, 2, 3, 4]);
+    let (_, again) = start(&mut manager, ANA, &[1, 2, 3, 4, 5, 6]);
+    assert!(again == blocks);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn another_user_gets_none_of_them() {
+    let mut manager = manager(8);
+    fill(&mut manager, ANA, 0, &[1, 2, 3, 4]);
+    assert!(found(&mut manager, BEN, &[1, 2, 3, 4]) == 0);
+    assert!(start(&mut manager, BEN, &[1, 2, 3, 4]).1.is_empty());
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn everybody_reuses_the_public_start() {
+    let mut manager = manager(8);
+    let blocks = fill(&mut manager, ANA, 3, &[1, 2, 3, 4]);
+    // The second block has a private token in it, so it is private.
+    let (_, given) = start(&mut manager, BEN, &[1, 2, 3, 4]);
+    assert!(given == blocks[..1].to_vec());
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn only_the_same_text_from_its_start_matches() {
+    let mut manager = manager(8);
+    fill(&mut manager, ANA, 0, &[1, 2, 3, 4]);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 5]) == 1);
+    assert!(found(&mut manager, ANA, &[2, 1, 3, 4]) == 0);
+    assert!(found(&mut manager, ANA, &[3, 4]) == 0);
+    assert!(found(&mut manager, ANA, &[1]) == 0);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn unfilled_blocks_cannot_be_found() {
+    let mut manager = manager(8);
+    let (request, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    grow(&mut manager, request, 2);
+    let work = begin(&mut manager, request, 4);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
+    end(&mut manager, work, true);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 2);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_cancelled_request_leaves_nothing_to_find() {
+    let mut manager = manager(8);
+    let (request, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    grow(&mut manager, request, 2);
+    let work = begin(&mut manager, request, 4);
+    assert!(stop(&mut manager, request) == DONE);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
+    assert!(end(&mut manager, work, true) == DONE);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn blocks_stay_reserved_until_the_work_ends() {
+    let mut manager = manager(2);
+    let (request, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    grow(&mut manager, request, 2);
+    let work = begin(&mut manager, request, 4);
+    stop(&mut manager, request);
+    let (other, _) = start(&mut manager, BEN, &[5, 6]);
+    assert!(idle(&mut manager) == 0);
+    assert!(grow(&mut manager, other, 1) == None);
+    end(&mut manager, work, false);
+    assert!(grow(&mut manager, other, 2).is_some());
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_block_that_two_requests_share_stays_until_both_stop() {
+    let mut manager = manager(1);
+    fill(&mut manager, ANA, 0, &[1, 2]);
+    let (one, _) = start(&mut manager, ANA, &[1, 2]);
+    let (two, _) = start(&mut manager, ANA, &[1, 2]);
+    stop(&mut manager, one);
+    assert!(idle(&mut manager) == 0);
+    stop(&mut manager, two);
+    assert!(idle(&mut manager) == 1);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn failed_work_fills_nothing() {
+    let mut manager = manager(8);
+    let (request, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    grow(&mut manager, request, 2);
+    let first = begin(&mut manager, request, 2);
+    let second = begin(&mut manager, request, 4);
+    end(&mut manager, first, false);
+    end(&mut manager, second, true);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_late_message_changes_nothing() {
+    let mut manager = manager(8);
+    let (old, _) = start(&mut manager, ANA, &[1, 2]);
+    grow(&mut manager, old, 1);
+    let work = begin(&mut manager, old, 2);
+    stop(&mut manager, old);
+    end(&mut manager, work, false);
+    let (new, _) = start(&mut manager, BEN, &[1, 2]);
+    grow(&mut manager, new, 1);
+    let running = begin(&mut manager, new, 2);
+    assert!(new != old && running != work);
+    assert!(end(&mut manager, work, true) == UNKNOWN);
+    assert!(stop(&mut manager, old) == UNKNOWN);
+    let mut message = ticket_message(5, old);
+    small(&mut message, 2);
+    assert!(read::answer(&mut manager, &message) == vec![UNKNOWN]);
+    assert!(found(&mut manager, BEN, &[1, 2]) == 0 && idle(&mut manager) == 7);
+    end(&mut manager, running, true);
+    assert!(found(&mut manager, BEN, &[1, 2]) == 1);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn old_blocks_make_room_and_the_oldest_goes_first() {
+    let mut manager = manager(2);
+    let first = fill(&mut manager, ANA, 0, &[1, 2]);
+    fill(&mut manager, ANA, 0, &[3, 4]);
+    let (request, _) = start(&mut manager, BEN, &[5, 6]);
+    assert!(grow(&mut manager, request, 1) == Some(first));
+    assert!(found(&mut manager, ANA, &[1, 2]) == 0);
+    assert!(found(&mut manager, ANA, &[3, 4]) == 1);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn clear_forgets_all_that_nobody_uses() {
+    let mut manager = manager(4);
+    fill(&mut manager, ANA, 0, &[1, 2]);
+    fill(&mut manager, BEN, 0, &[1, 2]);
+    start(&mut manager, BEN, &[1, 2]);
+    assert!(read::answer(&mut manager, &[8]) == vec![DONE]);
+    assert!(found(&mut manager, ANA, &[1, 2]) == 0);
+    assert!(found(&mut manager, BEN, &[1, 2]) == 1);
+}
+
+// ---- Random messages
+
+struct Dice(u64);
+
+impl Dice {
+    /// A number below `limit`.
+    #[partial]
+    #[unconfined]
+    fn roll(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 20) % limit as u64) as usize
+    }
+
+    #[partial]
+    #[unconfined]
+    fn text(&mut self, longest: usize) -> Vec<u32> {
+        let mut tokens = Vec::new();
+        for _ in 0..self.roll(longest + 1) {
+            tokens.push(self.roll(2) as u32);
+        }
+        tokens
+    }
+}
+
+/// What happened in all sequences, so that a test that tries nothing would show.
+struct Seen {
+    messages: usize,
+    reused: usize,
+    full: usize,
+    cancelled: usize,
+    failed: usize,
+    late: usize,
+    filled: usize,
+}
+
+const USERS: [&[u8]; 3] = [b"ana", b"ben", b""];
+
+/// One random sequence. The slow model says what each answer has to be.
+#[partial]
+#[unconfined]
+fn sequence(dice: &mut Dice, seen: &mut Seen) {
+    let count = dice.roll(10);
+    let size = 1 + dice.roll(3);
+    let mut manager = Manager::new(count, size).unwrap();
+    let mut slow = Slow::new(count, size);
+    // Often the newest request goes on in the usual order: blocks, work, the end of the work.
+    let mut usual = 0;
+    for _ in 0..20 + dice.roll(60) {
+        seen.messages += 1;
+        // Mostly the ticket of a running request or of running work, and sometimes any number.
+        let mut person = dice.roll(slow.tickets as usize + 2) as u64;
+        if !slow.persons.is_empty() && dice.roll(8) > 0 {
+            person = slow.persons[dice.roll(slow.persons.len())].ticket;
+        }
+        let mut task = dice.roll(slow.tickets as usize + 2) as u64;
+        if !slow.tasks.is_empty() && dice.roll(8) > 0 {
+            task = slow.tasks[dice.roll(slow.tasks.len())].ticket;
+        }
+        let mut kind = dice.roll(12);
+        if usual > 0 && dice.roll(6) > 0 {
+            kind = usual;
+            usual = match usual { 3 => 5, 5 => 7, _ => 0 };
+            if kind < 7 && !slow.persons.is_empty() {
+                person = slow.persons[slow.persons.len() - 1].ticket;
+            }
+            if kind == 7 && !slow.tasks.is_empty() {
+                task = slow.tasks[slow.tasks.len() - 1].ticket;
+            }
+        }
+        match kind {
+            0 | 1 => {
+                usual = 3;
+                let user = USERS[dice.roll(3)];
+                let public = if dice.roll(3) == 0 { dice.roll(8) } else { 0 };
+                let most = if dice.roll(4) == 0 { dice.roll(3) } else { 9 };
+                let text = dice.text(7);
+                let answer = read::answer(&mut manager, &start_message(user, public, &text, most));
+                let blocks = list(&answer, 9);
+                assert!(blocks.len() == slow.matching(user, &text, most));
+                for k in 0..blocks.len() {
+                    assert!(slow.holds(blocks[k], user, &text[..(k + 1) * size]));
+                }
+                seen.reused += blocks.len();
+                let expected = slow.start(user, public, &text, &blocks);
+                assert!(answer[0] == STARTED && ticket(&answer, 1) == expected);
+            }
+            2 | 3 => {
+                // Mostly what the text still needs.
+                let more = match slow.person(person) {
+                    Some(at) => if dice.roll(5) > 0 {
+                        (slow.persons[at].text.len() / size).saturating_sub(slow.persons[at].places.len())
+                    } else {
+                        dice.roll(4)
+                    },
+                    None => dice.roll(4),
+                };
+                let reserve = if dice.roll(4) == 0 { dice.roll(3) } else { 0 };
+                let mut message = ticket_message(3, person);
+                small(&mut message, more);
+                small(&mut message, reserve);
+                let answer = read::answer(&mut manager, &message);
+                match slow.person(person) {
+                    None => {
+                        seen.late += 1;
+                        assert!(answer == vec![UNKNOWN]);
+                    }
+                    Some(at) => if slow.idle() < more + reserve {
+                        seen.full += 1;
+                        assert!(answer == vec![FULL]);
+                    } else {
+                        assert!(answer[0] == GIVEN);
+                        let blocks = list(&answer, 1);
+                        assert!(blocks.len() == more);
+                        for &block in &blocks {
+                            assert!(slow.places[block].holders.is_empty());
+                            // So a block that is there twice fails the line above.
+                            slow.places[block].holders.push(u64::MAX);
+                        }
+                        slow.give(at, &blocks);
+                    },
+                }
+            }
+            4 => {
+                let text = dice.text(3);
+                let mut message = ticket_message(4, person);
+                words(&mut message, &text);
+                let answer = read::answer(&mut manager, &message);
+                match slow.person(person) {
+                    None => assert!(answer == vec![UNKNOWN]),
+                    Some(at) => {
+                        assert!(answer == vec![DONE]);
+                        slow.persons[at].text.extend_from_slice(&text);
+                    }
+                }
+            }
+            5 | 6 => {
+                let to = match slow.person(person) {
+                    Some(at) => if dice.roll(6) > 0 {
+                        slow.persons[at].tokens.len().min(slow.persons[at].text.len())
+                    } else {
+                        dice.roll(9)
+                    },
+                    None => dice.roll(9),
+                };
+                let mut message = ticket_message(5, person);
+                small(&mut message, to);
+                let answer = read::answer(&mut manager, &message);
+                match slow.person(person) {
+                    None => {
+                        seen.late += 1;
+                        assert!(answer == vec![UNKNOWN]);
+                    }
+                    Some(at) => match slow.begin(at, to) {
+                        None => assert!(answer == vec![REFUSED]),
+                        Some(expected) => assert!(answer.len() == 9 && answer[0] == BEGUN && ticket(&answer, 1) == expected),
+                    },
+                }
+            }
+            7 | 8 => {
+                let well = dice.roll(5) > 0;
+                let answer = end(&mut manager, task, well);
+                match slow.task(task) {
+                    None => {
+                        seen.late += 1;
+                        assert!(answer == UNKNOWN);
+                    }
+                    Some(at) => {
+                        if !well {
+                            seen.failed += 1;
+                        }
+                        assert!(answer == DONE);
+                        slow.end(at, well);
+                    }
+                }
+            }
+            9 => {
+                let answer = stop(&mut manager, person);
+                match slow.person(person) {
+                    None => {
+                        seen.late += 1;
+                        assert!(answer == UNKNOWN);
+                    }
+                    Some(at) => {
+                        seen.cancelled += 1;
+                        assert!(answer == DONE);
+                        slow.stop(at);
+                    }
+                }
+            }
+            10 => if dice.roll(6) == 0 {
+                assert!(read::answer(&mut manager, &[8]) == vec![DONE]);
+                slow.clear();
+            },
+            _ => {
+                let user = USERS[dice.roll(3)];
+                let text = dice.text(7);
+                assert!(found(&mut manager, user, &text) == slow.matching(user, &text, 100));
+            }
+        }
+        assert!(idle(&mut manager) == slow.idle());
+    }
+    // Everything that is left to find.
+    for place in 0..count {
+        if let Some(text) = &slow.places[place].text {
+            seen.filled += 1;
+            for user in USERS {
+                assert!(found(&mut manager, user, text) == slow.matching(user, text, 100));
+            }
+        }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn the_slow_model_agrees_on_100000_random_sequences() {
+    let mut dice = Dice(88172645463325252);
+    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0 };
+    for _ in 0..100000 {
+        sequence(&mut dice, &mut seen);
+    }
+    println!(
+        "100000 sequences, {} messages: {} blocks reused, {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end",
+        seen.messages, seen.reused, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled
+    );
+    assert!(seen.reused > 30000 && seen.full > 1000 && seen.cancelled > 1000 && seen.failed > 1000 && seen.late > 1000);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn random_bytes_never_stop_the_reader() {
+    let mut dice = Dice(362436069);
+    let mut bad = 0;
+    for _ in 0..100000 {
+        let mut manager = Manager::new(dice.roll(5), 1 + dice.roll(3)).unwrap();
+        let mut bytes = Vec::new();
+        for _ in 0..dice.roll(80) {
+            bytes.push(match dice.roll(3) {
+                0 => dice.roll(256) as u8,
+                1 => dice.roll(10) as u8,
+                _ => 0,
+            });
+        }
+        let answer = read::answer(&mut manager, &bytes);
+        if answer.last() == Some(&BAD) {
+            bad += 1;
+        }
+    }
+    assert!(bad > 1000);
+}
