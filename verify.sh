@@ -4,11 +4,12 @@
 #
 #     verify.sh          runs everything
 #     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, bugs-cache, bugs-engine, bugs-server or bugs-blocks
+#     verify.sh docs     checks only the documents. It changes nothing and needs no container.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 PART=${1:-all}
-case $PART in all | proofs | vllm | bugs-cache | bugs-engine | bugs-server | bugs-blocks) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
+case $PART in all | docs | proofs | vllm | bugs-cache | bugs-engine | bugs-server | bugs-blocks) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
 part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
@@ -22,16 +23,69 @@ stop() { printf 'verify: FAILED: %s\n' "$*" >&2; exit 1; }
 # Leaves out Bazel's progress lines.
 quiet() { grep -vE '^(Analyzing|Loading|Computing|Starting|$)' "$1" || true; }
 
+if part docs; then
+step "0. The documents: links, and what they count"
+python3 - <<'PYTHON' || stop "the documents"
+import glob, os, re, sys
+
+problems = []
+pages = sorted(glob.glob("*.md") + glob.glob("docs/*.md") + glob.glob(".claude/skills/*/SKILL.md"))
+text = {page: open(page, encoding="utf-8").read() for page in pages}
+
+
+def anchors(page):
+    # Lines in a code block that start with # are no headings.
+    prose = re.sub(r"^ *```.*?^ *```", "", text[page], flags=re.M | re.S)
+    return [re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+ (.*)$", prose, re.M)]
+
+
+for page in pages:
+    for link in re.findall(r"\]\(([^)\s]+)\)", text[page]):
+        if link.startswith("http"):
+            continue
+        path, _, heading = link.partition("#")
+        target = os.path.normpath(os.path.join(os.path.dirname(page), path)) if path else page
+        if not os.path.exists(target):
+            problems.append(f"{page}: {link} does not exist")
+        elif heading and target in text and heading not in anchors(target):
+            problems.append(f"{page}: {link} has no such heading")
+    if page.startswith("docs/") and page not in re.findall(r"docs/[a-z-]+\.md", text["README.md"]):
+        problems.append(f"README.md does not link to {page}")
+
+if len(text["README.md"].split()) > 800:
+    problems.append("README.md has more than 800 words")
+bugs = len(glob.glob("bugs/*.patch"))
+for page in pages:
+    for count in re.findall(r"plants?(?:ed)? (\d+) bugs|(\d+) planted bugs", text[page]):
+        count = "".join(count)
+        if int(count) != bugs:
+            problems.append(f"{page} says {count} planted bugs, and bugs/ has {bugs}")
+for crate in sorted(os.path.dirname(build) for build in glob.glob("*/BUILD.bazel")):
+    if crate.startswith("bazel-"):
+        continue
+    for page in ("docs/structure.md", "docs/development.md"):
+        if not re.search(rf"`{crate}[`/]", text[page]):
+            problems.append(f"{page} does not name the crate {crate}")
+print("\n".join(problems) or f"{len(pages)} pages: every link works, and the counts fit")
+sys.exit(bool(problems))
+PYTHON
+fi
+if [ "$PART" = docs ]; then echo "verify: the part docs gave the expected result"; exit; fi
+
 step "1. The compiler is the pinned one"
 echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  /opt/rattle/rattle/build/rattle" |
   sha256sum -c -
 
 step "2. Our text takes no shortcut"
-BUILDS=(cache/BUILD.bazel demo/BUILD.bazel model/BUILD.bazel engine/BUILD.bazel story/BUILD.bazel compare/BUILD.bazel
-  chat/BUILD.bazel server/BUILD.bazel serve/BUILD.bazel blocks/BUILD.bazel plug/BUILD.bazel)
-OURS=("${BUILDS[@]}" cache/src cache/specs cache/proofs demo/src demo/proofs model/src engine/src engine/specs engine/proofs story/src story/proofs
-  compare/src chat/src server/src server/specs server/proofs serve/src serve/proofs
-  blocks/src blocks/specs blocks/proofs plug/src)
+# Every folder with a BUILD.bazel is a crate of ours, so a new crate cannot be forgotten here.
+mapfile -t BUILDS < <(find . -mindepth 2 -maxdepth 2 -name BUILD.bazel -not -path './bazel-*' | sed 's@^\./@@' | LC_ALL=C sort)
+OURS=("${BUILDS[@]}")
+for build in "${BUILDS[@]}"; do
+  for folder in src specs proofs; do
+    if [ -d "${build%BUILD.bazel}$folder" ]; then OURS+=("${build%BUILD.bazel}$folder"); fi
+  done
+done
+[ "$(find . -name BUILD.bazel -not -path './bazel-*' | wc -l)" = "${#BUILDS[@]}" ] || stop "a crate is not in a folder at the top"
 # Comments don't count. In code they start with //, in AnTT with --, and in Bazel files with #.
 text() { grep -rn '' "${OURS[@]}" | sed -E 's@^([^:]*\.rt:[0-9]+:.*)//.*@\1@; s@^([^:]*\.antt:[0-9]+:)[[:space:]]*--.*@\1@; s@^([^:]*\.bazel:[0-9]+:)#.*@\1@'; }
 BANNED='\b(unsafe|extern|asm|axioms?|Axiom|by_hand|proved|unproved|unproved_tests|proves_on_build|cc_deps|rust_deps|assume|panics_only_if|total_if)\b'

@@ -27,7 +27,7 @@ The code and its proofs are written in [Rattle](https://github.com/anthropics/ra
 
 ## Try it
 
-You need Docker and an x86-64 processor. This builds everything from nothing, checks every proof, runs the tests and plants the bugs:
+You need Docker on Linux or on a Mac, and an x86-64 processor (Intel or AMD). Macs with an Apple processor are [untested and need work](docs/development.md#computers-that-do-not-work-yet). This builds everything from nothing, checks every proof, runs the tests and plants the bugs:
 
 ```sh
 docker build -t notattle .
@@ -46,6 +46,7 @@ To chat with the model or start the server, see [the server](docs/server.md).
 | [Inside vLLM](docs/vllm.md) | The block manager in a widely used engine, with speeds |
 | [Roadmap](docs/roadmap.md) | What is done and what comes next |
 | [Development guide](docs/development.md) | How to build, test and change the code |
+| [Structure and names](docs/structure.md) | Where things go and what they are called |
 
 ## Help
 

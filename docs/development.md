@@ -1,13 +1,34 @@
 # Development guide
 
-## Set up
+## Set up a new laptop
 
-You need Docker with at least 12 GB of memory, about 20 GB of free disk, and an x86-64 processor. On a Mac with an Intel processor, `colima start --cpu 8 --memory 12 --disk 60` starts a Docker that is large enough. We did not try a Mac with an Apple processor.
+You need Git, Docker, 12 GB of memory for Docker, about 20 GB of free disk, and an x86-64 processor (Intel or AMD). The image has everything else: the compiler, Bazel, the models and vLLM. You do not need a cloud account or a key.
 
-```sh
-git clone https://github.com/notattle/notattle && cd notattle
-docker build -t notattle .
-```
+1. Install Git and Docker.
+   - On a Mac with an Intel processor and [Homebrew](https://brew.sh): `brew install git colima docker`, and then `colima start --cpu 8 --memory 12 --disk 60`. After a restart of the Mac, run `colima start` again.
+   - On Linux, install [Docker Engine](https://docs.docker.com/engine/install/).
+2. Get the code and build the image. This downloads several gigabytes.
+
+   ```sh
+   git clone https://github.com/notattle/notattle
+   cd notattle
+   docker build -t notattle .
+   ```
+
+3. Make sure that it works. This plants four bugs in the engine, one at a time, and makes sure that the proved build refuses each one:
+
+   ```sh
+   docker run --rm notattle bash verify.sh bugs-engine
+   ```
+
+   The last line has to be `verify: the part bugs-engine gave the expected result`.
+
+If you use Claude Code, start it in this folder. It reads `AGENTS.md` and the skills in `.claude/skills/`. You do not need it to work on the project.
+
+### Computers that do not work yet
+
+- Macs with an Apple processor (M1 or newer) are untested and need work. The compiler that we use is an x86-64 program, so it would have to run in emulation, or somebody would have to build it for ARM. If you try it, please open an issue with what happened. Until then, use an x86-64 Linux machine, or let GitHub Actions test your pull request.
+- Windows is out of scope.
 
 ## Work on the code
 
@@ -61,12 +82,56 @@ To run one part, name it. The parts are `proofs`, `vllm`, `bugs-cache`, `bugs-en
 docker run --rm notattle bash verify.sh bugs-engine
 ```
 
-GitHub Actions runs all parts on each pull request and on each push to `main`, unless only documents changed. The workflow is in [`.github/workflows/verify.yml`](../.github/workflows/verify.yml).
-
 With a [Modal](https://modal.com) account, `modal run --env ENVIRONMENT modal_build.py` does the same on a machine with 12 cores and 32 GB of memory.
+
+## What to test before a pull request
+
+Test on your computer first. Choose the row that fits your change:
+
+| You changed | Run |
+|---|---|
+| Only documents | `bash verify.sh docs`, which needs no container |
+| One crate | Build and test that crate and each crate that uses it, then `verify.sh bugs-NAME` for it in the image |
+| A contract, an invariant or a file in `specs/` | The same, and also `verify.sh proofs` in the image |
+| `blocks`, `plug` or `vllm_plugin` | The same as for a crate, and also `verify.sh vllm` in the image |
+| `verify.sh`, `Dockerfile` or `.bazelrc` | Everything |
+
+Build the image again before you run a part in it, because it has a copy of your files.
+
+## Pull requests
+
+1. Make a branch, and keep one topic in it. For a large change, open an issue first.
+2. Run the tests from the table above.
+3. Open the pull request. Say what changed, why, what you ran and what you did not run. Say it clearly if a contract changed.
+4. GitHub checks the documents on every push. It does not run the full verification by itself, because that needs six machines.
+5. A maintainer reads the change and writes the comment `/verify`. The comment must have only this word. The result shows as the status `verify` on the commit.
+6. After a new push, the status is gone, and a maintainer has to write `/verify` again. Merge only if the last commit has a green `verify`. A change that touches only documents does not need it.
+
+Each push to `main` runs the full verification again, unless only documents changed. The workflows are in [`.github/workflows/`](../.github/workflows).
+
+## Keep the documents up to date
+
+A pull request that makes a page wrong has to fix that page. Do not leave it for later.
+
+| You changed | Update |
+|---|---|
+| A contract, or what is only tested or trusted | [proofs.md](proofs.md). Update the README too if its short list changes. |
+| How a part works | [design.md](design.md) |
+| An option, a limit or an answer of the server | [server.md](server.md) |
+| A planted bug, or a test that now catches one | [planted-bugs.md](planted-bugs.md), and each count of the bugs |
+| The adapter, or a new measurement | [vllm.md](vllm.md), with the machine and the number of runs |
+| A command, a tool, a version or a crate | This page and [structure.md](structure.md) |
+| Something that is finished or planned | [roadmap.md](roadmap.md) |
+| A rule for contributors | The page with the rule, and `AGENTS.md` if agents need it |
+
+- Copy numbers and results from a real run, and never guess them. If something was not measured, write that.
+- Run each command that you document.
+- Remove text that is no longer true. Do not write "new" or "now", because that gets old.
+- `verify.sh docs` finds broken links, wrong counts of the bugs, crates that no page names, pages that the README does not link, and a README that is too long. It cannot find a wrong claim, so the reviewer has to look for that.
 
 ## Rules for a change
 
+- Follow [Structure and names](structure.md) for folders, files and names.
 - Write the promise first, as an `ensures` clause. Then write the code, and then the proof.
 - Do not make a contract, an invariant or a definition in `specs/` weaker to get a build. If a rule has to change, say so in the pull request.
 - Do not add axioms, `unsafe`, foreign code, `requires` clauses or `proved = False`. `verify.sh` refuses them.

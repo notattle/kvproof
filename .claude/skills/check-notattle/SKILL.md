@@ -15,7 +15,8 @@ description: Build, test or fully verify NoTattle in Docker. Use after a change 
    ```
 
 4. Before a commit that changes code or proofs, verify everything on a copy: `docker build -t notattle . && docker run --rm notattle`. It takes long, so run it in the background and save its output.
-5. Report the exit status, the first step that failed and its output. A run that did not reach `verify: all steps gave the expected result` did not pass.
+5. If you changed a document, a count or a crate, also run `bash verify.sh docs`.
+6. Report the exit status, the first step that failed and its output. A run that did not reach `verify: all steps gave the expected result` did not pass.
 
 To run one part, use `docker run --rm notattle bash verify.sh PART`. A part that passed is no complete verification.
 

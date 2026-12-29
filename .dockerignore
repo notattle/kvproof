@@ -2,7 +2,3 @@
 bazel-*
 **/.env*
 **/__pycache__
-.github
-docs
-*.md
-.claude

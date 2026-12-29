@@ -23,4 +23,5 @@ The order can change, because the benchmark can show that another step matters m
 ## Later
 
 - A customer ID for each request, for apps that send all their customers under one key
+- Development on Macs with an Apple processor
 - Several GPUs, separate machines for reading and writing, context on disk, LoRA, and forced output formats

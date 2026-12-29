@@ -10,7 +10,7 @@ Everything runs in the container of the `Dockerfile`. The development guide has 
 - Run its tests: `bazel test --test_output=all //blocks:blocks_test`
 - Verify everything: `docker build -t notattle . && docker run --rm notattle`
 
-Never run `verify.sh` on the working folder. It edits files in place while it plants bugs.
+Never run another part of `verify.sh` on the working folder than `docs`. It edits files in place while it plants bugs.
 
 ## Rules
 
@@ -20,6 +20,25 @@ Never run `verify.sh` on the working folder. It edits files in place while it pl
 - If you change code in a crate, make sure that its patches in `bugs/` still apply: `git apply --check -p1 bugs/NAME.patch`.
 - Ask before you add a dependency. Do not commit models, wheels, keys or build output.
 - Report failed and skipped steps with their output.
+
+## Structure
+
+[docs/structure.md](docs/structure.md) has all rules for folders, files and names. Read it before you add or move a file. The most important ones:
+
+- Proved code and code that is only tested never share a crate. A program only does input and output, and a proved crate makes the decisions.
+- Each crate is one folder at the top: `src/`, `specs/` for definitions, `proofs/` for proofs. Do not add folders such as `utils`, `common` or `scripts`.
+- Contracts that others rely on are in `src/lib.rt`. All ordinary tests are in `src/tests.rt`.
+- Split a file by topic, and not by length. Add a file before you add a crate.
+- Use whole ordinary words. A test name is a true sentence, such as `another_user_finds_nothing`.
+- Each fact has one home in `docs/`. Link to it, and do not repeat it.
+- Do not make files that nobody asked for, such as summaries, plans or notes.
+
+## Documents and pull requests
+
+- Fix each page that your change makes wrong, in the same change. The table in [the development guide](docs/development.md#keep-the-documents-up-to-date) says which page.
+- Run `bash verify.sh docs` after each change to a document. It is safe on the working folder, and it is the only part that is.
+- Before a pull request, run the tests that [the guide](docs/development.md#what-to-test-before-a-pull-request) lists for your change, and say in the pull request what you ran and what you did not.
+- Do not write the comment `/verify` unless a maintainer asks for it. It starts six machines.
 
 ## Claims
 

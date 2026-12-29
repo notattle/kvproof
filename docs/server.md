@@ -1,5 +1,25 @@
 # The server
 
+## With Docker
+
+First build the image, as in [the development guide](development.md#set-up-a-new-laptop). This command builds the server with its proofs, makes a key file with a fake key and starts the server:
+
+```sh
+docker run --rm -it -p 127.0.0.1:8000:8000 -v notattle-build:/root/.cache notattle bash -c '
+  bazel build //serve && echo "1 fake-key-for-ana-0001" > /tmp/keys &&
+  bazel-bin/serve/serve /opt/smol /tmp/keys --address 0.0.0.0:8000'
+```
+
+When it prints `Listening on 0.0.0.0:8000`, send the request below from another terminal. Because of `-p 127.0.0.1:8000:8000`, only programs on your computer can reach it.
+
+To chat in the terminal instead:
+
+```sh
+docker run --rm -it -v notattle-build:/root/.cache notattle bash -c 'bazel build //chat && bazel-bin/chat/chat /opt/smol'
+```
+
+## The program
+
 First build it, as in [the development guide](development.md). The program is then `bazel-bin/serve/serve` in the build container, and it runs on Linux with an x86-64 processor. It needs a folder with the files `model.safetensors`, `tokenizer.json` and `config.json` of the model. `modal_build.py` has their addresses and checksums.
 
 The key file has one line for each key: a user number, a space, and a key of at least 16 characters. These two keys are fake:
