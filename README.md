@@ -1,10 +1,51 @@
-# kvproof
+# NoTattle
 
-kvproof is a small server for a chat model, with an in-memory cache for the model's saved context. A computer checked a proof that a request only gets context from its own user or from public entries, and that its answer is made only from that request.
+NoTattle is an LLM engine that is built so that it cannot mix up its users' data. Other engines test for that. NoTattle proves it, and a change that breaks one of the proved rules does not build.
 
-It is checkpoint 4 of NoTattle, an LLM engine whose saved context (the KV cache) cannot leak between users. It runs SmolLM2-135M-Instruct, a small chat model, on a CPU. The model's math is tested, not proved.
+An LLM engine saves what the model remembers of a prompt, so that the model does not have to read the same text twice. This saved context is called the KV cache. If the engine gives it to the wrong request, one user can see another user's data. In NoTattle, a computer checked a proof that a request only gets context from its own user or from public entries, and that its answer is made only from that request.
 
-The code and its proofs are written in [Rattle](https://github.com/anthropics/rattle), a language like Rust that refuses to build a program until its promises are proved.
+NoTattle is a research project at checkpoint 4, and not a replacement for a production engine. It runs SmolLM2-135M-Instruct, a small chat model, on a CPU, and it answers one request at a time at about 8 tokens per second. The proof covers the cache, the engine and the core of the server. The model's math and the network loop are only tested. "What is only tested", "What we trust" and "What is not covered" have the full list.
+
+The code and its proofs are written in [Rattle](https://github.com/anthropics/rattle), a language like Rust that refuses to build a program until its promises are proved. The cache is a package of its own with the name `kvproof`, which is also the name of this repository.
+
+## Why this matters
+
+Serving engines reuse memory between users for speed, and a bug there can show one user's data to another. These bugs are hard to notice, because they usually cause no error. A [paper from December 2026](https://arxiv.org/abs/2611.06138) studied 67 bugs in how vLLM, SGLang and TensorRT-LLM manage this memory, and 59 of them raised no error. Two public cases:
+
+- In October 2026, [Cloudflare reported](https://blog.cloudflare.com/kv-cache-exposure-remediation/) that 155 responses of a model that it hosts were affected by a bug that put data from other customers' requests into answers. The prompts were too long for the cache. The engine, SGLang, marked them as rejected but still processed them, and wrote answers from old cache memory that earlier requests had left.
+- In 2025, a [security advisory for vLLM](https://github.com/advisories/GHSA-rm76-4mrf-v9r8) said that two different prompts could share a hash, so that a request could reuse a context made from other text. The advisory describes the risk and reports no actual leak. It was rated low severity and is fixed.
+
+Our rules "exact data", "scrubbing" and "clean start" are about leftover memory, and "exact match" is about shared hashes. We prove them for one program on one CPU. Cloudflare's bug was in the transfer of a context between two GPU machines, and nothing here covers that.
+
+An operator with many customers has three usual choices. They can share one engine and rely on its tests, turn off the reuse of context and pay for the extra work, or run a separate engine for each customer. NoTattle works toward a fourth choice, which is to share the engine and have a proof that the customers stay apart.
+
+## How it keeps users apart
+
+Each row is a way in which data can reach the wrong user, and what the code does about it. The build proves every row for all inputs, and not only for the ones that somebody thought of testing.
+
+| What can go wrong | What NoTattle does | Rule |
+|---|---|---|
+| A request runs as the wrong user | The user comes only from the key in this request, and the whole key has to match. The server keeps no user from an earlier request. | Right user |
+| A user finds another user's context | Each saved context has an owner. A lookup compares the owner. | Isolation |
+| Two different texts are taken for the same one | A lookup compares every token of the text, and not a hash (a short number computed from it). | Exact match |
+| Two saved contexts end up in the same memory | A block of memory never belongs to more than one entry. | No sharing |
+| Bytes of an earlier user are left in memory | A deleted block is overwritten with zeros before it is used again. The working memory holds exactly the loaded context and nothing older. | Scrubbing, Exact data, Clean start |
+| A prompt is too long, and the engine answers anyway | The server refuses the prompt. It never cuts it, and the model does not run. | Clear refusals, Right answer |
+| A response has parts of another response | The response is made only from this request and from what the engine wrote for it. | Right answer |
+| A user makes a context public | No request can do that. Only the operator can, when the server starts. | No public saves |
+| The reuse count tells a user what others wrote | How much is reused depends only on the prompt and on entries that this user may read. | No influence |
+
+This works in three steps:
+
+1. Each rule is written next to the function that has to keep it, as a promise about every possible input.
+2. The build checks a proof of each promise. The checker does not run examples. It follows the logic of the code.
+3. If a proof does not fit the code, there is no program. So a later change to the code cannot break a proved rule by accident. Somebody would have to change the rule itself, and that is visible in the source.
+
+To see whether this works, we planted 20 bugs, most of them of these kinds. The build refused all 20. The ordinary tests missed one, which was the bug that compares hashes.
+
+The proof covers the decisions of our program on one CPU. It does not make the hardware, the operating system or the proof checker correct, and a promise is only as good as its wording. "What is proved" has the exact rules.
+
+## What is in this repository
 
 There are four crates (packages of code) with the parts, and small programs that use them:
 
@@ -54,15 +95,6 @@ The body can have `messages`, `max_tokens`, `temperature`, `top_p`, `seed`, `str
 A request can have at most 65,536 bytes, and a client has 10 seconds to send it. The prompt and the answer together can have at most 1,024 tokens. The server refuses a request that does not fit, and never cuts it. It answers one request at a time and closes the connection after each one. The cache holds 32 contexts. When it is full, the server still answers but saves nothing more, because removing old entries is not part of this checkpoint.
 
 The server prints one line for each request, with the user number and counts of tokens. It never prints a key or the text of a chat.
-
-## Why this matters
-
-Serving engines reuse memory between users for speed, and a bug there can show one user's data to another. Two public cases:
-
-- In October 2026, [Cloudflare reported](https://blog.cloudflare.com/kv-cache-exposure-remediation/) that 155 responses of a model that it hosts were affected by a bug that put data from other customers' requests into answers. The prompts were too long for the cache. The engine, SGLang, did not refuse them, and wrote answers from old cache memory that earlier requests had left.
-- In 2025, a [security advisory for vLLM](https://github.com/advisories/GHSA-rm76-4mrf-v9r8) said that two different prompts could share a hash, so that a request could reuse a context made from other text. The advisory describes the risk and reports no actual leak. It was rated low severity and is fixed.
-
-Our rules "exact data", "scrubbing" and "clean start" are about leftover memory, and "exact match" is about shared hashes. We prove them for one program on one CPU. Cloudflare's bug was in the transfer of a context between two GPU machines, and nothing here covers that.
 
 ## What the engine does
 
