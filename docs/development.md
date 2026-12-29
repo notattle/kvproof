@@ -7,7 +7,7 @@ You need Git, Docker, 12 GB of memory for Docker, about 20 GB of free disk, and 
 1. Install Git and Docker.
    - On a Mac with an Intel processor and [Homebrew](https://brew.sh): `brew install git colima docker`, and then `colima start --cpu 8 --memory 12 --disk 60`. After a restart of the Mac, run `colima start` again.
    - On Linux, install [Docker Engine](https://docs.docker.com/engine/install/).
-2. Get the code and build the image. This downloads several gigabytes.
+2. Get the code and build the image. This downloads several gigabytes. With the Docker of Homebrew, a warning says that the legacy builder is deprecated. The build works anyway.
 
    ```sh
    git clone https://github.com/notattle/notattle

@@ -79,14 +79,15 @@ jobs:
 
   finish:
     needs: [start, verify]
-    if: ${{ !cancelled() && needs.start.result == 'success' }}
+    # Also after a cancel, because the status would stay on pending.
+    if: ${{ always() && needs.start.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       statuses: write
     steps:
       - name: Mark the commit with the result
         run: |
-          state=failure; if [ "$RESULT" = success ]; then state=success; fi
+          case $RESULT in success) state=success ;; cancelled) state=error ;; *) state=failure ;; esac
           gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f context=verify -f state="$state" -f target_url="$RUN" --silent
         env:
           GH_TOKEN: ${{ github.token }}
