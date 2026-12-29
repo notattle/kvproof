@@ -1,0 +1,13 @@
+diff --git a/src/lib.rt b/src/lib.rt
+index 682657e..cf28f8b 100644
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -100,7 +100,7 @@ impl Cache {
+         ensures unchanged { result ≡ types.Full → self.new.entries ≡ self.old.entries }
+         ensures capacity { self.new.capacity ≡ self.old.capacity }
+     {
+-        self.add(Entry { owner: Owner::User(user), tokens, payload })
++        self.add(Entry { owner: Owner::Public, tokens, payload })
+     }
+ 
+     /// Saves an entry that every user can read. Its promises are those of `insert`.

@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.kvproof.crate.given use impl-Cache-lookup-given
+from Rattle.kvproof.specs use CanRead
+from RattleGenerated.Prelude use Some, length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌
+from native.List use get_elem?
+
+-- No entry before `index` is a match that the user can read.
+abbrev pub impl-Cache-lookup {𝓁} : impl-Cache-lookup-given {𝓁, _}
+impl-Cache-lookup = record {
+  scan = λ now.
+      (i : ℕ) → (entry : _) → i < now.index → get_elem? now.self.now.entries i ≡ Some entry
+      → CanRead now.user entry.owner → entry.tokens ≢ now.tokens.now;
+  scan-measure = λ now. length now.self.entries - now.index;
+}

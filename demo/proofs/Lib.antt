@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_lists
+from Rattle.demo.crate.needs use ana_finds_hers-returns-goal
+from Rattle.kvproof.types use Stored, User
+from RattleGenerated.Prelude use Some, inl, inr, refl, ◌≡◌, ◌++◌, ◌∷◌, []
+from native.List use get_elem?
+from std.Path use ap, ◌∙◌
+
+pub from Rattle.core.specs.Lemmas.Auto use with_lists as default_tactic
+
+pub ana_finds_hers-returns {𝓁} : ana_finds_hers-returns-goal {𝓁}
+ana_finds_hers-returns known =
+    let there_was_room : known.insert.result ≡ Stored =
+      grind (known.insert.ensures.full, known.new-cache.ensures.empty, known.new-cache.ensures.capacity) in
+    let copied : known.to_vec.result ≡ known.args.prompt.now = grind with_lists in
+    let saved =
+      known.insert.ensures.honest there_was_room
+      ∙ ap (λ before. before ++ [ record { owner = User 1; tokens = known.to_vec.result; payload = 111 } ]) known.new-cache.ensures.empty in
+    elim known.match-lookup.branch [
+      | inl way ↦ way.value-is
+      | inr way ↦ absurd (known.lookup.ensures.useful 0 _ (ap (λ all. get_elem? all 0) saved) refl copied way.in-None.is)
+    ]

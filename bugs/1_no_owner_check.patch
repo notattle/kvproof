@@ -1,0 +1,13 @@
+diff --git a/src/lib.rt b/src/lib.rt
+index 682657e..6e8a71f 100644
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -77,7 +77,7 @@ impl Cache {
+         let mut index = 0;
+         'scan: while index < self.entries.len() {
+             let entry = &self.entries[index];
+-            if can_read(user, &entry.owner) && entry.tokens.as_slice() == tokens {
++            if entry.tokens.as_slice() == tokens {
+                 return Some(entry);
+             }
+             index += 1;

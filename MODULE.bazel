@@ -1,0 +1,9 @@
+"""kvproof: an in-memory cache with proofs that one user cannot read another user's private entries."""
+
+bazel_dep(name = "rattle")
+
+# modal_build.py unpacks the pinned Rattle toolchain here.
+local_path_override(
+    module_name = "rattle",
+    path = "/opt/rattle/rattle",
+)

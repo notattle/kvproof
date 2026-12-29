@@ -1,0 +1,9 @@
+-- The words that the contracts in src/lib.rt use.
+
+from RattleGenerated.Prelude use ℕ, ⊤, ◌≡◌
+from Rattle.kvproof.types use Owner, Public, User
+
+-- Who may read an entry: everybody if it is public, and otherwise only its owner.
+abbrev pub CanRead : (user : ℕ) → Owner → Type 0
+CanRead _ Public = ⊤
+CanRead user (User owner) = user ≡ owner

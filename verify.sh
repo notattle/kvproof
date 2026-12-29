@@ -1,0 +1,103 @@
+#!/bin/bash
+# Proves, tests and attacks kvproof. modal_build.py runs this in a new Modal container.
+# It exits with 0 only if every step below gives the expected result.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
+LOG=$(mktemp)
+step() { printf '\n=== %s\n' "$*"; }
+stop() { printf 'verify: FAILED: %s\n' "$*" >&2; exit 1; }
+# Leaves out Bazel's progress lines.
+quiet() { grep -vE '^(Analyzing|Loading|Computing|Starting|$)' "$1" || true; }
+
+step "1. The compiler is the pinned one"
+echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  /opt/rattle/rattle/build/rattle" |
+  sha256sum -c -
+
+step "2. Our text takes no shortcut"
+OURS=(BUILD.bazel demo/BUILD.bazel src specs proofs demo/src demo/proofs)
+# Comments don't count. In code they start with //, in AnTT with --, and in Bazel files with #.
+text() { grep -rn '' "${OURS[@]}" | sed -E 's@^([^:]*\.rt:[0-9]+:.*)//.*@\1@; s@^([^:]*\.antt:[0-9]+:)[[:space:]]*--.*@\1@; s@^([^:]*\.bazel:[0-9]+:)#.*@\1@'; }
+BANNED='\b(unsafe|extern|asm|axioms?|Axiom|by_hand|proved|unproved|unproved_tests|proves_on_build|cc_deps|rust_deps|assume|panics_only_if|total_if)\b'
+if text | grep -E "$BANNED"; then stop "a banned word is in our text"; fi
+echo "no unsafe code, foreign code, axiom or unproved part"
+if text | grep -wE 'requires'; then stop "a function has a precondition"; fi
+echo "no function has a requires clause, so no input is ruled out"
+echo "crates that ours depend on: $(grep -ohE '"(//|@rattle//library)[^"]*"' BUILD.bazel demo/BUILD.bazel | grep -v visibility | sort -u | xargs)"
+
+step "3. A clean build, with every proof"
+bazel clean --expunge >"$LOG" 2>&1
+start=$(date +%s)
+status=0; bazel build "${BAZEL_FLAGS[@]}" //... >"$LOG" 2>&1 || status=$?
+quiet "$LOG"
+echo "bazel build //... exited with $status after $(($(date +%s) - start)) seconds"
+[ "$status" = 0 ] || stop "the proved build"
+[ -x bazel-bin/demo/demo.verdict ] || stop "the demo has no verdict"
+
+step "4. The verdicts used no axiom"
+# A verdict prints each axiom that it rests on, and writes the list to NAME.verdict.axioms.
+if grep -i axiom "$LOG" || [ -n "$(find -L bazel-bin -maxdepth 2 -name '*.axioms' -size +0)" ]; then
+  stop "a verdict rests on an axiom"
+fi
+echo "no axiom was printed, and no list of axioms was written"
+
+step "5. The ordinary tests"
+bazel test "${BAZEL_FLAGS[@]}" --test_output=all //:kvproof_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
+grep -E '^(ok|FAILED|failed)|passed' "$LOG"
+
+step "6. The demo"
+bazel-bin/demo/demo
+
+# Builds an edited copy of our text, which has to be refused for one stated reason.
+refused() { # NAME PATTERN
+  local status=0
+  bazel build "${BAZEL_FLAGS[@]}" //:kvproof >"$LOG" 2>&1 || status=$?
+  [ "$status" != 0 ] || stop "the build accepted $1"
+  grep -E '^error|^ +goal |^found ' "$LOG"
+  [ "$(grep -cE '^error' "$LOG")" = 1 ] || { cat "$LOG"; stop "$1 was refused for more than one reason"; }
+  grep -qE "$2" "$LOG" || { cat "$LOG"; stop "$1 was refused for another reason"; }
+  echo "bazel build exited with $status: refused, as expected"
+}
+
+step "7. The prover refuses a hole and a new axiom"
+cp proofs/Lib.antt "$LOG.lib"
+printf '\nunfinished : (n m : ℕ) → n ≡ m\nunfinished n m = ?\n' >>proofs/Lib.antt
+refused "a hole" 'hole|goal'
+cp "$LOG.lib" proofs/Lib.antt
+printf '\naxiom cheat : (n m : ℕ) → n ≡ m\n' >>proofs/Lib.antt
+refused "an axiom" 'axiom'
+cp "$LOG.lib" proofs/Lib.antt
+
+step "8. The planted bugs, one at a time"
+TABLE=$(mktemp)
+plant() { # PATCH FUNCTION CLAUSE RULE
+  printf '\n--- %s (breaks: %s)\n' "$1" "$4"
+  git apply -p1 "bugs/$1.patch" || stop "bugs/$1.patch does not apply"
+  sed -n '/ b\/src\/lib.rt$/,$p' "bugs/$1.patch" | grep -E '^[-+] .*(if |return |self\.add)'
+  refused "$1" "goal returns(-[a-z_-]+)?-clause-$3,"
+  grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
+
+  # A buggy cache has no proof, so only an unproved build can run the tests on it.
+  # That build is evidence about the tests alone.
+  cp BUILD.bazel "$LOG.build"
+  sed -i -E 's/^(    name = "kvproof(_test)?",)$/\1\n    proved = False,/' BUILD.bazel
+  local status=0 caught
+  bazel test "${BAZEL_FLAGS[@]}" --test_output=all //:kvproof_test >"$LOG" 2>&1 || status=$?
+  grep -qE '[0-9]+ passed, [0-9]+ failed' "$LOG" || { cat "$LOG"; stop "the tests did not run on $1"; }
+  grep -E '^FAILED|^failed|passed,' "$LOG" | sort -u
+  if [ "$status" = 0 ]; then caught="no"; else caught="yes"; fi
+  cp "$LOG.build" BUILD.bazel
+  git apply -R -p1 "bugs/$1.patch"
+  printf '| %-26s | refused: %-9s | %-3s |\n' "$1" "$3" "$caught" >>"$TABLE"
+}
+plant 1_no_owner_check           impl-Cache-lookup isolation "isolation"
+plant 2_hash_only_match          impl-Cache-lookup exact     "exact match"
+plant 3_lookup_always_empty      impl-Cache-lookup useful    "usefulness"
+plant 4_insert_saves_wrong_owner impl-Cache-insert honest    "honest inserts"
+
+step "Result"
+echo "| Planted bug                | Proved build       | Tests catch it |"
+echo "|----------------------------|--------------------|-----|"
+cat "$TABLE"
+echo "verify: all steps gave the expected result"

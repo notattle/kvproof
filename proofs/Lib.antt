@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.kvproof.crate.needs use impl-Cache-lookup-returns-clause-useful-goal
+from RattleGenerated.Prelude use List, Some, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+-- Rattle's own tactic answers every goal but the one below.
+pub from Rattle.core.specs.Lemmas.Auto use with_lists as default_tactic
+
+-- When a scan stops at the end of a list, each entry of the list is before the place where it stopped.
+was_scanned : {A : Type 0} (entries : List A) (i : ℕ) {entry : A} {len index : ℕ}
+    → get_elem? entries i ≡ Some entry
+    → len ≡ length entries
+    → len ≤ index
+    → i < index
+was_scanned entries i at is_len ended = let below = at_bound entries i at in omega
+
+-- `lookup` returns nothing only after its scan passed every entry, and no entry that it passed was
+-- a match that the user can read.
+pub impl-Cache-lookup-returns-clause-useful {𝓁} : impl-Cache-lookup-returns-clause-useful-goal {𝓁}
+impl-Cache-lookup-returns-clause-useful known i entry at reads same _ =
+    known.scan.invariant i entry
+      (was_scanned known.args.self.now.entries i at known.len.ensures.value known.scan-test.is)
+      at reads same

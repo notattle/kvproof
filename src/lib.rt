@@ -1,0 +1,131 @@
+//! A fixed-capacity cache whose private entries only their owner can read.
+//!
+//! Each `ensures` is a promise that the build proves for every input.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from native.List use get_elem? };
+
+#[cfg(test)]
+mod tests;
+
+/// Who an entry belongs to.
+#[derive(Drop)]
+pub enum Owner {
+    User(u64),
+    Public,
+}
+
+/// One saved context.
+#[derive(Drop)]
+pub struct Entry {
+    pub owner: Owner,
+    pub tokens: Vec<u32>,
+    pub payload: u64,
+}
+
+/// What an insert did.
+#[derive(Drop)]
+pub enum Inserted {
+    Stored,
+    Full,
+}
+
+/// The fields are private, so other crates can use only the functions below.
+/// `bounded` is an invariant: every function that changes a cache has to keep it true.
+#[derive(Drop)]
+pub struct Cache {
+    entries: Vec<Entry>,
+    capacity: usize,
+    ghost bounded: { length entries ≤ capacity },
+}
+
+fn can_read(user: u64, owner: &Owner) -> bool
+    ensures { result ≡ true ↔ specs.CanRead user owner.now }
+{
+    match owner {
+        Owner::Public => true,
+        Owner::User(id) => user == *id,
+    }
+}
+
+impl Cache {
+    /// An empty cache with room for `capacity` entries.
+    pub fn new(capacity: usize) -> Cache
+        ensures empty { result.entries ≡ [] }
+        ensures capacity { result.capacity ≡ capacity }
+    {
+        Cache { entries: Vec::new(), capacity }
+    }
+
+    /// Finds an entry with these tokens that `user` may read.
+    ///
+    /// - `isolation`: what it returns is public or belongs to `user`.
+    /// - `exact`: what it returns has exactly the tokens that were asked for.
+    /// - `stored`: what it returns is an entry of this cache, unchanged.
+    /// - `useful`: if the cache has such an entry, it doesn't return `None`.
+    pub fn lookup(&self, user: u64, tokens: &[u32]) -> Option<&Entry>
+        ensures isolation { (found : _) → result ≡ Some found → specs.CanRead user found.now.owner }
+        ensures exact { (found : _) → result ≡ Some found → found.now.tokens ≡ tokens.now }
+        ensures stored { (found : _) → result ≡ Some found → (i : ℕ) × (get_elem? self.now.entries i ≡ Some found.now) }
+        ensures useful {
+            (i : ℕ) (entry : _) → get_elem? self.now.entries i ≡ Some entry
+            → specs.CanRead user entry.owner → entry.tokens ≡ tokens.now → result ≢ None
+        }
+    {
+        let mut index = 0;
+        'scan: while index < self.entries.len() {
+            let entry = &self.entries[index];
+            if can_read(user, &entry.owner) && entry.tokens.as_slice() == tokens {
+                return Some(entry);
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// Saves an entry that only `user` can read.
+    ///
+    /// - `honest`: after `Stored`, the entries are the old ones, unchanged, and then the new one.
+    /// - `full`: it returns `Full` exactly when there was no room.
+    /// - `unchanged`: after `Full`, the entries are the old ones.
+    /// - `capacity`: the capacity never changes.
+    pub fn insert(&mut self, user: u64, tokens: Vec<u32>, payload: u64) -> Inserted
+        ensures honest {
+            result ≡ types.Stored → self.new.entries
+                ≡ self.old.entries ++ [ record { owner = types.User user; tokens = tokens; payload = payload } ]
+        }
+        ensures full { result ≡ types.Full ↔ length self.old.entries ≡ self.old.capacity }
+        ensures unchanged { result ≡ types.Full → self.new.entries ≡ self.old.entries }
+        ensures capacity { self.new.capacity ≡ self.old.capacity }
+    {
+        self.add(Entry { owner: Owner::User(user), tokens, payload })
+    }
+
+    /// Saves an entry that every user can read. Its promises are those of `insert`.
+    pub fn insert_public(&mut self, tokens: Vec<u32>, payload: u64) -> Inserted
+        ensures honest {
+            result ≡ types.Stored → self.new.entries
+                ≡ self.old.entries ++ [ record { owner = types.Public; tokens = tokens; payload = payload } ]
+        }
+        ensures full { result ≡ types.Full ↔ length self.old.entries ≡ self.old.capacity }
+        ensures unchanged { result ≡ types.Full → self.new.entries ≡ self.old.entries }
+        ensures capacity { self.new.capacity ≡ self.old.capacity }
+    {
+        self.add(Entry { owner: Owner::Public, tokens, payload })
+    }
+
+    fn add(&mut self, entry: Entry) -> Inserted
+        ensures honest { result ≡ types.Stored → self.new.entries ≡ self.old.entries ++ [ entry ] }
+        ensures full { result ≡ types.Full ↔ length self.old.entries ≡ self.old.capacity }
+        ensures unchanged { result ≡ types.Full → self.new.entries ≡ self.old.entries }
+        ensures capacity { self.new.capacity ≡ self.old.capacity }
+    {
+        if self.entries.len() >= self.capacity {
+            return Inserted::Full;
+        }
+        self.entries.push(entry);
+        Inserted::Stored
+    }
+}

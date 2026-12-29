@@ -1,0 +1,75 @@
+diff --git a/proofs/Invariants.antt b/proofs/Invariants.antt
+index f1df976..119930f 100644
+--- a/proofs/Invariants.antt
++++ b/proofs/Invariants.antt
+@@ -1,8 +1,8 @@
+ from RattleGenerated.Prelude use ThisTarget
+ mod invariants ⦃this_target : ThisTarget⦄ where
+ 
+-from Rattle.kvproof.crate.given use impl-Cache-lookup-given
+-from Rattle.kvproof.specs use CanRead
++from Rattle.kvproof.crate.given use hash-given, impl-Cache-lookup-given
++from Rattle.kvproof.specs use CanRead, hash as hash_of
+ from RattleGenerated.Prelude use Some, length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌
+ from native.List use get_elem?
+ 
+@@ -14,3 +14,8 @@ impl-Cache-lookup = record {
+       → CanRead now.user entry.owner → entry.tokens ≢ now.tokens.now;
+   scan-measure = λ now. length now.self.entries - now.index;
+ }
++
++abbrev pub hash {𝓁} : hash-given {𝓁, _}
++hash = record {
++  mix = λ now. hash_of now.mixed now.mix-iterator ≡ hash_of 14695981039346656037 now.tokens.now;
++}
+diff --git a/specs/Lib.antt b/specs/Lib.antt
+index 71321e7..9eb1b57 100644
+--- a/specs/Lib.antt
++++ b/specs/Lib.antt
+@@ -1,9 +1,14 @@
+ -- The words that the contracts in src/lib.rt use.
+ 
+-from RattleGenerated.Prelude use ℕ, ⊤, ◌≡◌
++from RattleGenerated.Prelude use List, [], bit_xor, ℕ, ⊤, ◌%◌, ◌*◌, ◌^◌, ◌≡◌, ◌∷◌
+ from Rattle.kvproof.types use Owner, Public, User
+ 
+ -- Who may read an entry: everybody if it is public, and otherwise only its owner.
+ abbrev pub CanRead : (user : ℕ) → Owner → Type 0
+ CanRead _ Public = ⊤
+ CanRead user (User owner) = user ≡ owner
++
++-- What the planted `hash` computes.
++abbrev pub hash : ℕ → List ℕ → ℕ
++hash mixed [] = mixed
++hash mixed (token ∷ rest) = hash (bit_xor mixed token * 1099511628211 % 2 ^ 64) rest
+diff --git a/src/lib.rt b/src/lib.rt
+index 682657e..acee791 100644
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -50,6 +50,17 @@ fn can_read(user: u64, owner: &Owner) -> bool
+     }
+ }
+ 
++/// Mixes the tokens into 64 bits, so two lists can share a hash.
++fn hash(tokens: &[u32]) -> u64
++    ensures { result ≡ specs.hash 14695981039346656037 tokens.now }
++{
++    let mut mixed: u64 = 14695981039346656037;
++    'mix: for token in tokens {
++        mixed = (mixed ^ *token as u64).wrapping_mul(1099511628211);
++    }
++    mixed
++}
++
+ impl Cache {
+     /// An empty cache with room for `capacity` entries.
+     pub fn new(capacity: usize) -> Cache
+@@ -77,7 +88,7 @@ impl Cache {
+         let mut index = 0;
+         'scan: while index < self.entries.len() {
+             let entry = &self.entries[index];
+-            if can_read(user, &entry.owner) && entry.tokens.as_slice() == tokens {
++            if can_read(user, &entry.owner) && hash(entry.tokens.as_slice()) == hash(tokens) {
+                 return Some(entry);
+             }
+             index += 1;

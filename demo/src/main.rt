@@ -1,0 +1,71 @@
+//! Ana, Ben and a public entry share one cache.
+
+#![targets("x86_64-linux")]
+
+use kvproof::{Cache, Entry, Inserted};
+
+const ANA: u64 = 1;
+const BEN: u64 = 2;
+
+/// Whether Ben finds a prompt that only Ana saved. The build proves that the answer is no for every
+/// prompt, and it uses only the cache's contracts.
+#[total]
+fn ben_finds_anas(prompt: Vec<u32>, asked: &[u32]) -> bool
+    ensures { result ≡ false }
+{
+    let mut cache = Cache::new(4);
+    cache.insert(ANA, prompt, 111);
+    match cache.lookup(BEN, asked) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// Whether Ana finds the prompt that she saved. The build proves that the answer is yes.
+#[total]
+fn ana_finds_hers(prompt: &[u32]) -> bool
+    ensures { result ≡ true }
+{
+    let mut cache = Cache::new(4);
+    cache.insert(ANA, prompt.to_vec(), 111);
+    match cache.lookup(ANA, prompt) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+#[unconfined]
+fn report(what: &str, it: Inserted) {
+    match it {
+        Inserted::Stored => println!("{what}: stored"),
+        Inserted::Full => println!("{what}: refused, the cache is full"),
+    }
+}
+
+#[unconfined]
+fn show(what: &str, found: Option<&Entry>) {
+    match found {
+        Some(entry) => println!("{what}: found payload {}", entry.payload),
+        None => println!("{what}: nothing"),
+    }
+}
+
+#[unconfined]
+fn main() {
+    let mut cache = Cache::new(3);
+    report("Ana saves [10, 20, 30]", cache.insert(ANA, vec![10, 20, 30], 111));
+    report("Ben saves [40, 50]", cache.insert(BEN, vec![40, 50], 222));
+    report("Somebody saves [1, 2] for everybody", cache.insert_public(vec![1, 2], 333));
+    report("Ben saves [60]", cache.insert(BEN, vec![60], 444));
+
+    show("Ana looks up [10, 20, 30]", cache.lookup(ANA, &[10, 20, 30]));
+    show("Ben looks up [10, 20, 30]", cache.lookup(BEN, &[10, 20, 30]));
+    show("Ben looks up [40, 50]", cache.lookup(BEN, &[40, 50]));
+    show("Ana looks up [40, 50]", cache.lookup(ANA, &[40, 50]));
+    show("Ana looks up [1, 2]", cache.lookup(ANA, &[1, 2]));
+    show("Ben looks up [1, 2]", cache.lookup(BEN, &[1, 2]));
+    show("Ana looks up [10, 20]", cache.lookup(ANA, &[10, 20]));
+
+    println!("Proved for every prompt, Ben finds Ana's: {}", ben_finds_anas(vec![5, 6], &[5, 6]));
+    println!("Proved for every prompt, Ana finds hers: {}", ana_finds_hers(&[5, 6]));
+}

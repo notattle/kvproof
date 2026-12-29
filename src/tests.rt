@@ -1,0 +1,98 @@
+//! Ordinary tests. Each one runs the code on a few inputs, and the proofs cover the rest.
+
+use super::*;
+
+const ANA: u64 = 1;
+const BEN: u64 = 2;
+
+fn is_stored(it: Inserted) -> bool {
+    match it {
+        Inserted::Stored => true,
+        Inserted::Full => false,
+    }
+}
+
+/// The payload that a lookup finds, or 0 if it finds nothing.
+fn payload(found: Option<&Entry>) -> u64 {
+    match found {
+        Some(entry) => entry.payload,
+        None => 0,
+    }
+}
+
+#[test]
+#[partial]
+fn an_owner_finds_their_entry() {
+    let mut cache = Cache::new(4);
+    assert!(is_stored(cache.insert(ANA, vec![10, 20, 30], 111)));
+    assert!(payload(cache.lookup(ANA, &[10, 20, 30])) == 111);
+}
+
+#[test]
+#[partial]
+fn another_user_finds_nothing() {
+    let mut cache = Cache::new(4);
+    assert!(is_stored(cache.insert(ANA, vec![10, 20, 30], 111)));
+    assert!(cache.lookup(BEN, &[10, 20, 30]).is_none());
+}
+
+#[test]
+#[partial]
+fn everybody_finds_a_public_entry() {
+    let mut cache = Cache::new(4);
+    assert!(is_stored(cache.insert_public(vec![1, 2], 333)));
+    assert!(payload(cache.lookup(ANA, &[1, 2])) == 333);
+    assert!(payload(cache.lookup(BEN, &[1, 2])) == 333);
+}
+
+#[test]
+#[partial]
+fn the_same_tokens_can_have_two_owners() {
+    let mut cache = Cache::new(4);
+    assert!(is_stored(cache.insert(ANA, vec![7, 7], 111)));
+    assert!(is_stored(cache.insert(BEN, vec![7, 7], 222)));
+    assert!(payload(cache.lookup(ANA, &[7, 7])) == 111);
+    assert!(payload(cache.lookup(BEN, &[7, 7])) == 222);
+}
+
+#[test]
+#[partial]
+fn other_tokens_do_not_match() {
+    let mut cache = Cache::new(4);
+    assert!(is_stored(cache.insert(ANA, vec![10, 20, 30], 111)));
+    assert!(cache.lookup(ANA, &[10, 20]).is_none());
+    assert!(cache.lookup(ANA, &[10, 20, 30, 40]).is_none());
+    assert!(cache.lookup(ANA, &[10, 20, 31]).is_none());
+    assert!(cache.lookup(ANA, &[30, 20, 10]).is_none());
+    assert!(cache.lookup(ANA, &[]).is_none());
+}
+
+#[test]
+#[partial]
+fn an_empty_token_list_is_a_key_too() {
+    let mut cache = Cache::new(1);
+    assert!(cache.lookup(ANA, &[]).is_none());
+    assert!(is_stored(cache.insert(ANA, vec![], 111)));
+    assert!(payload(cache.lookup(ANA, &[])) == 111);
+}
+
+#[test]
+#[partial]
+fn a_full_cache_says_so_and_keeps_its_entries() {
+    let mut cache = Cache::new(2);
+    assert!(is_stored(cache.insert(ANA, vec![1], 111)));
+    assert!(is_stored(cache.insert_public(vec![2], 333)));
+    assert!(!is_stored(cache.insert(BEN, vec![3], 222)));
+    assert!(!is_stored(cache.insert_public(vec![3], 444)));
+    assert!(payload(cache.lookup(ANA, &[1])) == 111);
+    assert!(payload(cache.lookup(BEN, &[2])) == 333);
+    assert!(cache.lookup(BEN, &[3]).is_none());
+}
+
+#[test]
+#[partial]
+fn a_cache_with_no_room_is_always_full() {
+    let mut cache = Cache::new(0);
+    assert!(!is_stored(cache.insert(ANA, vec![1], 111)));
+    assert!(cache.lookup(ANA, &[1]).is_none());
+}
