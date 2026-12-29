@@ -9,57 +9,74 @@ fn is_stored(it: Inserted) -> bool {
     match it {
         Inserted::Stored => true,
         Inserted::Full => false,
+        Inserted::TooLong => false,
     }
 }
 
-/// The payload that a lookup finds, or 0 if it finds nothing.
-fn payload(found: Option<&Entry>) -> u64 {
+fn is_full(it: Inserted) -> bool {
+    match it {
+        Inserted::Full => true,
+        Inserted::Stored => false,
+        Inserted::TooLong => false,
+    }
+}
+
+fn is_too_long(it: Inserted) -> bool {
+    match it {
+        Inserted::TooLong => true,
+        Inserted::Stored => false,
+        Inserted::Full => false,
+    }
+}
+
+/// Whether a lookup finds exactly these bytes.
+fn finds(found: Option<&[u8]>, wanted: &[u8]) -> bool {
     match found {
-        Some(entry) => entry.payload,
-        None => 0,
+        Some(bytes) => bytes == wanted,
+        None => false,
     }
 }
 
 #[test]
 #[partial]
 fn an_owner_finds_their_entry() {
-    let mut cache = Cache::new(4);
-    assert!(is_stored(cache.insert(ANA, vec![10, 20, 30], 111)));
-    assert!(payload(cache.lookup(ANA, &[10, 20, 30])) == 111);
+    let mut cache = Cache::new(4, 8);
+    assert!(is_stored(cache.insert(ANA, vec![10, 20, 30], &[1, 2, 3])));
+    assert!(finds(cache.lookup(ANA, &[10, 20, 30]), &[1, 2, 3]));
 }
 
 #[test]
 #[partial]
 fn another_user_finds_nothing() {
-    let mut cache = Cache::new(4);
-    assert!(is_stored(cache.insert(ANA, vec![10, 20, 30], 111)));
+    let mut cache = Cache::new(4, 8);
+    assert!(is_stored(cache.insert(ANA, vec![10, 20, 30], &[1, 2, 3])));
     assert!(cache.lookup(BEN, &[10, 20, 30]).is_none());
 }
 
 #[test]
 #[partial]
 fn everybody_finds_a_public_entry() {
-    let mut cache = Cache::new(4);
-    assert!(is_stored(cache.insert_public(vec![1, 2], 333)));
-    assert!(payload(cache.lookup(ANA, &[1, 2])) == 333);
-    assert!(payload(cache.lookup(BEN, &[1, 2])) == 333);
+    let mut cache = Cache::new(4, 8);
+    assert!(is_stored(cache.insert_public(vec![1, 2], &[3, 3])));
+    assert!(finds(cache.lookup(ANA, &[1, 2]), &[3, 3]));
+    assert!(finds(cache.lookup(BEN, &[1, 2]), &[3, 3]));
 }
 
 #[test]
 #[partial]
 fn the_same_tokens_can_have_two_owners() {
-    let mut cache = Cache::new(4);
-    assert!(is_stored(cache.insert(ANA, vec![7, 7], 111)));
-    assert!(is_stored(cache.insert(BEN, vec![7, 7], 222)));
-    assert!(payload(cache.lookup(ANA, &[7, 7])) == 111);
-    assert!(payload(cache.lookup(BEN, &[7, 7])) == 222);
+    let mut cache = Cache::new(4, 8);
+    assert!(is_stored(cache.insert(ANA, vec![7, 7], &[1])));
+    assert!(is_stored(cache.insert(BEN, vec![7, 7], &[2])));
+    assert!(finds(cache.lookup(ANA, &[7, 7]), &[1]));
+    assert!(finds(cache.lookup(BEN, &[7, 7]), &[2]));
 }
 
 #[test]
 #[partial]
 fn other_tokens_do_not_match() {
-    let mut cache = Cache::new(4);
-    assert!(is_stored(cache.insert(ANA, vec![10, 20, 30], 111)));
+    let mut cache = Cache::new(4, 8);
+    assert!(is_stored(cache.insert(ANA, vec![10, 20, 30], &[1])));
     assert!(cache.lookup(ANA, &[10, 20]).is_none());
     assert!(cache.lookup(ANA, &[10, 20, 30, 40]).is_none());
     assert!(cache.lookup(ANA, &[10, 20, 31]).is_none());
@@ -69,30 +86,117 @@ fn other_tokens_do_not_match() {
 
 #[test]
 #[partial]
-fn an_empty_token_list_is_a_key_too() {
-    let mut cache = Cache::new(1);
+fn empty_tokens_and_empty_data_are_allowed() {
+    let mut cache = Cache::new(1, 4);
     assert!(cache.lookup(ANA, &[]).is_none());
-    assert!(is_stored(cache.insert(ANA, vec![], 111)));
-    assert!(payload(cache.lookup(ANA, &[])) == 111);
+    assert!(is_stored(cache.insert(ANA, vec![], &[])));
+    assert!(finds(cache.lookup(ANA, &[]), &[]));
 }
 
 #[test]
 #[partial]
 fn a_full_cache_says_so_and_keeps_its_entries() {
-    let mut cache = Cache::new(2);
-    assert!(is_stored(cache.insert(ANA, vec![1], 111)));
-    assert!(is_stored(cache.insert_public(vec![2], 333)));
-    assert!(!is_stored(cache.insert(BEN, vec![3], 222)));
-    assert!(!is_stored(cache.insert_public(vec![3], 444)));
-    assert!(payload(cache.lookup(ANA, &[1])) == 111);
-    assert!(payload(cache.lookup(BEN, &[2])) == 333);
+    let mut cache = Cache::new(2, 4);
+    assert!(is_stored(cache.insert(ANA, vec![1], &[1])));
+    assert!(is_stored(cache.insert_public(vec![2], &[3])));
+    assert!(is_full(cache.insert(BEN, vec![3], &[2])));
+    assert!(is_full(cache.insert_public(vec![3], &[4])));
+    assert!(finds(cache.lookup(ANA, &[1]), &[1]));
+    assert!(finds(cache.lookup(BEN, &[2]), &[3]));
     assert!(cache.lookup(BEN, &[3]).is_none());
 }
 
 #[test]
 #[partial]
-fn a_cache_with_no_room_is_always_full() {
-    let mut cache = Cache::new(0);
-    assert!(!is_stored(cache.insert(ANA, vec![1], 111)));
+fn a_cache_with_no_blocks_is_always_full() {
+    let mut cache = Cache::new(0, 4);
+    assert!(is_full(cache.insert(ANA, vec![1], &[1])));
     assert!(cache.lookup(ANA, &[1]).is_none());
+}
+
+#[test]
+#[partial]
+fn data_can_fill_a_block_but_not_more() {
+    let mut cache = Cache::new(2, 4);
+    assert!(is_stored(cache.insert(ANA, vec![1], &[1, 2, 3, 4])));
+    assert!(is_too_long(cache.insert(ANA, vec![2], &[1, 2, 3, 4, 5])));
+    assert!(finds(cache.lookup(ANA, &[1]), &[1, 2, 3, 4]));
+    assert!(cache.lookup(ANA, &[2]).is_none());
+}
+
+#[test]
+#[partial]
+fn each_entry_keeps_its_own_data() {
+    let mut cache = Cache::new(3, 4);
+    assert!(is_stored(cache.insert(ANA, vec![1], &[1, 1, 1, 1])));
+    assert!(is_stored(cache.insert(BEN, vec![2], &[2, 2])));
+    assert!(is_stored(cache.insert_public(vec![3], &[3, 3, 3])));
+    assert!(finds(cache.lookup(ANA, &[1]), &[1, 1, 1, 1]));
+    assert!(finds(cache.lookup(BEN, &[2]), &[2, 2]));
+    assert!(finds(cache.lookup(BEN, &[3]), &[3, 3, 3]));
+}
+
+#[test]
+#[partial]
+fn a_deleted_entry_is_gone() {
+    let mut cache = Cache::new(4, 4);
+    assert!(is_stored(cache.insert(ANA, vec![1], &[1])));
+    assert!(is_stored(cache.insert(ANA, vec![2], &[2])));
+    assert!(cache.delete(ANA, &[1]));
+    assert!(cache.lookup(ANA, &[1]).is_none());
+    assert!(finds(cache.lookup(ANA, &[2]), &[2]));
+    assert!(!cache.delete(ANA, &[1]));
+}
+
+#[test]
+#[partial]
+fn a_delete_removes_every_copy() {
+    let mut cache = Cache::new(4, 4);
+    assert!(is_stored(cache.insert(ANA, vec![1], &[1])));
+    assert!(is_stored(cache.insert(ANA, vec![1], &[2])));
+    assert!(cache.delete(ANA, &[1]));
+    assert!(cache.lookup(ANA, &[1]).is_none());
+}
+
+#[test]
+#[partial]
+fn a_delete_leaves_the_entries_of_others() {
+    let mut cache = Cache::new(4, 4);
+    assert!(is_stored(cache.insert(ANA, vec![1], &[1])));
+    assert!(is_stored(cache.insert_public(vec![2], &[3])));
+    assert!(!cache.delete(BEN, &[1]));
+    assert!(!cache.delete(BEN, &[2]));
+    assert!(finds(cache.lookup(ANA, &[1]), &[1]));
+    assert!(finds(cache.lookup(BEN, &[2]), &[3]));
+}
+
+#[test]
+#[partial]
+fn the_operator_deletes_public_entries() {
+    let mut cache = Cache::new(4, 4);
+    assert!(is_stored(cache.insert(ANA, vec![1], &[1])));
+    assert!(is_stored(cache.insert_public(vec![1], &[3])));
+    assert!(cache.delete_public(&[1]));
+    assert!(cache.lookup(BEN, &[1]).is_none());
+    assert!(finds(cache.lookup(ANA, &[1]), &[1]));
+}
+
+#[test]
+#[partial]
+fn a_deleted_block_is_used_again() {
+    let mut cache = Cache::new(1, 4);
+    assert!(is_stored(cache.insert(ANA, vec![1], &[9, 9, 9, 9])));
+    assert!(is_full(cache.insert(BEN, vec![2], &[5])));
+    assert!(cache.delete(ANA, &[1]));
+    assert!(is_stored(cache.insert(BEN, vec![2], &[5])));
+    assert!(finds(cache.lookup(BEN, &[2]), &[5]));
+}
+
+#[test]
+#[partial]
+fn a_deleted_block_holds_only_zeros() {
+    let mut cache = Cache::new(1, 4);
+    assert!(is_stored(cache.insert(ANA, vec![1], &[9, 9, 9])));
+    assert!(cache.delete(ANA, &[1]));
+    assert!(cache.pool[0].as_slice() == &[0, 0, 0, 0]);
 }

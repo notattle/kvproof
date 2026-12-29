@@ -1,0 +1,391 @@
+mod Lemmas where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, drop_next, same_or_not, take_next
+from Rattle.kvproof.specs use
+    RestScrubbed, Saved, count, has, is_for, same_owner, once, same_tokens, saved, users, without, zeros
+from Rattle.kvproof.types use Entry, Owner, Public, User
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, refl, take, true, ℕ, ⊤, ◌&&◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use
+    elements, get_elem?, get_or, get_or-set-ne, get_or-set_same, length-append, length-set, length-take_of_le,
+    lengths, replicate, drop-replicate, drop_left, drop_of_length-le, set, take-append-drop, take-append_of_le,
+    take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+-- What an index gives is what `get_or` gives.
+pub at_or : {A : Type 0} (list : List A) (i : ℕ) (other : A) {x : A}
+    → get_elem? list i ≡ Some x
+    → get_or list i other ≡ x
+at_or [] _ _ at = grind_qf
+at_or (y ∷ list) zero _ at = grind_qf
+at_or (y ∷ list) (suc i) other at = at_or list i other at
+
+-- A list is what is before one of its places, what is there, and what is after.
+pub around : {A : Type 0} (list : List A) (i : ℕ) {x : A}
+    → get_elem? list i ≡ Some x
+    → list ≡ take i list ++ x ∷ drop (i + 1) list
+around list i at = sym (take-append-drop i list) ∙ ap (λ back. take i list ++ back) (drop_next list i at)
+
+-- A write moves the border between the new part of a block and its old part by one place.
+pub write_next : (new old : List ℕ) (i : ℕ) {x : ℕ}
+    → get_elem? new i ≡ Some x
+    → i < length old
+    → set (take i new ++ drop i old) i x ≡ take (i + 1) new ++ drop (i + 1) old
+write_next [] _ _ at _ = grind_qf
+write_next (y ∷ new) [] _ _ inside = absurd omega
+write_next (y ∷ new) (z ∷ old) zero at _ = grind
+write_next (y ∷ new) (z ∷ old) (suc i) at inside = grind (write_next new old i at omega)
+
+-- ---- Counting
+
+pub count-append : (n : ℕ) (front back : List ℕ) → count n (front ++ back) ≡ count n front + count n back
+count-append n [] back = omega
+count-append n (x ∷ front) back = omega (count-append n front back)
+
+pub users-append : (b : ℕ) (front back : List Entry) → users b (front ++ back) ≡ users b front + users b back
+users-append b [] back = omega
+users-append b (x ∷ front) back = omega (users-append b front back)
+
+-- An entry at some place is one of the users of its block.
+pub is_user : (entries : List Entry) (i : ℕ) {entry : Entry}
+    → get_elem? entries i ≡ Some entry
+    → 1 ≤ users entry.block entries
+is_user [] _ at = grind_qf
+is_user (e ∷ entries) zero at = grind
+is_user (e ∷ entries) (suc i) at = omega (is_user entries i at)
+
+-- ---- Saved entries
+
+-- The meaning of an entry.
+abbrev pub meant : (pool : List (List ℕ)) → Entry → Saved
+meant pool entry =
+    record { owner = entry.owner; tokens = entry.tokens; bytes = take entry.used (get_or pool entry.block []) }
+
+pub saved-append : (pool : List (List ℕ)) (front back : List Entry)
+    → saved pool (front ++ back) ≡ saved pool front ++ saved pool back
+saved-append pool [] back = refl
+saved-append pool (e ∷ front) back = ap (λ rest. meant pool e ∷ rest) (saved-append pool front back)
+
+pub length-saved : (pool : List (List ℕ)) (entries : List Entry) → length (saved pool entries) ≡ length entries
+length-saved pool [] = refl
+length-saved pool (e ∷ entries) = omega (length-saved pool entries)
+
+pub saved_at : (pool : List (List ℕ)) (entries : List Entry) (i : ℕ) {entry : Entry}
+    → get_elem? entries i ≡ Some entry
+    → get_elem? (saved pool entries) i ≡ Some (meant pool entry)
+saved_at pool [] _ at = grind_qf
+saved_at pool (e ∷ entries) zero at = grind_qf
+saved_at pool (e ∷ entries) (suc i) at = saved_at pool entries i at
+
+-- A change to a block that none of these entries uses changes none of them.
+pub saved_elsewhere : (pool : List (List ℕ)) (entries : List Entry) (b : ℕ) (block : List ℕ)
+    → users b entries ≡ 0
+    → saved (set pool b block) entries ≡ saved pool entries
+saved_elsewhere pool [] b block none = refl
+saved_elsewhere pool (e ∷ entries) b block none =
+    let apart : b ≢ e.block = grind in
+    let rest : users b entries ≡ 0 = omega in
+    grind_qf (get_or-set-ne pool b e.block block [] apart, saved_elsewhere pool entries b block rest)
+
+pub saved-take : (pool : List (List ℕ)) (entries : List Entry) (n : ℕ)
+    → saved pool (take n entries) ≡ take n (saved pool entries)
+saved-take pool [] n = grind (lengths)
+saved-take pool (e ∷ entries) zero = refl
+saved-take pool (e ∷ entries) (suc n) = ap (λ rest. meant pool e ∷ rest) (saved-take pool entries n)
+
+pub saved-drop : (pool : List (List ℕ)) (entries : List Entry) (n : ℕ)
+    → saved pool (drop n entries) ≡ drop n (saved pool entries)
+saved-drop pool [] n = grind (lengths)
+saved-drop pool (e ∷ entries) zero = refl
+saved-drop pool (e ∷ entries) (suc n) = saved-drop pool entries n
+
+-- Each saved entry comes from an entry.
+pub saved_from : (pool : List (List ℕ)) (entries : List Entry) (i : ℕ) {it : Saved}
+    → get_elem? (saved pool entries) i ≡ Some it
+    → (entry : Entry) × (get_elem? entries i ≡ Some entry) × (it ≡ meant pool entry)
+saved_from pool [] _ at = absurd grind_qf
+saved_from pool (e ∷ entries) zero at = (e, refl, grind_qf)
+saved_from pool (e ∷ entries) (suc i) at = saved_from pool entries i at
+
+-- ---- Bytes after the data
+
+pub rest_join : (size : ℕ) (pool : List (List ℕ)) (front back : List Entry)
+    → RestScrubbed size pool front
+    → RestScrubbed size pool back
+    → RestScrubbed size pool (front ++ back)
+rest_join size pool [] back _ clean = clean
+rest_join size pool (e ∷ front) back clean clean2 =
+    (clean.0, clean.1, rest_join size pool front back clean.2 clean2)
+
+pub rest_front : (size : ℕ) (pool : List (List ℕ)) (front back : List Entry)
+    → RestScrubbed size pool (front ++ back)
+    → RestScrubbed size pool front
+rest_front size pool [] back _ = tt
+rest_front size pool (e ∷ front) back clean = (clean.0, clean.1, rest_front size pool front back clean.2)
+
+pub rest_back : (size : ℕ) (pool : List (List ℕ)) (front back : List Entry)
+    → RestScrubbed size pool (front ++ back)
+    → RestScrubbed size pool back
+rest_back size pool [] back clean = clean
+rest_back size pool (e ∷ front) back clean = rest_back size pool front back clean.2
+
+pub rest_at : (size : ℕ) (pool : List (List ℕ)) (entries : List Entry) (i : ℕ) {entry : Entry}
+    → get_elem? entries i ≡ Some entry
+    → RestScrubbed size pool entries
+    → entry.used ≤ size
+rest_at size pool [] _ at _ = absurd grind_qf
+rest_at size pool (e ∷ entries) zero at clean = let first : e.used ≤ size = clean.0 in grind_qf
+rest_at size pool (e ∷ entries) (suc i) at clean = rest_at size pool entries i at clean.2
+
+pub rest_elsewhere : (size : ℕ) (pool : List (List ℕ)) (entries : List Entry) (b : ℕ) (block : List ℕ)
+    → users b entries ≡ 0
+    → RestScrubbed size pool entries
+    → RestScrubbed size (set pool b block) entries
+rest_elsewhere size pool [] b block _ _ = tt
+rest_elsewhere size pool (e ∷ entries) b block none clean =
+    let apart : b ≢ e.block = grind in
+    let rest : users b entries ≡ 0 = omega in
+    (clean.0,
+      ap (λ all. drop e.used all) (get_or-set-ne pool b e.block block [] apart) ∙ clean.1,
+      rest_elsewhere size pool entries b block rest clean.2)
+
+-- ---- Matching
+
+pub same_tokens_is : (one other : List ℕ) → same_tokens one other ≡ true ↔ one ≡ other
+same_tokens_is [] [] = (λ _. refl, λ _. refl)
+same_tokens_is [] (y ∷ other) = (λ no. absurd grind_qf, λ no. absurd grind_qf)
+same_tokens_is (x ∷ one) [] = (λ no. absurd grind_qf, λ no. absurd grind_qf)
+same_tokens_is (x ∷ one) (y ∷ other) =
+    let ih = same_tokens_is one other in
+    (λ yes_. let rest : one ≡ other = ih.0 grind in grind, λ same. let rest = ih.1 grind_qf in grind)
+
+pub same_owner_itself : (owner : Owner) → same_owner owner owner ≡ true
+same_owner_itself Public = refl
+same_owner_itself (User id) = grind
+
+pub without-append : (owner : Owner) (tokens : List ℕ) (front back : List Saved)
+    → without owner tokens (front ++ back) ≡ without owner tokens front ++ without owner tokens back
+without-append owner tokens [] back = refl
+without-append owner tokens (e ∷ front) back = grind_qf (without-append owner tokens front back)
+
+pub has-append : (owner : Owner) (tokens : List ℕ) (front back : List Saved)
+    → has owner tokens (front ++ back) ≡ (has owner tokens front || has owner tokens back)
+has-append owner tokens [] back = refl
+has-append owner tokens (e ∷ front) back = grind_qf (has-append owner tokens front back)
+
+-- What is left has no match.
+kept_none : (owner : Owner) (tokens : List ℕ) (e : Saved) (rest : List Saved) (test : Bool)
+    → is_for owner tokens e ≡ test
+    → ((i : ℕ) (entry : Saved) → get_elem? rest i ≡ Some entry → is_for owner tokens entry ≡ false)
+    → (i : ℕ) (entry : Saved) → get_elem? (cond test rest (e ∷ rest)) i ≡ Some entry
+    → is_for owner tokens entry ≡ false
+kept_none owner tokens e rest true _ ih i entry at = ih i entry at
+kept_none owner tokens e rest false miss ih zero entry at =
+    let same : e ≡ entry = grind_qf in
+    subst (λ (it : Saved). is_for owner tokens it ≡ false) same miss
+kept_none owner tokens e rest false _ ih (suc i) entry at = ih i entry at
+
+pub without_none : (owner : Owner) (tokens : List ℕ) (all : List Saved) (i : ℕ) (entry : Saved)
+    → get_elem? (without owner tokens all) i ≡ Some entry
+    → is_for owner tokens entry ≡ false
+without_none owner tokens [] _ _ at = absurd grind_qf
+without_none owner tokens (e ∷ all) i entry at =
+    kept_none owner tokens e (without owner tokens all) (is_for owner tokens e) refl
+      (without_none owner tokens all) i entry at
+
+pub gone_after : (owner : Owner) (tokens : List ℕ) (all left : List Saved)
+    → left ≡ without owner tokens all
+    → (i : ℕ) (entry : Saved) → get_elem? left i ≡ Some entry
+    → entry.owner ≡ owner
+    → entry.tokens ≢ tokens
+gone_after owner tokens all left is i entry at owned same =
+    let no : is_for owner tokens entry ≡ false =
+      without_none owner tokens all i entry (ap (λ list. get_elem? list i) (sym is) ∙ at) in
+    let one : same_owner owner entry.owner ≡ true =
+      ap (λ it. same_owner owner it) owned ∙ same_owner_itself owner in
+    let two : same_tokens tokens entry.tokens ≡ true = (same_tokens_is tokens entry.tokens).1 (sym same) in
+    absurd grind_qf
+
+-- ---- One step of the sweep over saved entries
+
+mod _ (owner : Owner) (tokens : List ℕ) (all : List Saved) (i : ℕ) {x : Saved}
+    (at : get_elem? all i ≡ Some x) where
+  pub sweep_without : is_for owner tokens x ≡ true
+      → without owner tokens (take i all ++ drop (i + 1) all) ≡ without owner tokens all
+  sweep_without yes_ =
+      grind_qf (ap (without owner tokens) (around all i at),
+        without-append owner tokens (take i all) (x ∷ drop (i + 1) all),
+        without-append owner tokens (take i all) (drop (i + 1) all))
+
+  pub sweep_has : is_for owner tokens x ≡ true → has owner tokens all ≡ true
+  sweep_has yes_ =
+      grind_qf (ap (has owner tokens) (around all i at),
+        has-append owner tokens (take i all) (x ∷ drop (i + 1) all))
+
+  pub sweep_front : take i (take i all ++ drop (i + 1) all) ≡ take i all
+  sweep_front =
+      let inside : i ≤ length all = let below = at_bound all i at in omega in
+      let long = length-take_of_le i all inside in
+      take-append_of_le i (take i all) (drop (i + 1) all) (omega long) ∙ take_of_length-le (take i all) (omega long)
+
+  pub pass_without : is_for owner tokens x ≡ false
+      → without owner tokens (take i all) ≡ take i all
+      → without owner tokens (take (i + 1) all) ≡ take (i + 1) all
+  pass_without miss before =
+      grind_qf (take_next all i at, ap (without owner tokens) (take_next all i at),
+        without-append owner tokens (take i all) [ x ])
+
+  pub pass_has : is_for owner tokens x ≡ false
+      → has owner tokens (take i all) ≡ false
+      → has owner tokens (take (i + 1) all) ≡ false
+  pass_has miss before =
+      grind_qf (ap (has owner tokens) (take_next all i at), has-append owner tokens (take i all) [ x ])
+
+-- ---- Free blocks
+
+pub is_counted : (list : List ℕ) (i : ℕ) {x : ℕ} → get_elem? list i ≡ Some x → 1 ≤ count x list
+is_counted [] _ at = absurd grind_qf
+is_counted (y ∷ list) zero at = grind
+is_counted (y ∷ list) (suc i) at = omega (is_counted list i at)
+
+-- One more block of zeros on a pool of them.
+pub pushed_zeros : (size : ℕ) (pool : List (List ℕ)) (new : List ℕ)
+    → new ≡ zeros size
+    → ((b : ℕ) → b < length pool → get_or pool b [] ≡ zeros size)
+    → (b : ℕ) → b < length (pool ++ [ new ])
+    → get_or (pool ++ [ new ]) b [] ≡ zeros size
+pushed_zeros size [] new is _ zero _ = is
+pushed_zeros size [] new is _ (suc b) inside = absurd omega
+pushed_zeros size (y ∷ pool) new is all zero _ = all 0 omega
+pushed_zeros size (y ∷ pool) new is all (suc b) inside =
+    pushed_zeros size pool new is (λ n in_. all (suc n) omega) b omega
+
+pub sized_set : (size : ℕ) (pool : List (List ℕ)) (b : ℕ) (new : List ℕ)
+    → ((n : ℕ) → n < length pool → length (get_or pool n []) ≡ size)
+    → length new ≡ size
+    → (n : ℕ) → n < length (set pool b new)
+    → length (get_or (set pool b new) n []) ≡ size
+sized_set size pool b new sized fits n inside =
+    let inside2 : n < length pool = omega (length-set pool b new) in
+    elim (same_or_not b n) [
+      | inl same ↦ grind (get_or-set_same pool b new [], sized n inside2)
+      | inr apart ↦ ap length (get_or-set-ne pool b n new [] apart) ∙ sized n inside2
+    ]
+
+-- ---- The invariant after an insert
+
+pub held_apart : (entries : List Entry) (free : List ℕ) (pool : List (List ℕ)) (n : ℕ)
+    → users n entries + count n free ≡ once n pool
+    → users n entries ≤ 1
+held_apart entries free pool n held = grind
+
+-- Block `b` goes from the list of free blocks to the new entry `e`.
+mod _ (pool pool2 : List (List ℕ)) (entries entries2 : List Entry) (free free2 : List ℕ) (b : ℕ) (new : List ℕ)
+    (e : Entry) (of_b : e.block ≡ b) (p : pool2 ≡ set pool b new) (en : entries2 ≡ entries ++ [ e ])
+    (f : free ≡ free2 ++ [ b ]) where
+  pub added_held : ((n : ℕ) → users n entries + count n free ≡ once n pool)
+      → (n : ℕ) → users n entries2 + count n free2 ≡ once n pool2
+  added_held held n =
+      let long : length pool2 ≡ length pool = ap length p ∙ length-set pool b new in
+      let one : users n entries2 ≡ users n entries + users n [ e ] = ap (users n) en ∙ users-append n entries [ e ] in
+      let two : count n free ≡ count n free2 + count n [ b ] = ap (count n) f ∙ count-append n free2 [ b ] in
+      grind (held n)
+
+  pub added_free : (size : ℕ)
+      → ((n : ℕ) → n < length pool → users n entries ≡ 0 → get_or pool n [] ≡ zeros size)
+      → (n : ℕ) → n < length pool2
+      → users n entries2 ≡ 0
+      → get_or pool2 n [] ≡ zeros size
+  added_free size clean n inside none =
+      let long : length pool2 ≡ length pool = ap length p ∙ length-set pool b new in
+      let one : users n entries2 ≡ users n entries + users n [ e ] = ap (users n) en ∙ users-append n entries [ e ] in
+      let apart : b ≢ n = λ same. absurd grind in
+      ap (λ all. get_or all n []) p ∙ get_or-set-ne pool b n new [] apart ∙ clean n omega omega
+
+  pub added_rest : (size : ℕ)
+      → users b entries ≡ 0
+      → RestScrubbed size pool entries
+      → e.used ≤ size
+      → drop e.used (get_or pool2 b []) ≡ zeros (size - e.used)
+      → RestScrubbed size pool2 entries2
+  added_rest size none clean fits after =
+      subst (RestScrubbed size pool2) (sym en)
+        (rest_join size pool2 entries [ e ]
+          (subst (λ all. RestScrubbed size all entries) (sym p) (rest_elsewhere size pool entries b new none clean))
+          (fits, ap (λ at. drop e.used (get_or pool2 at [])) of_b ∙ after, tt))
+
+  pub added_saved : users b entries ≡ 0
+      → saved pool2 entries2 ≡ saved pool entries ++ [ meant pool2 e ]
+  added_saved none =
+      ap (saved pool2) en ∙ saved-append pool2 entries [ e ]
+      ∙ ap (λ front. front ++ [ meant pool2 e ])
+          (ap (λ all. saved all entries) p ∙ saved_elsewhere pool entries b new none)
+
+-- What a block holds after `bytes` is written over zeros.
+pub written_rest : (bytes : List ℕ) (size : ℕ)
+    → drop (length bytes) (bytes ++ drop (length bytes) (zeros size)) ≡ zeros (size - length bytes)
+written_rest [] size = drop-replicate 0 size 0
+written_rest bytes size =
+    drop_left bytes (drop (length bytes) (zeros size)) ∙ drop-replicate (length bytes) size 0
+
+-- ---- The invariant after a removal
+
+-- Block `b` goes from the entry `e` back to the list of free blocks, and is now all zeros.
+mod _ (pool pool2 : List (List ℕ)) (front back entries entries2 : List Entry) (free free2 : List ℕ) (b size : ℕ)
+    (e : Entry) (of_b : e.block ≡ b) (inside_b : b < length pool) (p : pool2 ≡ set pool b (zeros size))
+    (en : entries ≡ front ++ e ∷ back) (en2 : entries2 ≡ front ++ back) (f : free2 ≡ free ++ [ b ]) where
+  removed_users : (n : ℕ) → users n entries ≡ users n entries2 + users n [ e ]
+  removed_users n =
+      omega (ap (users n) en ∙ users-append n front (e ∷ back), ap (users n) en2 ∙ users-append n front back)
+
+  pub removed_none : users b entries ≤ 1 → users b entries2 ≡ 0
+  removed_none apart = grind (removed_users b)
+
+  pub removed_held : ((n : ℕ) → users n entries + count n free ≡ once n pool)
+      → (n : ℕ) → users n entries2 + count n free2 ≡ once n pool2
+  removed_held held n =
+      let long : length pool2 ≡ length pool = ap length p ∙ length-set pool b (zeros size) in
+      let one = removed_users n in
+      let two : count n free2 ≡ count n free + count n [ b ] = ap (count n) f ∙ count-append n free [ b ] in
+      grind (held n)
+
+  pub removed_free : ((n : ℕ) → n < length pool → users n entries ≡ 0 → get_or pool n [] ≡ zeros size)
+      → (n : ℕ) → n < length pool2
+      → users n entries2 ≡ 0
+      → get_or pool2 n [] ≡ zeros size
+  removed_free clean n inside none =
+      let long : length pool2 ≡ length pool = ap length p ∙ length-set pool b (zeros size) in
+      ap (λ all. get_or all n []) p
+      ∙ elim (same_or_not b n) [
+          | inl same ↦ ap (λ at. get_or (set pool b (zeros size)) at []) (sym same) ∙ get_or-set_same pool b (zeros size) [] inside_b
+          | inr apart ↦
+            let still : users n entries ≡ 0 = grind (removed_users n) in
+            get_or-set-ne pool b n (zeros size) [] apart ∙ clean n omega still
+        ]
+
+  pub removed_rest : users b entries ≤ 1 → RestScrubbed size pool entries → RestScrubbed size pool2 entries2
+  removed_rest apart clean =
+      let all = subst (RestScrubbed size pool) en clean in
+      let left : RestScrubbed size pool entries2 =
+        subst (RestScrubbed size pool) (sym en2)
+          (rest_join size pool front back (rest_front size pool front (e ∷ back) all)
+            (rest_back size pool front (e ∷ back) all).2) in
+      subst (λ now_. RestScrubbed size now_ entries2) (sym p)
+        (rest_elsewhere size pool entries2 b (zeros size) (removed_none apart) left)
+
+  pub removed_saved : users b entries ≤ 1 → saved pool2 entries2 ≡ saved pool front ++ saved pool back
+  removed_saved apart =
+      ap (λ all. saved all entries2) p ∙ saved_elsewhere pool entries2 b (zeros size) (removed_none apart)
+      ∙ ap (saved pool) en2 ∙ saved-append pool front back
+
+-- A block that an entry uses is a block of the pool.
+pub used_inside : (entries : List Entry) (free : List ℕ) (pool : List (List ℕ)) (i : ℕ) {e : Entry}
+    → get_elem? entries i ≡ Some e
+    → users e.block entries + count e.block free ≡ once e.block pool
+    → e.block < length pool
+used_inside entries free pool i at held = grind (is_user entries i at)

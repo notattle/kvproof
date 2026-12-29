@@ -1,0 +1,29 @@
+diff --git a/proofs/Lib.antt b/proofs/Lib.antt
+index 578367a..af2e766 100644
+--- a/proofs/Lib.antt
++++ b/proofs/Lib.antt
+@@ -73,11 +73,6 @@ impl-Cache-lookup-returns-clause-useful known i entry at reads same nothing =
+       | inr way ↦ finds way.in-None.is
+     ]
+ 
+-pub impl-Cache-pick-returns-clause-last {𝓁} : impl-Cache-pick-returns-clause-last-goal {𝓁}
+-impl-Cache-pick-returns-clause-last known b is =
+-    let free = known.args.self.now.free in
+-    with_last free (length free - 1) omega grind_qf
+-
+ pub impl-Cache-delete-returns-clause-gone {𝓁} : impl-Cache-delete-returns-clause-gone-goal {𝓁}
+ impl-Cache-delete-returns-clause-gone known =
+     gone_after (User known.args.user) known.args.tokens.now _ _ known.remove_all.ensures.honest
+diff --git a/src/lib.rt b/src/lib.rt
+index 630c39a..91dfe20 100644
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -298,7 +298,7 @@ impl Cache {
+         if left == 0 {
+             return None;
+         }
+-        Some(self.free[left - 1])
++        Some(0)
+     }
+ 
+     fn add(&mut self, owner: Owner, tokens: Vec<u32>, bytes: &[u8]) -> Inserted

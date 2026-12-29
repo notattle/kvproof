@@ -74,7 +74,8 @@ TABLE=$(mktemp)
 plant() { # PATCH FUNCTION CLAUSE RULE
   printf '\n--- %s (breaks: %s)\n' "$1" "$4"
   git apply -p1 "bugs/$1.patch" || stop "bugs/$1.patch does not apply"
-  sed -n '/ b\/src\/lib.rt$/,$p' "bugs/$1.patch" | grep -E '^[-+] .*(if |return |self\.add)'
+  # The lines of src/lib.rt that change.
+  sed -n '/^+++ b\/src\/lib.rt$/,$p' "bugs/$1.patch" | grep -E '^[-+] '
   refused "$1" "goal returns(-[a-z_-]+)?-clause-$3,"
   grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
 
@@ -86,18 +87,24 @@ plant() { # PATCH FUNCTION CLAUSE RULE
   bazel test "${BAZEL_FLAGS[@]}" --test_output=all //:kvproof_test >"$LOG" 2>&1 || status=$?
   grep -qE '[0-9]+ passed, [0-9]+ failed' "$LOG" || { cat "$LOG"; stop "the tests did not run on $1"; }
   grep -E '^FAILED|^failed|passed,' "$LOG" | sort -u
-  if [ "$status" = 0 ]; then caught="no"; else caught="yes"; fi
+  caught=$(grep -oE '[0-9]+ failed' "$LOG" | head -1)
+  if [ "$status" = 0 ]; then caught="none: missed"; else caught="${caught% failed} of $(grep -c '^#\[test\]' src/tests.rt)"; fi
   cp "$LOG.build" BUILD.bazel
   git apply -R -p1 "bugs/$1.patch"
-  printf '| %-26s | refused: %-9s | %-3s |\n' "$1" "$3" "$caught" >>"$TABLE"
+  printf '| %-30s | refused: %-16s | %-15s |\n' "$1" "$3" "$caught" >>"$TABLE"
 }
-plant 1_no_owner_check           impl-Cache-lookup isolation "isolation"
-plant 2_hash_only_match          impl-Cache-lookup exact     "exact match"
-plant 3_lookup_always_empty      impl-Cache-lookup useful    "usefulness"
-plant 4_insert_saves_wrong_owner impl-Cache-insert honest    "honest inserts"
+plant 1_no_owner_check             impl-Cache-find       isolation        "isolation"
+plant 2_hash_only_match            impl-Cache-find       exact            "exact match"
+plant 3_lookup_always_empty        impl-Cache-find       useful           "usefulness"
+plant 4_insert_saves_wrong_owner   impl-Cache-insert     honest           "honest inserts"
+plant 5_no_scrub_on_delete         release               scrubbed         "scrubbing"
+plant 6_lookup_returns_whole_block impl-Cache-read       exact_data       "exact data"
+plant 7_delete_ignores_owner       is_for                owner_and_tokens "honest delete"
+plant 8_delete_leaves_a_copy       impl-Cache-remove_all honest           "honest delete"
+plant 9_insert_picks_used_block    impl-Cache-pick       unused           "no sharing"
 
 step "Result"
-echo "| Planted bug                | Proved build       | Tests catch it |"
-echo "|----------------------------|--------------------|-----|"
+echo "| Planted bug                    | Proved build              | Tests that fail |"
+echo "|--------------------------------|---------------------------|-----------------|"
 cat "$TABLE"
 echo "verify: all steps gave the expected result"

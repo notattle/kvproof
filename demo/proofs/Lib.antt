@@ -1,24 +1,83 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Auto use with_lists
-from Rattle.demo.crate.needs use ana_finds_hers-returns-goal
-from Rattle.kvproof.types use Stored, User
-from RattleGenerated.Prelude use Some, inl, inr, refl, ◌≡◌, ◌++◌, ◌∷◌, []
+from Rattle.demo.crate.needs use ben_reuses_anas_block-returns-goal
+from Rattle.kvproof.specs use Saved, same_tokens, saved, without
+from Rattle.kvproof.types use Full, Inserted, Stored, TooLong, User
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from native.List use get_elem?
-from std.Path use ap, ◌∙◌
+from std.Path use ap, subst, sym, ◌∙◌
 
+-- Rattle's own tactic answers every goal but the one below.
 pub from Rattle.core.specs.Lemmas.Auto use with_lists as default_tactic
 
-pub ana_finds_hers-returns {𝓁} : ana_finds_hers-returns-goal {𝓁}
-ana_finds_hers-returns known =
-    let there_was_room : known.insert.result ≡ Stored =
-      grind (known.insert.ensures.full, known.new-cache.ensures.empty, known.new-cache.ensures.capacity) in
-    let copied : known.to_vec.result ≡ known.args.prompt.now = grind with_lists in
-    let saved =
-      known.insert.ensures.honest there_was_room
-      ∙ ap (λ before. before ++ [ record { owner = User 1; tokens = known.to_vec.result; payload = 111 } ]) known.new-cache.ensures.empty in
+-- What the cache keeps for a user.
+abbrev kept : (user : ℕ) (tokens bytes : List ℕ) → Saved
+kept user tokens bytes = record { owner = User user; tokens = tokens; bytes = bytes }
+
+stored_or_not : (it : Inserted) → (it ≡ Stored) ⊎ (it ≢ Stored)
+stored_or_not Stored = inl refl
+stored_or_not Full = inr (λ same. absurd grind_qf)
+stored_or_not TooLong = inr (λ same. absurd grind_qf)
+
+same_as_itself : (tokens : List ℕ) → same_tokens tokens tokens ≡ true
+same_as_itself [] = refl
+same_as_itself (x ∷ tokens) = grind (same_as_itself tokens)
+
+-- After Ana's delete, the cache is empty, whether her insert was stored or not.
+emptied : (prompt tokens secret : List ℕ) (all : List Saved)
+    → tokens ≡ prompt
+    → (all ≡ []) ⊎ (all ≡ [ kept 1 tokens secret ])
+    → without (User 1) prompt all ≡ []
+emptied prompt tokens secret all same (inl none) = ap (without (User 1) prompt) none
+emptied prompt tokens secret all same (inr one) =
+    let match : same_tokens prompt tokens ≡ true =
+      ap (same_tokens prompt) same ∙ same_as_itself prompt in
+    ap (without (User 1) prompt) one ∙ grind
+
+only_one : (x y : Saved) (i : ℕ) → get_elem? [ x ] i ≡ Some y → y ≡ x
+only_one x y zero at = grind_qf
+only_one x y (suc i) at = absurd grind_qf
+
+pub ben_reuses_anas_block-returns {𝓁} : ben_reuses_anas_block-returns-goal {𝓁}
+ben_reuses_anas_block-returns known fits =
+    let prompt = known.args.prompt.now in
+    let own = known.args.own.now in
+    let cache = known.new-cache.result in
+    let copied : known.to_vec.result ≡ prompt = grind with_lists in
+    let copied2 : known.to_vec-2.result ≡ prompt = grind with_lists in
+    let after_insert : (saved known.borrow-insert.new.pool known.borrow-insert.new.entries ≡ [])
+        ⊎ (saved known.borrow-insert.new.pool known.borrow-insert.new.entries
+          ≡ [ kept 1 known.to_vec.result known.args.secret.now ]) =
+      elim (stored_or_not known.insert.result) [
+        | inl yes_ ↦ inr (known.insert.ensures.honest yes_
+            ∙ ap (λ front. front ++ [ kept 1 known.to_vec.result known.args.secret.now ]) known.new-cache.ensures.empty)
+        | inr not_ ↦
+          let same = known.insert.ensures.unchanged not_ in
+          inl (ap (λ pool. saved pool known.borrow-insert.new.entries) same.1
+            ∙ ap (saved cache.pool) same.0 ∙ known.new-cache.ensures.empty)
+      ] in
+    let empty : saved known.borrow-delete.new.pool known.borrow-delete.new.entries ≡ [] =
+      known.delete.ensures.honest
+      ∙ emptied prompt known.to_vec.result known.args.secret.now _ copied after_insert in
+    let room : length known.borrow-delete.new.pool ≡ 1 =
+      known.delete.ensures.capacity.0 ∙ known.insert.ensures.capacity.0 ∙ known.new-cache.ensures.capacity in
+    let size : known.borrow-delete.new.block_size ≡ 8 =
+      known.delete.ensures.capacity.1 ∙ known.insert.ensures.capacity.1 ∙ known.new-cache.ensures.block_size in
+    let none : length (saved known.borrow-delete.new.pool known.borrow-delete.new.entries) ≡ 0 = ap length empty in
+    let stored : known.insert-2.result ≡ Stored =
+      grind (known.insert-2.ensures.full, known.insert-2.ensures.too_long) in
+    let ben : Saved = kept 2 known.to_vec-2.result own in
+    let all : saved known.borrow-insert-2.new.pool known.borrow-insert-2.new.entries ≡ [ ben ] =
+      known.insert-2.ensures.honest stored ∙ ap (λ front. front ++ [ ben ]) empty in
     elim known.match-lookup.branch [
-      | inl way ↦ way.value-is
-      | inr way ↦ absurd (known.lookup.ensures.useful 0 _ (ap (λ all. get_elem? all 0) saved) refl copied way.in-None.is)
+      | inl way ↦
+        let it = known.lookup.ensures.found way.in-Some.field-0 way.in-Some.is in
+        let is_ben : it.1 ≡ ben = only_one ben it.1 it.0 (ap (λ list. get_elem? list it.0) (sym all) ∙ it.2) in
+        let read : way.in-Some.field-0.now ≡ own = sym it.5 ∙ ap (λ (one : Saved). one.bytes) is_ben in
+        grind (with_lists, read)
+      | inr way ↦
+        absurd (known.lookup.ensures.useful 0 ben (ap (λ list. get_elem? list 0) all) refl copied2 way.in-None.is)
     ]

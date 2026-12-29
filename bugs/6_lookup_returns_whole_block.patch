@@ -1,0 +1,13 @@
+diff --git a/src/lib.rt b/src/lib.rt
+index 630c39a..769aad3 100644
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -218,7 +218,7 @@ impl Cache {
+         }
+         let entry = &self.entries[at];
+         let block = &self.pool[entry.block];
+-        Some(&block[..entry.used])
++        Some(&block[..])
+     }
+ 
+     /// Saves an entry that only `user` can read.

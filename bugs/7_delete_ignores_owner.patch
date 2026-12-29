@@ -1,0 +1,13 @@
+diff --git a/src/lib.rt b/src/lib.rt
+index 630c39a..54926d2 100644
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -90,7 +90,7 @@ fn is_for(owner: &Owner, tokens: &[u32], entry: &Entry) -> bool
+         result ≡ (specs.same_owner owner.now entry.now.owner && specs.same_tokens tokens.now entry.now.tokens)
+     }
+ {
+-    same_owner(owner, &entry.owner) && entry.tokens.as_slice() == tokens
++    entry.tokens.as_slice() == tokens
+ }
+ 
+ /// Writes `bytes` over the start of a block, and leaves the bytes after it.

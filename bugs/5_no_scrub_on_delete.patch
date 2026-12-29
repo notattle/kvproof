@@ -1,0 +1,14 @@
+diff --git a/src/lib.rt b/src/lib.rt
+index 630c39a..53fde80 100644
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -125,9 +125,6 @@ fn release(pool: &mut Vec<Vec<u8>>, free: &mut Vec<usize>, block: usize)
+     }
+     ensures listed { free.new ≡ free.old ++ [ block ] }
+ {
+-    if block < pool.len() {
+-        scrub(&mut pool[block]);
+-    }
+     free.push(block);
+ }
+ 

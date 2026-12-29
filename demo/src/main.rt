@@ -1,36 +1,40 @@
-//! Ana, Ben and a public entry share one cache.
+//! Ana, Ben and a public entry share one cache, and Ben gets a block that Ana used.
 
 #![targets("x86_64-linux")]
 
-use kvproof::{Cache, Entry, Inserted};
+use kvproof::{Cache, Inserted};
 
 const ANA: u64 = 1;
 const BEN: u64 = 2;
 
 /// Whether Ben finds a prompt that only Ana saved. The build proves that the answer is no for every
-/// prompt, and it uses only the cache's contracts.
+/// prompt and all data, and it uses only the cache's contracts.
 #[total]
-fn ben_finds_anas(prompt: Vec<u32>, asked: &[u32]) -> bool
+fn ben_finds_anas(prompt: Vec<u32>, secret: &[u8], asked: &[u32]) -> bool
     ensures { result ≡ false }
 {
-    let mut cache = Cache::new(4);
-    cache.insert(ANA, prompt, 111);
+    let mut cache = Cache::new(4, 8);
+    cache.insert(ANA, prompt, secret);
     match cache.lookup(BEN, asked) {
         Some(_) => true,
         None => false,
     }
 }
 
-/// Whether Ana finds the prompt that she saved. The build proves that the answer is yes.
+/// What Ben reads after Ana saves a secret in the only block, deletes it, and Ben saves his own
+/// bytes under the same prompt. The build proves that he reads exactly his own bytes, for every
+/// prompt, every secret, and all bytes of his that fit in the block.
 #[total]
-fn ana_finds_hers(prompt: &[u32]) -> bool
-    ensures { result ≡ true }
+fn ben_reuses_anas_block(prompt: &[u32], secret: &[u8], own: &[u8]) -> Vec<u8>
+    ensures { length own.now ≤ 8 → result ≡ own.now }
 {
-    let mut cache = Cache::new(4);
-    cache.insert(ANA, prompt.to_vec(), 111);
-    match cache.lookup(ANA, prompt) {
-        Some(_) => true,
-        None => false,
+    let mut cache = Cache::new(1, 8);
+    cache.insert(ANA, prompt.to_vec(), secret);
+    cache.delete(ANA, prompt);
+    cache.insert(BEN, prompt.to_vec(), own);
+    match cache.lookup(BEN, prompt) {
+        Some(bytes) => bytes.to_vec(),
+        None => Vec::new(),
     }
 }
 
@@ -38,34 +42,38 @@ fn ana_finds_hers(prompt: &[u32]) -> bool
 fn report(what: &str, it: Inserted) {
     match it {
         Inserted::Stored => println!("{what}: stored"),
-        Inserted::Full => println!("{what}: refused, the cache is full"),
+        Inserted::Full => println!("{what}: refused, no block is free"),
+        Inserted::TooLong => println!("{what}: refused, the data is longer than a block"),
     }
 }
 
 #[unconfined]
-fn show(what: &str, found: Option<&Entry>) {
+fn show(what: &str, found: Option<&[u8]>) {
     match found {
-        Some(entry) => println!("{what}: found payload {}", entry.payload),
+        Some(bytes) => println!("{what}: found {bytes:?}"),
         None => println!("{what}: nothing"),
     }
 }
 
 #[unconfined]
 fn main() {
-    let mut cache = Cache::new(3);
-    report("Ana saves [10, 20, 30]", cache.insert(ANA, vec![10, 20, 30], 111));
-    report("Ben saves [40, 50]", cache.insert(BEN, vec![40, 50], 222));
-    report("Somebody saves [1, 2] for everybody", cache.insert_public(vec![1, 2], 333));
-    report("Ben saves [60]", cache.insert(BEN, vec![60], 444));
+    println!("The cache has 2 blocks of 8 bytes.");
+    let mut cache = Cache::new(2, 8);
+    report("Somebody saves [3, 3] for everybody", cache.insert_public(vec![1, 2], &[3, 3]));
+    report("Ana saves [71, 72, 73, 74, 75, 76, 77, 78]", cache.insert(ANA, vec![10, 20], &[71, 72, 73, 74, 75, 76, 77, 78]));
+    show("Ana looks up her prompt", cache.lookup(ANA, &[10, 20]));
+    show("Ben looks up Ana's prompt", cache.lookup(BEN, &[10, 20]));
+    report("Ben saves [5, 6]", cache.insert(BEN, vec![10, 20], &[5, 6]));
+    println!("Ben deletes Ana's prompt: {}", cache.delete(BEN, &[10, 20]));
+    println!("Ana deletes her prompt: {}", cache.delete(ANA, &[10, 20]));
+    show("Ana looks up her prompt", cache.lookup(ANA, &[10, 20]));
+    report("Ben saves [5, 6] in the block that Ana used", cache.insert(BEN, vec![10, 20], &[5, 6]));
+    show("Ben looks up his prompt", cache.lookup(BEN, &[10, 20]));
+    show("Ana looks up the same prompt", cache.lookup(ANA, &[10, 20]));
+    show("Ana looks up the public prompt", cache.lookup(ANA, &[1, 2]));
+    show("Ben looks up the public prompt", cache.lookup(BEN, &[1, 2]));
 
-    show("Ana looks up [10, 20, 30]", cache.lookup(ANA, &[10, 20, 30]));
-    show("Ben looks up [10, 20, 30]", cache.lookup(BEN, &[10, 20, 30]));
-    show("Ben looks up [40, 50]", cache.lookup(BEN, &[40, 50]));
-    show("Ana looks up [40, 50]", cache.lookup(ANA, &[40, 50]));
-    show("Ana looks up [1, 2]", cache.lookup(ANA, &[1, 2]));
-    show("Ben looks up [1, 2]", cache.lookup(BEN, &[1, 2]));
-    show("Ana looks up [10, 20]", cache.lookup(ANA, &[10, 20]));
-
-    println!("Proved for every prompt, Ben finds Ana's: {}", ben_finds_anas(vec![5, 6], &[5, 6]));
-    println!("Proved for every prompt, Ana finds hers: {}", ana_finds_hers(&[5, 6]));
+    println!("Proved for all inputs, Ben finds Ana's: {}", ben_finds_anas(vec![5, 6], &[7], &[5, 6]));
+    let read = ben_reuses_anas_block(&[5, 6], &[71, 72, 73, 74, 75, 76, 77, 78], &[5]);
+    println!("Proved for all inputs, Ben reads only his own bytes from Ana's old block: {read:?}");
 }

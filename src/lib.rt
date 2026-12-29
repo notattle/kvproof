@@ -1,11 +1,11 @@
-//! A fixed-capacity cache whose private entries only their owner can read.
+//! A cache of byte blocks whose private entries only their owner can read.
 //!
 //! Each `ensures` is a promise that the build proves for every input.
 
 #![targets("x86_64-linux")]
 #![total]
 
-ghost { from native.List use get_elem? };
+ghost { from native.List use get_elem?, get_or, set };
 
 #[cfg(test)]
 mod tests;
@@ -17,12 +17,13 @@ pub enum Owner {
     Public,
 }
 
-/// One saved context.
+/// One saved context. Its data is the first `used` bytes of the block with the number `block`.
 #[derive(Drop)]
-pub struct Entry {
-    pub owner: Owner,
-    pub tokens: Vec<u32>,
-    pub payload: u64,
+struct Entry {
+    owner: Owner,
+    tokens: Vec<u32>,
+    block: usize,
+    used: usize,
 }
 
 /// What an insert did.
@@ -30,15 +31,33 @@ pub struct Entry {
 pub enum Inserted {
     Stored,
     Full,
+    TooLong,
 }
 
 /// The fields are private, so other crates can use only the functions below.
-/// `bounded` is an invariant: every function that changes a cache has to keep it true.
+///
+/// Each `ghost` line is an invariant: every function that changes a cache has to keep it true.
+///
+/// - `sized`: every block has `block_size` bytes.
+/// - `held_once`: each block of the pool is held once, by one entry or by the list of free blocks.
+/// - `counted`: so the entries and the free blocks together are as many as the blocks.
+/// - `no_sharing`: no block is used by two entries.
+/// - `free_scrubbed`: a block that no entry uses holds only zeros.
+/// - `rest_scrubbed`: the bytes of a used block after the entry's data are zeros.
 #[derive(Drop)]
 pub struct Cache {
     entries: Vec<Entry>,
-    capacity: usize,
-    ghost bounded: { length entries ≤ capacity },
+    pool: Vec<Vec<u8>>,
+    free: Vec<usize>,
+    block_size: usize,
+    ghost sized: { (b : ℕ) → b < length pool → length (get_or pool b []) ≡ block_size },
+    ghost held_once: { (b : ℕ) → specs.users b entries + specs.count b free ≡ specs.once b pool },
+    ghost counted: { length entries + length free ≡ length pool },
+    ghost no_sharing: { (b : ℕ) → specs.users b entries ≤ 1 },
+    ghost free_scrubbed: {
+        (b : ℕ) → b < length pool → specs.users b entries ≡ 0 → get_or pool b [] ≡ specs.zeros block_size
+    },
+    ghost rest_scrubbed: { specs.RestScrubbed block_size pool entries },
 }
 
 fn can_read(user: u64, owner: &Owner) -> bool
@@ -50,25 +69,123 @@ fn can_read(user: u64, owner: &Owner) -> bool
     }
 }
 
+fn same_owner(one: &Owner, other: &Owner) -> bool
+    ensures { result ≡ specs.same_owner one.now other.now }
+{
+    match one {
+        Owner::Public => match other {
+            Owner::Public => true,
+            Owner::User(_) => false,
+        },
+        Owner::User(id) => match other {
+            Owner::Public => false,
+            Owner::User(id2) => *id == *id2,
+        },
+    }
+}
+
+/// Whether an entry has this owner and exactly these tokens.
+fn is_for(owner: &Owner, tokens: &[u32], entry: &Entry) -> bool
+    ensures owner_and_tokens {
+        result ≡ (specs.same_owner owner.now entry.now.owner && specs.same_tokens tokens.now entry.now.tokens)
+    }
+{
+    same_owner(owner, &entry.owner) && entry.tokens.as_slice() == tokens
+}
+
+/// Writes `bytes` over the start of a block, and leaves the bytes after it.
+fn write(block: &mut Vec<u8>, bytes: &[u8])
+    ensures { length bytes.now ≤ length block.old → block.new ≡ bytes.now ++ drop (length bytes.now) block.old }
+{
+    let mut at = 0;
+    'copy: while at < bytes.len() && at < block.len() {
+        block[at] = bytes[at];
+        at += 1;
+    }
+}
+
+/// Writes a zero over every byte of a block.
+fn scrub(block: &mut Vec<u8>)
+    ensures { block.new ≡ specs.zeros (length block.old) }
+{
+    let mut at = 0;
+    'wipe: while at < block.len() {
+        block[at] = 0;
+        at += 1;
+    }
+}
+
+/// Scrubs a block and puts it on the list of free blocks.
+///
+/// - `scrubbed`: every byte of the block is zero, and no other block changes.
+/// - `listed`: the list gets this block.
+fn release(pool: &mut Vec<Vec<u8>>, free: &mut Vec<usize>, block: usize)
+    ensures scrubbed {
+        block < length pool.old → pool.new ≡ set pool.old block (specs.zeros (length (get_or pool.old block [])))
+    }
+    ensures listed { free.new ≡ free.old ++ [ block ] }
+{
+    if block < pool.len() {
+        scrub(&mut pool[block]);
+    }
+    free.push(block);
+}
+
 impl Cache {
-    /// An empty cache with room for `capacity` entries.
-    pub fn new(capacity: usize) -> Cache
-        ensures empty { result.entries ≡ [] }
-        ensures capacity { result.capacity ≡ capacity }
+    /// An empty cache. It allocates all of its `blocks` blocks here, and no function adds one.
+    pub fn new(blocks: usize, block_size: usize) -> Cache
+        ensures empty { specs.saved result.pool result.entries ≡ [] }
+        ensures capacity { length result.pool ≡ blocks }
+        ensures block_size { result.block_size ≡ block_size }
     {
-        Cache { entries: Vec::new(), capacity }
+        let mut pool = Vec::new();
+        let mut free = Vec::new();
+        let mut made = 0;
+        'make: while made < blocks {
+            pool.push(vec![0; block_size]);
+            free.push(made);
+            made += 1;
+        }
+        Cache { entries: Vec::new(), pool, free, block_size }
     }
 
-    /// Finds an entry with these tokens that `user` may read.
+    /// Finds the data of an entry with these tokens that `user` may read.
     ///
-    /// - `isolation`: what it returns is public or belongs to `user`.
-    /// - `exact`: what it returns has exactly the tokens that were asked for.
-    /// - `stored`: what it returns is an entry of this cache, unchanged.
+    /// - `found`: the bytes that it returns are the exact data of one saved entry. That entry is
+    ///   public or belongs to `user`, and has exactly the tokens that were asked for.
     /// - `useful`: if the cache has such an entry, it doesn't return `None`.
-    pub fn lookup(&self, user: u64, tokens: &[u32]) -> Option<&Entry>
-        ensures isolation { (found : _) → result ≡ Some found → specs.CanRead user found.now.owner }
-        ensures exact { (found : _) → result ≡ Some found → found.now.tokens ≡ tokens.now }
-        ensures stored { (found : _) → result ≡ Some found → (i : ℕ) × (get_elem? self.now.entries i ≡ Some found.now) }
+    pub fn lookup(&self, user: u64, tokens: &[u32]) -> Option<&[u8]>
+        ensures found {
+            (found : _) → result ≡ Some found
+            → (i : ℕ) × (entry : _) × (get_elem? (specs.saved self.now.pool self.now.entries) i ≡ Some entry)
+              × specs.CanRead user entry.owner × (entry.tokens ≡ tokens.now) × (entry.bytes ≡ found.now)
+        }
+        ensures useful {
+            (i : ℕ) (entry : _) → get_elem? (specs.saved self.now.pool self.now.entries) i ≡ Some entry
+            → specs.CanRead user entry.owner → entry.tokens ≡ tokens.now → result ≢ None
+        }
+    {
+        match self.find(user, tokens) {
+            Some(at) => self.read(at),
+            None => None,
+        }
+    }
+
+    /// The place of an entry with these tokens that `user` may read.
+    ///
+    /// - `isolation`: that entry is public or belongs to `user`.
+    /// - `exact`: it has exactly the tokens that were asked for.
+    /// - `useful`: if there is such an entry, it doesn't return `None`.
+    fn find(&self, user: u64, tokens: &[u32]) -> Option<usize>
+        ensures place { (i : ℕ) → result ≡ Some i → i < length self.now.entries }
+        ensures isolation {
+            (i : ℕ) (entry : _) → result ≡ Some i → get_elem? self.now.entries i ≡ Some entry
+            → specs.CanRead user entry.owner
+        }
+        ensures exact {
+            (i : ℕ) (entry : _) → result ≡ Some i → get_elem? self.now.entries i ≡ Some entry
+            → entry.tokens ≡ tokens.now
+        }
         ensures useful {
             (i : ℕ) (entry : _) → get_elem? self.now.entries i ≡ Some entry
             → specs.CanRead user entry.owner → entry.tokens ≡ tokens.now → result ≢ None
@@ -78,54 +195,232 @@ impl Cache {
         'scan: while index < self.entries.len() {
             let entry = &self.entries[index];
             if can_read(user, &entry.owner) && entry.tokens.as_slice() == tokens {
-                return Some(entry);
+                return Some(index);
             }
             index += 1;
         }
         None
     }
 
+    /// The data of the entry at a place.
+    ///
+    /// - `exact_data`: it is all of the data that was saved, and no other byte of the block.
+    fn read(&self, at: usize) -> Option<&[u8]>
+        ensures exact_data {
+            (found : _) → result ≡ Some found
+            → (entry : _) × (get_elem? (specs.saved self.now.pool self.now.entries) at ≡ Some entry)
+              × (entry.bytes ≡ found.now)
+        }
+        ensures some { at < length self.now.entries → result ≢ None }
+    {
+        if at >= self.entries.len() {
+            return None;
+        }
+        let entry = &self.entries[at];
+        let block = &self.pool[entry.block];
+        Some(&block[..entry.used])
+    }
+
     /// Saves an entry that only `user` can read.
     ///
-    /// - `honest`: after `Stored`, the entries are the old ones, unchanged, and then the new one.
+    /// - `honest`: after `Stored`, the saved entries are the old ones, unchanged, and then the new one.
     /// - `full`: it returns `Full` exactly when there was no room.
-    /// - `unchanged`: after `Full`, the entries are the old ones.
-    /// - `capacity`: the capacity never changes.
-    pub fn insert(&mut self, user: u64, tokens: Vec<u32>, payload: u64) -> Inserted
+    /// - `no_free_block`: it returns `Full` only when an entry uses each block.
+    /// - `too_long`: it returns `TooLong` exactly when there was room but the data is longer than a block.
+    /// - `unchanged`: after `Full` or `TooLong`, the cache is as it was.
+    /// - `capacity`: the number of blocks and their size never change.
+    pub fn insert(&mut self, user: u64, tokens: Vec<u32>, bytes: &[u8]) -> Inserted
         ensures honest {
-            result ≡ types.Stored → self.new.entries
-                ≡ self.old.entries ++ [ record { owner = types.User user; tokens = tokens; payload = payload } ]
+            result ≡ types.Stored → specs.saved self.new.pool self.new.entries
+                ≡ specs.saved self.old.pool self.old.entries
+                  ++ [ record { owner = types.User user; tokens = tokens; bytes = bytes.now } ]
         }
-        ensures full { result ≡ types.Full ↔ length self.old.entries ≡ self.old.capacity }
-        ensures unchanged { result ≡ types.Full → self.new.entries ≡ self.old.entries }
-        ensures capacity { self.new.capacity ≡ self.old.capacity }
+        ensures full { result ≡ types.Full ↔ length (specs.saved self.old.pool self.old.entries) ≡ length self.old.pool }
+        ensures no_free_block {
+            result ≡ types.Full → (b : ℕ) → b < length self.old.pool → specs.users b self.old.entries ≡ 1
+        }
+        ensures too_long {
+            result ≡ types.TooLong
+            ↔ ((length (specs.saved self.old.pool self.old.entries) ≢ length self.old.pool)
+              × (self.old.block_size < length bytes.now))
+        }
+        ensures unchanged {
+            result ≢ types.Stored → (self.new.entries ≡ self.old.entries) × (self.new.pool ≡ self.old.pool)
+        }
+        ensures capacity {
+            (length self.new.pool ≡ length self.old.pool) × (self.new.block_size ≡ self.old.block_size)
+        }
     {
-        self.add(Entry { owner: Owner::User(user), tokens, payload })
+        self.add(Owner::User(user), tokens, bytes)
     }
 
     /// Saves an entry that every user can read. Its promises are those of `insert`.
-    pub fn insert_public(&mut self, tokens: Vec<u32>, payload: u64) -> Inserted
+    pub fn insert_public(&mut self, tokens: Vec<u32>, bytes: &[u8]) -> Inserted
         ensures honest {
-            result ≡ types.Stored → self.new.entries
-                ≡ self.old.entries ++ [ record { owner = types.Public; tokens = tokens; payload = payload } ]
+            result ≡ types.Stored → specs.saved self.new.pool self.new.entries
+                ≡ specs.saved self.old.pool self.old.entries
+                  ++ [ record { owner = types.Public; tokens = tokens; bytes = bytes.now } ]
         }
-        ensures full { result ≡ types.Full ↔ length self.old.entries ≡ self.old.capacity }
-        ensures unchanged { result ≡ types.Full → self.new.entries ≡ self.old.entries }
-        ensures capacity { self.new.capacity ≡ self.old.capacity }
+        ensures full { result ≡ types.Full ↔ length (specs.saved self.old.pool self.old.entries) ≡ length self.old.pool }
+        ensures no_free_block {
+            result ≡ types.Full → (b : ℕ) → b < length self.old.pool → specs.users b self.old.entries ≡ 1
+        }
+        ensures too_long {
+            result ≡ types.TooLong
+            ↔ ((length (specs.saved self.old.pool self.old.entries) ≢ length self.old.pool)
+              × (self.old.block_size < length bytes.now))
+        }
+        ensures unchanged {
+            result ≢ types.Stored → (self.new.entries ≡ self.old.entries) × (self.new.pool ≡ self.old.pool)
+        }
+        ensures capacity {
+            (length self.new.pool ≡ length self.old.pool) × (self.new.block_size ≡ self.old.block_size)
+        }
     {
-        self.add(Entry { owner: Owner::Public, tokens, payload })
+        self.add(Owner::Public, tokens, bytes)
     }
 
-    fn add(&mut self, entry: Entry) -> Inserted
-        ensures honest { result ≡ types.Stored → self.new.entries ≡ self.old.entries ++ [ entry ] }
-        ensures full { result ≡ types.Full ↔ length self.old.entries ≡ self.old.capacity }
-        ensures unchanged { result ≡ types.Full → self.new.entries ≡ self.old.entries }
-        ensures capacity { self.new.capacity ≡ self.old.capacity }
-    {
-        if self.entries.len() >= self.capacity {
-            return Inserted::Full;
+    /// The block that the next insert uses: the last one on the list of free blocks.
+    ///
+    /// - `unused`: it is a block of the pool, and no entry uses it.
+    /// - `last`: it is the last one on the list.
+    /// - `none`: it returns `None` only if the list is empty.
+    fn pick(&self) -> Option<usize>
+        ensures unused {
+            (b : ℕ) → result ≡ Some b → (b < length self.now.pool) × (specs.users b self.now.entries ≡ 0)
         }
-        self.entries.push(entry);
+        ensures last {
+            (b : ℕ) → result ≡ Some b → self.now.free ≡ take (length self.now.free - 1) self.now.free ++ [ b ]
+        }
+        ensures none { result ≡ None → self.now.free ≡ [] }
+    {
+        let left = self.free.len();
+        if left == 0 {
+            return None;
+        }
+        Some(self.free[left - 1])
+    }
+
+    fn add(&mut self, owner: Owner, tokens: Vec<u32>, bytes: &[u8]) -> Inserted
+        ensures honest {
+            result ≡ types.Stored → specs.saved self.new.pool self.new.entries
+                ≡ specs.saved self.old.pool self.old.entries
+                  ++ [ record { owner = owner; tokens = tokens; bytes = bytes.now } ]
+        }
+        ensures full { result ≡ types.Full ↔ length (specs.saved self.old.pool self.old.entries) ≡ length self.old.pool }
+        ensures no_free_block {
+            result ≡ types.Full → (b : ℕ) → b < length self.old.pool → specs.users b self.old.entries ≡ 1
+        }
+        ensures too_long {
+            result ≡ types.TooLong
+            ↔ ((length (specs.saved self.old.pool self.old.entries) ≢ length self.old.pool)
+              × (self.old.block_size < length bytes.now))
+        }
+        ensures unchanged {
+            result ≢ types.Stored → (self.new.entries ≡ self.old.entries) × (self.new.pool ≡ self.old.pool)
+        }
+        ensures capacity {
+            (length self.new.pool ≡ length self.old.pool) × (self.new.block_size ≡ self.old.block_size)
+        }
+    {
+        let block = match self.pick() {
+            Some(block) => block,
+            None => return Inserted::Full,
+        };
+        if bytes.len() > self.block_size {
+            return Inserted::TooLong;
+        }
+        self.free.pop();
+        write(&mut self.pool[block], bytes);
+        self.entries.push(Entry { owner, tokens, block, used: bytes.len() });
         Inserted::Stored
+    }
+
+    /// Deletes every entry of `user` with these tokens, and says whether there was one.
+    ///
+    /// - `honest`: the saved entries are the old ones, unchanged, without those of `user` with these tokens.
+    /// - `gone`: no entry of `user` with these tokens is left.
+    /// - `told`: it returns `true` exactly when there was such an entry.
+    /// - `capacity`: the number of blocks and their size never change.
+    pub fn delete(&mut self, user: u64, tokens: &[u32]) -> bool
+        ensures honest {
+            specs.saved self.new.pool self.new.entries
+            ≡ specs.without (types.User user) tokens.now (specs.saved self.old.pool self.old.entries)
+        }
+        ensures gone {
+            (i : ℕ) (entry : _) → get_elem? (specs.saved self.new.pool self.new.entries) i ≡ Some entry
+            → entry.owner ≡ types.User user → entry.tokens ≢ tokens.now
+        }
+        ensures told {
+            result ≡ specs.has (types.User user) tokens.now (specs.saved self.old.pool self.old.entries)
+        }
+        ensures capacity {
+            (length self.new.pool ≡ length self.old.pool) × (self.new.block_size ≡ self.old.block_size)
+        }
+    {
+        self.remove_all(Owner::User(user), tokens)
+    }
+
+    /// Deletes every public entry with these tokens. It is for the operator, and its promises are
+    /// those of `delete`.
+    pub fn delete_public(&mut self, tokens: &[u32]) -> bool
+        ensures honest {
+            specs.saved self.new.pool self.new.entries
+            ≡ specs.without types.Public tokens.now (specs.saved self.old.pool self.old.entries)
+        }
+        ensures gone {
+            (i : ℕ) (entry : _) → get_elem? (specs.saved self.new.pool self.new.entries) i ≡ Some entry
+            → entry.owner ≡ types.Public → entry.tokens ≢ tokens.now
+        }
+        ensures told {
+            result ≡ specs.has types.Public tokens.now (specs.saved self.old.pool self.old.entries)
+        }
+        ensures capacity {
+            (length self.new.pool ≡ length self.old.pool) × (self.new.block_size ≡ self.old.block_size)
+        }
+    {
+        self.remove_all(Owner::Public, tokens)
+    }
+
+    fn remove_all(&mut self, owner: Owner, tokens: &[u32]) -> bool
+        ensures honest {
+            specs.saved self.new.pool self.new.entries
+            ≡ specs.without owner tokens.now (specs.saved self.old.pool self.old.entries)
+        }
+        ensures told { result ≡ specs.has owner tokens.now (specs.saved self.old.pool self.old.entries) }
+        ensures capacity {
+            (length self.new.pool ≡ length self.old.pool) × (self.new.block_size ≡ self.old.block_size)
+        }
+    {
+        let mut any = false;
+        let mut at = 0;
+        'sweep: while at < self.entries.len() {
+            if is_for(&owner, tokens, &self.entries[at]) {
+                self.remove(at);
+                any = true;
+            } else {
+                at += 1;
+            }
+        }
+        any
+    }
+
+    /// Removes the entry at a place, scrubs its block, and puts the block on the list of free blocks.
+    fn remove(&mut self, at: usize)
+        ensures honest {
+            specs.saved self.new.pool self.new.entries
+            ≡ take at (specs.saved self.old.pool self.old.entries)
+              ++ drop (at + 1) (specs.saved self.old.pool self.old.entries)
+        }
+        ensures shorter { at < length self.old.entries → length self.old.entries ≡ length self.new.entries + 1 }
+        ensures capacity {
+            (length self.new.pool ≡ length self.old.pool) × (self.new.block_size ≡ self.old.block_size)
+        }
+    {
+        if at >= self.entries.len() {
+            return;
+        }
+        let entry = self.entries.remove(at);
+        release(&mut self.pool, &mut self.free, entry.block);
     }
 }
