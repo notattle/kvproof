@@ -2,7 +2,7 @@
 
 #![dialect(Rust)]
 
-use crate::{Engine, Network};
+use crate::{Choice, Engine, LIKELIEST, Network};
 
 const ANA: u64 = 1;
 const BEN: u64 = 2;
@@ -20,13 +20,13 @@ fn mixed(context: &[u8]) -> u32 {
 
 impl Network for Toy {
     ghost stepped = { λ _ _ _ _. ⊤ };
-    ghost chosen = { λ _ _ _. ⊤ };
+    ghost chosen = { λ _ _ _ _. ⊤ };
 
     fn step(&self, context: &mut Vec<u8>, token: u32) {
         context.push(token as u8);
     }
 
-    fn next(&self, context: &[u8]) -> Option<u32> {
+    fn next(&self, context: &[u8], choice: Choice) -> Option<u32> {
         let sum = mixed(context);
         if sum % 29 == 0 { None } else { Some(sum % 200) }
     }
@@ -38,7 +38,7 @@ fn engine(blocks: usize) -> Engine<Toy> {
 
 /// What the network writes with no cache and a new working memory.
 fn uncached(prompt: &[u32]) -> Vec<u32> {
-    let answer = engine(0).answer(ANA, prompt, 6);
+    let answer = engine(0).answer(ANA, prompt, 6, LIKELIEST);
     assert!(answer.reused == 0);
     answer.text
 }
@@ -50,7 +50,7 @@ fn the_text_is_the_same_with_and_without_the_cache() {
     let prompts: [&[u32]; 7] = [&[1, 2, 3], &[1, 2, 3, 4], &[1, 2], &[9], &[1, 2, 3, 4], &[], &[2, 1, 2, 3]];
     for prompt in prompts {
         for user in [ANA, BEN] {
-            assert!(engine.answer(user, prompt, 6).text == uncached(prompt));
+            assert!(engine.answer(user, prompt, 6, LIKELIEST).text == uncached(prompt));
         }
     }
 }
@@ -58,25 +58,25 @@ fn the_text_is_the_same_with_and_without_the_cache() {
 #[test]
 fn a_user_reuses_their_own_context() {
     let mut engine = engine(4);
-    assert!(engine.answer(ANA, &[5, 6, 7], 3).reused == 0);
-    assert!(engine.answer(ANA, &[5, 6, 7, 8], 3).reused == 3);
-    assert!(engine.answer(ANA, &[5, 6, 7, 8], 3).reused == 4);
+    assert!(engine.answer(ANA, &[5, 6, 7], 3, LIKELIEST).reused == 0);
+    assert!(engine.answer(ANA, &[5, 6, 7, 8], 3, LIKELIEST).reused == 3);
+    assert!(engine.answer(ANA, &[5, 6, 7, 8], 3, LIKELIEST).reused == 4);
 }
 
 #[test]
 fn a_user_never_reuses_a_private_context_of_another() {
     let mut engine = engine(4);
-    engine.answer(ANA, &[5, 6, 7], 3);
-    assert!(engine.answer(BEN, &[5, 6, 7], 3).reused == 0);
-    assert!(engine.answer(BEN + 1, &[5, 6, 7, 8], 3).reused == 0);
+    engine.answer(ANA, &[5, 6, 7], 3, LIKELIEST);
+    assert!(engine.answer(BEN, &[5, 6, 7], 3, LIKELIEST).reused == 0);
+    assert!(engine.answer(BEN + 1, &[5, 6, 7, 8], 3, LIKELIEST).reused == 0);
 }
 
 #[test]
 fn far_apart_user_numbers_are_different_users() {
     let mut engine = engine(4);
-    engine.answer(ANA, &[5, 6, 7], 3);
+    engine.answer(ANA, &[5, 6, 7], 3, LIKELIEST);
     for shift in [8, 10, 16, 32, 63] {
-        assert!(engine.answer(ANA + (1 << shift), &[5, 6, 7], 0).reused == 0);
+        assert!(engine.answer(ANA + (1 << shift), &[5, 6, 7], 0, LIKELIEST).reused == 0);
     }
 }
 
@@ -84,24 +84,24 @@ fn far_apart_user_numbers_are_different_users() {
 fn everybody_reuses_a_public_context() {
     let mut engine = engine(4);
     assert!(engine.save_public(&[5, 6]));
-    assert!(engine.answer(ANA, &[5, 6, 7], 3).reused == 2);
-    assert!(engine.answer(BEN, &[5, 6, 8], 3).reused == 2);
+    assert!(engine.answer(ANA, &[5, 6, 7], 3, LIKELIEST).reused == 2);
+    assert!(engine.answer(BEN, &[5, 6, 8], 3, LIKELIEST).reused == 2);
 }
 
 #[test]
 fn the_longest_start_wins() {
     let mut engine = engine(4);
     engine.save_public(&[5]);
-    engine.answer(ANA, &[5, 6, 7], 3);
-    assert!(engine.answer(ANA, &[5, 6, 7, 8], 3).reused == 3);
-    assert!(engine.answer(ANA, &[5, 6], 3).reused == 1);
+    engine.answer(ANA, &[5, 6, 7], 3, LIKELIEST);
+    assert!(engine.answer(ANA, &[5, 6, 7, 8], 3, LIKELIEST).reused == 3);
+    assert!(engine.answer(ANA, &[5, 6], 3, LIKELIEST).reused == 1);
 }
 
 #[test]
 fn only_a_start_of_the_prompt_is_reused() {
     let mut engine = engine(4);
-    engine.answer(ANA, &[6, 7], 3);
-    let answer = engine.answer(ANA, &[5, 6, 7], 3);
+    engine.answer(ANA, &[6, 7], 3, LIKELIEST);
+    let answer = engine.answer(ANA, &[5, 6, 7], 3, LIKELIEST);
     assert!(answer.reused == 0);
     assert!(answer.text.len() <= 3);
 }
@@ -109,7 +109,7 @@ fn only_a_start_of_the_prompt_is_reused() {
 #[test]
 fn a_prompt_is_saved_for_its_user_alone() {
     let mut engine = engine(4);
-    assert!(engine.answer(ANA, &[5, 6, 7], 3).stored);
+    assert!(engine.answer(ANA, &[5, 6, 7], 3, LIKELIEST).stored);
     let is_there = engine.cache.lookup(ANA, &[5, 6, 7]) == Some(&[5, 6, 7][..]);
     assert!(is_there);
     assert!(engine.cache.lookup(BEN, &[5, 6, 7]).is_none());
@@ -118,15 +118,15 @@ fn a_prompt_is_saved_for_its_user_alone() {
 #[test]
 fn a_context_that_was_reused_whole_is_not_saved_again() {
     let mut engine = engine(4);
-    assert!(engine.answer(ANA, &[5, 6], 3).stored);
-    assert!(!engine.answer(ANA, &[5, 6], 3).stored);
+    assert!(engine.answer(ANA, &[5, 6], 3, LIKELIEST).stored);
+    assert!(!engine.answer(ANA, &[5, 6], 3, LIKELIEST).stored);
 }
 
 #[test]
 fn a_full_cache_still_answers() {
     let mut engine = engine(1);
-    assert!(engine.answer(ANA, &[5, 6], 6).stored);
-    let answer = engine.answer(BEN, &[5, 6, 7], 6);
+    assert!(engine.answer(ANA, &[5, 6], 6, LIKELIEST).stored);
+    let answer = engine.answer(BEN, &[5, 6, 7], 6, LIKELIEST);
     assert!(!answer.stored);
     assert!(answer.text == uncached(&[5, 6, 7]));
 }
@@ -134,7 +134,7 @@ fn a_full_cache_still_answers() {
 #[test]
 fn a_context_that_is_too_long_still_gets_an_answer() {
     let long = vec![3u32; 40];
-    let answer = engine(2).answer(ANA, &long, 6);
+    let answer = engine(2).answer(ANA, &long, 6, LIKELIEST);
     assert!(!answer.stored);
     assert!(answer.text == uncached(&long));
 }
@@ -142,9 +142,9 @@ fn a_context_that_is_too_long_still_gets_an_answer() {
 #[test]
 fn nothing_of_the_last_request_is_left() {
     let mut engine = engine(4);
-    engine.answer(ANA, &[5, 6, 7], 6);
-    assert!(engine.answer(BEN, &[9, 9], 6).text == uncached(&[9, 9]));
-    engine.answer(ANA, &[8], 6);
+    engine.answer(ANA, &[5, 6, 7], 6, LIKELIEST);
+    assert!(engine.answer(BEN, &[9, 9], 6, LIKELIEST).text == uncached(&[9, 9]));
+    engine.answer(ANA, &[8], 6, LIKELIEST);
     let context = engine.cache.lookup(ANA, &[8]) == Some(&[8][..]);
     assert!(context);
 }
@@ -152,15 +152,15 @@ fn nothing_of_the_last_request_is_left() {
 #[test]
 fn a_user_can_delete_only_their_own_context() {
     let mut engine = engine(4);
-    engine.answer(ANA, &[5, 6], 3);
+    engine.answer(ANA, &[5, 6], 3, LIKELIEST);
     assert!(!engine.forget(BEN, &[5, 6]));
     assert!(engine.forget(ANA, &[5, 6]));
-    assert!(engine.answer(ANA, &[5, 6], 3).reused == 0);
+    assert!(engine.answer(ANA, &[5, 6], 3, LIKELIEST).reused == 0);
 }
 
 #[test]
 fn the_limit_holds() {
     for limit in 0..6 {
-        assert!(engine(1).answer(ANA, &[1], limit).text.len() <= limit);
+        assert!(engine(1).answer(ANA, &[1], limit, LIKELIEST).text.len() <= limit);
     }
 }

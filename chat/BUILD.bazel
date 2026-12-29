@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "chat",
+    deps = [
+        "//engine",
+        "//model",
+        "@rattle//library/std",
+    ],
+)

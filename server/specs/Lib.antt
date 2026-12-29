@@ -1,0 +1,71 @@
+-- The words that the contracts in server/src/lib.rt use.
+
+pub from Rattle.engine.specs use IsStart, IsText, Made, Reads, Step, Writes, held, kept
+from Rattle.server.types use Key
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, ltb, take, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌
+from native.List use get_elem?, get_or
+
+-- The list starts with two line ends.
+abbrev pub starts_blank : List ℕ → Bool
+starts_blank bytes =
+    eqb (get_or bytes 0 0) 13 && eqb (get_or bytes 1 0) 10 && eqb (get_or bytes 2 0) 13 && eqb (get_or bytes 3 0) 10
+
+-- Where the first empty line starts.
+abbrev pub head_end : List ℕ → ℕ
+head_end [] = 0
+head_end (byte ∷ rest) = cond (starts_blank (byte ∷ rest)) 0 (1 + head_end rest)
+
+-- The request line and the headers, each with the end of its line.
+abbrev pub head : List ℕ → List ℕ
+head request = take (head_end request + 2) request
+
+abbrev pub body : List ℕ → List ℕ
+body request = drop (head_end request + 4) request
+
+abbrev pub lower : ℕ → ℕ
+lower byte = cond (ltb 64 byte && ltb byte 91) (byte + 32) byte
+
+-- A line's end and `authorization: bearer `.
+abbrev pub label : List ℕ
+label = [ 13, 10, 97, 117, 116, 104, 111, 114, 105, 122, 97, 116, 105, 111, 110, 58, 32, 98, 101, 97, 114, 101, 114, 32 ]
+
+-- The label is at this place, in upper or lower case.
+abbrev pub HasLabel : List ℕ → (at : ℕ) → Type 0
+HasLabel bytes at = (at + 24 ≤ length bytes) × ((i : ℕ) → i < 24 → lower (get_or bytes (at + i) 0) ≡ get_or label i 0)
+
+-- A key is all between the label and the end of the same line.
+abbrev pub IsPlace : List ℕ → (start end : ℕ) → Type 0
+IsPlace bytes start end =
+    (24 ≤ start) × (start ≤ end) × HasLabel bytes (start - 24) × (get_elem? bytes end ≡ Some 13)
+    × ((i : ℕ) → start ≤ i → i < end → get_elem? bytes i ≢ Some 13)
+
+abbrev pub IsKey : (request secret : List ℕ) → Type 0
+IsKey request secret =
+    (start end : ℕ) × IsPlace (head request) start end × (secret ≡ drop start (take end (head request)))
+
+abbrev pub same : (one other : List ℕ) → Bool
+same [] [] = true
+same (a ∷ one) (b ∷ other) = eqb a b && same one other
+same _ _ = false
+
+-- The user of the first key in the list that is exactly this one.
+abbrev pub user_of : List Key → (secret : List ℕ) → Option ℕ
+user_of [] _ = None
+user_of (key ∷ rest) secret = cond (same key.secret secret) (Some key.user) (user_of rest secret)
+
+-- What is said and sent for these tokens, after what was said before.
+abbrev pub Speaks : (spoken : ℕ → List ℕ → Type 0) (showed : List ℕ → List ℕ → List ℕ → Type 0)
+    → (before tokens said sent : List ℕ) → Type 0
+Speaks _ _ before [] said sent = (said ≡ before) × (sent ≡ [])
+Speaks spoken showed before (token ∷ rest) said sent =
+    (bytes shown more : List ℕ) × spoken token bytes × showed before bytes shown
+    × Speaks spoken showed (before ++ bytes) rest said more × (sent ≡ shown ++ more)
+
+-- A whole answer: its start, the text of these tokens, and its end.
+abbrev pub Response : (spoken : ℕ → List ℕ → Type 0) (opened : List ℕ → Type 0) (showed : List ℕ → List ℕ → List ℕ → Type 0)
+    (closed : List ℕ → Bool → ℕ → ℕ → ℕ → List ℕ → Type 0) → (tokens : List ℕ) (prompt reused : ℕ) (sent : List ℕ) → Type 0
+Response spoken opened showed closed tokens prompt reused sent =
+    (start said middle end : List ℕ) × (is_over : Bool) × opened start × Speaks spoken showed [] tokens said middle
+    × closed said is_over prompt reused (length tokens) end × (sent ≡ start ++ middle ++ end)

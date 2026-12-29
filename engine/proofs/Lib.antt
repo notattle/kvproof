@@ -5,7 +5,7 @@ pub mod Lemmas
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.engine.crate.needs use
-    impl-Engine-M-answer-returns-clause-as_uncached-goal, impl-Engine-M-answer-returns-clause-stays_made-goal,
+    impl-Engine-M-begin-returns-clause-as_uncached-goal, impl-Engine-M-begin-returns-clause-stays_made-goal,
     impl-Engine-M-forget-returns-clause-stays_made-goal, impl-Engine-M-save_public-returns-clause-stays_made-goal,
     read-loop-token-preserved-goal, read-returns-goal, write-write-preserved-goal
 from Rattle.engine.crate.proofs.Lemmas use made_kept, made_more, made_without, reads_next, whole, writes_next
@@ -46,7 +46,7 @@ write-write-preserved generics known =
     let old = known.write.invariant in
     let token = known.in-Some.field-0 in
     let step = generics.M-Network.stepped known.args.network.now in
-    let chosen = generics.M-Network.chosen known.args.network.now in
+    let chosen = generics.M-Network.chosen known.args.network.now known.args.choice in
     let same : known.deref.result.now ≡ known.write.work = grind with_elements in
     let choice : chosen known.write.work known.next.result =
       subst (λ it. chosen it known.next.result) same known.next.ensures.value in
@@ -56,20 +56,19 @@ write-write-preserved generics known =
       grind (lengths, known.push.ensures.value))
 
 -- The context that `answer` saves is one that the network can make from nothing.
-pub impl-Engine-M-answer-returns-clause-as_uncached {𝓁} : impl-Engine-M-answer-returns-clause-as_uncached-goal {𝓁}
-impl-Engine-M-answer-returns-clause-as_uncached generics known made =
+pub impl-Engine-M-begin-returns-clause-as_uncached {𝓁} : impl-Engine-M-begin-returns-clause-as_uncached-goal {𝓁}
+impl-Engine-M-begin-returns-clause-as_uncached generics known made =
     let old = known.args.self.old in
     let step = generics.M-Network.stepped old.network in
     let start = known.start-reused.ensures in
     let rest : known.index.result.now ≡ drop known.start-reused.result known.args.prompt.now = grind with_elements in
-    (known.borrow-read.new,
-      whole step known.args.user known.args.prompt.now (held old.cache) known.start-reused.result known.borrow-start.new
+    subst (λ (it : _). Reads step [] known.args.prompt.now it.work) (sym known.end-self)
+      (whole step known.args.user known.args.prompt.now (held old.cache) known.start-reused.result known.borrow-start.new
         known.borrow-read.new made start.empty start.right_context
-        (subst (λ tokens. Reads step known.borrow-start.new tokens known.borrow-read.new) rest known.read.ensures.value),
-      known.write-text.ensures.value)
+        (subst (λ tokens. Reads step known.borrow-start.new tokens known.borrow-read.new) rest known.read.ensures.value))
 
-pub impl-Engine-M-answer-returns-clause-stays_made {𝓁} : impl-Engine-M-answer-returns-clause-stays_made-goal {𝓁}
-impl-Engine-M-answer-returns-clause-stays_made generics known made =
+pub impl-Engine-M-begin-returns-clause-stays_made {𝓁} : impl-Engine-M-begin-returns-clause-stays_made-goal {𝓁}
+impl-Engine-M-begin-returns-clause-stays_made generics known made =
     let old = known.args.self.old in
     let step = generics.M-Network.stepped old.network in
     let start = known.start-reused.ensures in

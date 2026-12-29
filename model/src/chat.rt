@@ -1,0 +1,238 @@
+//! The tokenizer and the chat format of SmolLM2, from its `tokenizer.json`.
+
+#![dialect(Rust)]
+
+use crate::json::Json;
+use crate::letters::is_letter;
+use std::collections::HashMap;
+
+/// They mark a message's start and end. A user's text never gives them, even if it spells them out.
+const MESSAGE_START: u32 = 1;
+pub const MESSAGE_END: u32 = 2;
+
+const SYSTEM: &str = "You are a helpful AI assistant named SmolLM, trained by Hugging Face";
+
+pub struct Tokenizer {
+    /// The bytes that each token stands for.
+    texts: Vec<Vec<u8>>,
+    /// The token of each single byte. A few bytes have none, and a text loses them.
+    bytes: Vec<Option<u32>>,
+    /// For two tokens that can be joined, how late that happens and the token that they make.
+    joins: HashMap<(u32, u32), (usize, u32)>,
+}
+
+/// `tokenizer.json` writes each byte as one visible character.
+fn byte_characters() -> Vec<char> {
+    let mut all = Vec::new();
+    let mut hidden = 0;
+    for byte in 0..256u32 {
+        let is_visible = matches!(byte, 0x21..=0x7E | 0xA1..=0xAC | 0xAE..=0xFF);
+        let code = if is_visible { byte } else { 256 + hidden };
+        if !is_visible {
+            hidden += 1;
+        }
+        all.push(char::from_u32(code).unwrap());
+    }
+    all
+}
+
+fn is_space(character: char) -> bool {
+    matches!(
+        character as u32,
+        9..=13 | 32 | 0x85 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000
+    )
+}
+
+fn is_other(character: char) -> bool {
+    !is_space(character) && !is_letter(character)
+}
+
+/// Where the piece that starts at `start` ends, in a run of text with no digits.
+fn piece_end(text: &[char], start: usize) -> usize {
+    let left = &text[start..];
+    if left[0] == '\'' && left.len() > 1 {
+        if matches!(left[1], 's' | 't' | 'm' | 'd') {
+            return start + 2;
+        }
+        if left.len() > 2 && matches!((left[1], left[2]), ('r', 'e') | ('v', 'e') | ('l', 'l')) {
+            return start + 3;
+        }
+    }
+    // One plain space may belong to the word or the signs after it.
+    let first = if left[0] == ' ' && left.len() > 1 && !is_space(left[1]) { 1 } else { 0 };
+    let mut end = first;
+    if is_letter(left[first]) {
+        while end < left.len() && is_letter(left[end]) {
+            end += 1;
+        }
+    } else if is_other(left[first]) {
+        while end < left.len() && is_other(left[end]) {
+            end += 1;
+        }
+    } else {
+        while end < left.len() && is_space(left[end]) {
+            end += 1;
+        }
+        // The last space before a word is a piece of its own, or belongs to the word.
+        if end < left.len() && end > 1 {
+            end -= 1;
+        }
+    }
+    start + end
+}
+
+impl Tokenizer {
+    pub fn load(file: &[u8]) -> Option<Tokenizer> {
+        let json = Json::read(file)?;
+        let model = json.get("model")?;
+        let characters = byte_characters();
+        let mut of_character = HashMap::new();
+        for byte in 0..256 {
+            of_character.insert(characters[byte], byte as u8);
+        }
+        let Some(Json::Object(vocab)) = model.get("vocab") else {
+            return None;
+        };
+        let mut texts = vec![Vec::new(); vocab.len()];
+        let mut by_name = HashMap::new();
+        for (name, id) in vocab {
+            let id = id.number()? as usize;
+            if id >= texts.len() {
+                return None;
+            }
+            let mut text = Vec::new();
+            for character in name.chars() {
+                match of_character.get(&character) {
+                    Some(&byte) => text.push(byte),
+                    None => {}
+                }
+            }
+            texts[id] = text;
+            by_name.insert(name.as_bytes().to_vec(), id as u32);
+        }
+        // A special token stands for no text, so its name never gets into an answer.
+        for special in json.get("added_tokens")?.list()? {
+            let id = special.get("id")?.number()? as usize;
+            if id < texts.len() {
+                texts[id] = Vec::new();
+            }
+        }
+        let mut bytes = Vec::new();
+        for byte in 0..256 {
+            let mut buffer = [0; 4];
+            bytes.push(by_name.get(&characters[byte].encode_utf8(&mut buffer).as_bytes().to_vec()).copied());
+        }
+        let mut joins = HashMap::new();
+        for (rank, pair) in model.get("merges")?.list()?.iter().enumerate() {
+            let pair = pair.text()?.as_bytes();
+            let mut middle = 0;
+            while middle < pair.len() && pair[middle] != b' ' {
+                middle += 1;
+            }
+            if middle == pair.len() {
+                return None;
+            }
+            let (left, right) = (pair[..middle].to_vec(), pair[middle + 1..].to_vec());
+            let mut both = left.clone();
+            both.extend_from_slice(&right);
+            joins.insert((*by_name.get(&left)?, *by_name.get(&right)?), (rank, *by_name.get(&both)?));
+        }
+        Some(Tokenizer { texts, bytes, joins })
+    }
+
+    /// Joins the pair that comes first in the file's list, until no pair can be joined.
+    fn push_piece(&self, piece: &[char], tokens: &mut Vec<u32>) {
+        let mut parts = Vec::new();
+        for &character in piece {
+            let mut buffer = [0; 4];
+            for &byte in character.encode_utf8(&mut buffer).as_bytes() {
+                if let Some(token) = self.bytes[byte as usize] {
+                    parts.push(token);
+                }
+            }
+        }
+        loop {
+            let mut best: Option<(usize, u32)> = None;
+            let mut at = 0;
+            for i in 1..parts.len() {
+                if let Some(&(rank, token)) = self.joins.get(&(parts[i - 1], parts[i])) {
+                    let is_better = match best {
+                        Some((other, _)) => rank < other,
+                        None => true,
+                    };
+                    if is_better {
+                        best = Some((rank, token));
+                        at = i - 1;
+                    }
+                }
+            }
+            match best {
+                Some((_, token)) => {
+                    parts[at] = token;
+                    parts.remove(at + 1);
+                }
+                None => break,
+            }
+        }
+        tokens.extend_from_slice(&parts);
+    }
+
+    /// The tokens of a text. None of them is a special token.
+    pub fn encode(&self, text: &str) -> Vec<u32> {
+        let text: Vec<char> = text.chars().collect();
+        let mut tokens = Vec::new();
+        let mut start = 0;
+        while start < text.len() {
+            // Each digit is a piece, and splits the text around it.
+            if text[start].is_numeric() {
+                self.push_piece(&text[start..start + 1], &mut tokens);
+                start += 1;
+                continue;
+            }
+            let mut stop = start;
+            while stop < text.len() && !text[stop].is_numeric() {
+                stop += 1;
+            }
+            while start < stop {
+                let end = piece_end(&text[..stop], start);
+                self.push_piece(&text[start..end], &mut tokens);
+                start = end;
+            }
+        }
+        tokens
+    }
+
+    /// The bytes of a token. Some characters need more than one token, so they may not be whole text.
+    pub fn decode(&self, token: u32) -> &[u8] {
+        let token = token as usize;
+        if token < self.texts.len() { &self.texts[token] } else { &[] }
+    }
+
+    fn message(&self, role: &str, text: &str, tokens: &mut Vec<u32>) {
+        tokens.push(MESSAGE_START);
+        tokens.extend_from_slice(&self.encode(&format!("{role}\n{text}")));
+        tokens.push(MESSAGE_END);
+        tokens.extend_from_slice(&self.encode("\n"));
+    }
+
+    /// The tokens that start each chat with no system message of its own.
+    pub fn system_text(&self) -> Vec<u32> {
+        let mut tokens = Vec::new();
+        self.message("system", SYSTEM, &mut tokens);
+        tokens
+    }
+
+    /// The prompt for a chat: pairs of a role and a text.
+    pub fn chat(&self, messages: &[(String, String)]) -> Vec<u32> {
+        let mut tokens = Vec::new();
+        if messages.is_empty() || messages[0].0.as_str() != "system" {
+            self.message("system", SYSTEM, &mut tokens);
+        }
+        for (role, text) in messages {
+            self.message(role, text, &mut tokens);
+        }
+        tokens.push(MESSAGE_START);
+        tokens.extend_from_slice(&self.encode("assistant\n"));
+        tokens
+    }
+}

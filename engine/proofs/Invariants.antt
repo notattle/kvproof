@@ -27,7 +27,7 @@ read generics = record {
 abbrev pub write {𝓁} : (generics : _) → write-given {𝓁, _} generics
 write generics = record {
   write = λ now.
-      Writes (generics.M-Network.stepped now.network.now) (generics.M-Network.chosen now.network.now)
+      Writes (generics.M-Network.stepped now.network.now) (generics.M-Network.chosen now.network.now now.choice)
         now.args.work.old now.text now.work.old
       × (length now.text ≤ now.limit);
 }

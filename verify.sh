@@ -6,8 +6,9 @@ cd "$(dirname "$0")"
 
 BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
 LOG=$(mktemp)
-# modal_build.py puts the two files of the model here.
+# modal_build.py puts the files of the two models here.
 MODEL=/opt/model
+CHAT=/opt/smol
 CRATE=//:kvproof
 step() { printf '\n=== %s\n' "$*"; }
 stop() { printf 'verify: FAILED: %s\n' "$*" >&2; exit 1; }
@@ -19,14 +20,17 @@ echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  /opt/rat
   sha256sum -c -
 
 step "2. Our text takes no shortcut"
-BUILDS=(BUILD.bazel demo/BUILD.bazel model/BUILD.bazel engine/BUILD.bazel story/BUILD.bazel)
-OURS=("${BUILDS[@]}" src specs proofs demo/src demo/proofs model/src engine/src engine/specs engine/proofs story/src story/proofs)
+BUILDS=(BUILD.bazel demo/BUILD.bazel model/BUILD.bazel engine/BUILD.bazel story/BUILD.bazel compare/BUILD.bazel
+  chat/BUILD.bazel server/BUILD.bazel serve/BUILD.bazel)
+OURS=("${BUILDS[@]}" src specs proofs demo/src demo/proofs model/src engine/src engine/specs engine/proofs story/src story/proofs
+  compare/src chat/src server/src server/specs server/proofs serve/src serve/proofs)
 # Comments don't count. In code they start with //, in AnTT with --, and in Bazel files with #.
 text() { grep -rn '' "${OURS[@]}" | sed -E 's@^([^:]*\.rt:[0-9]+:.*)//.*@\1@; s@^([^:]*\.antt:[0-9]+:)[[:space:]]*--.*@\1@; s@^([^:]*\.bazel:[0-9]+:)#.*@\1@'; }
 BANNED='\b(unsafe|extern|asm|axioms?|Axiom|by_hand|proved|unproved|unproved_tests|proves_on_build|cc_deps|rust_deps|assume|panics_only_if|total_if)\b'
 if text | grep -E "$BANNED"; then stop "a banned word is in our text"; fi
 echo "no unsafe code, foreign code, axiom or unproved part"
-if text | grep -wE 'requires'; then stop "a function has a precondition"; fi
+# Rattle puts the word at the end of the name of some goals, as in `admit-index-requires`. That is no clause.
+if text | grep -E '(^|[^-[:alnum:]_])requires($|[^[:alnum:]_])'; then stop "a function has a precondition"; fi
 echo "no function has a requires clause, so no input is ruled out"
 echo "crates that ours depend on: $(grep -ohE '"(//|@rattle//library)[^"]*"' "${BUILDS[@]}" | grep -v visibility | sort -u | xargs)"
 
@@ -38,7 +42,9 @@ quiet "$LOG"
 echo "bazel build //... exited with $status after $(($(date +%s) - start)) seconds"
 [ "$status" = 0 ] || stop "the proved build"
 [ -x bazel-bin/demo/demo.verdict ] || stop "the cache's demo has no verdict"
-[ -x bazel-bin/story/story.verdict ] || stop "the program with the model has no verdict"
+for name in story compare chat serve; do
+  [ -x "bazel-bin/$name/$name.verdict" ] || stop "the program $name has no verdict"
+done
 
 step "4. The verdicts used no axiom"
 # A verdict prints each axiom that it rests on, and writes the list to NAME.verdict.axioms.
@@ -48,7 +54,7 @@ fi
 echo "no axiom was printed, and no list of axioms was written"
 
 step "5. The ordinary tests"
-bazel test "${BAZEL_FLAGS[@]}" --test_output=all //:kvproof_test //engine:engine_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
+bazel test "${BAZEL_FLAGS[@]}" --test_output=all //:kvproof_test //engine:engine_test //server:server_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
 grep -E '^(ok|FAILED|failed)|passed' "$LOG"
 
 step "6. The demos: the cache alone, then the engine with the real model"
@@ -56,6 +62,16 @@ bazel-bin/demo/demo
 (cd "$MODEL" && echo "b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696  stories260K.bin
 037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312  tok512.bin" | sha256sum -c -)
 bazel-bin/story/story "$MODEL/stories260K.bin" "$MODEL/tok512.bin" story/sample.txt || stop "the program with the model"
+
+step "7. The chat model: its files, our tokens and scores against the reference, and the cache"
+(cd "$CHAT" && echo "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c  model.safetensors
+9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c  tokenizer.json
+8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a  config.json" | sha256sum -c -)
+bazel-bin/compare/compare "$CHAT" reference || stop "the comparison with the reference"
+printf 'What is the capital of France?\nAnd of Italy?\n' | bazel-bin/chat/chat "$CHAT" || stop "the chat"
+
+step "8. The server, over real connections"
+serve/demo.sh bazel-bin/serve/serve "$CHAT" 2>&1 || stop "the server"
 
 # Builds an edited copy of our text, which has to be refused for one stated reason.
 refused() { # NAME PATTERN
@@ -68,7 +84,7 @@ refused() { # NAME PATTERN
   echo "bazel build exited with $status: refused, as expected"
 }
 
-step "7. The prover refuses a hole and a new axiom"
+step "9. The prover refuses a hole and a new axiom"
 cp proofs/Lib.antt "$LOG.lib"
 printf '\nunfinished : (n m : ℕ) → n ≡ m\nunfinished n m = ?\n' >>proofs/Lib.antt
 refused "a hole" 'hole|goal'
@@ -77,23 +93,34 @@ printf '\naxiom cheat : (n m : ℕ) → n ≡ m\n' >>proofs/Lib.antt
 refused "an axiom" 'axiom'
 cp "$LOG.lib" proofs/Lib.antt
 
-step "8. The planted bugs, one at a time"
+step "10. The planted bugs, one at a time"
 TABLE=$(mktemp)
 # SOURCE and CRATE say which crate the next bugs are in.
 SOURCE=src/lib.rt
-plant() { # PATCH FUNCTION CLAUSE RULE
+# A bug is refused at a goal that nothing proves, or at a step of a proof that we wrote by hand.
+# For the second kind, STEP names the step (a `let` in proofs/Lib.antt) that the bug makes false.
+plant() { # PATCH FUNCTION CLAUSE RULE [STEP]
   local tests=${CRATE}_test
   printf '\n--- %s (breaks: %s)\n' "$1" "$4"
   git apply -p1 "bugs/$1.patch" || stop "bugs/$1.patch does not apply"
   # The lines of code that change.
   sed -n "\\@^+++ b/$SOURCE\$@,\$p" "bugs/$1.patch" | grep -E '^[-+] '
-  refused "$1" "goal returns(-[A-Za-z_-]+)?-clause-$3,"
-  grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
+  if [ -z "${5:-}" ]; then
+    refused "$1" "goal returns(-[A-Za-z_-]+)?-clause-$3,"
+    grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
+  else
+    local proofs=${SOURCE%src/lib.rt}proofs/Lib.antt line place
+    refused "$1" "^ *--> $proofs:[0-9]+:"
+    line=$(grep -oE -- "--> $proofs:[0-9]+" "$LOG" | head -1 | grep -oE '[0-9]+$')
+    place=$(head -n "$line" "$proofs" | awk '/^pub / { theorem = $2 } $1 == "let" { step = $2 } END { print theorem, step }')
+    echo "The proof fails at: $place"
+    [[ $place =~ ^$2-returns(-[A-Za-z_-]+)?-clause-$3\ $5$ ]] || { cat "$LOG"; stop "$1 was refused at another step"; }
+  fi
 
   # A buggy crate has no proof, so only an unproved build can run the tests on it.
   # That build is evidence about the tests alone.
   tar -cf "$LOG.builds" "${BUILDS[@]}"
-  sed -i -E 's/^(    name = "(kvproof|engine|model)(_test)?",)$/\1\n    proved = False,/' "${BUILDS[@]}"
+  sed -i -E 's/^(    name = "(kvproof|engine|model|server)(_test)?",)$/\1\n    proved = False,/' "${BUILDS[@]}"
   local status=0 caught
   bazel test "${BAZEL_FLAGS[@]}" --test_output=all "$tests" >"$LOG" 2>&1 || status=$?
   grep -qE '[0-9]+ passed, [0-9]+ failed' "$LOG" || { cat "$LOG"; stop "the tests did not run on $1"; }
@@ -102,7 +129,7 @@ plant() { # PATCH FUNCTION CLAUSE RULE
   if [ "$status" = 0 ]; then caught="none: missed"; else caught="${caught% failed} of $(grep -c '^#\[test\]' "${SOURCE%lib.rt}tests.rt")"; fi
   tar -xf "$LOG.builds"
   git apply -R -p1 "bugs/$1.patch"
-  printf '| %-34s | refused: %-16s | %-15s |\n' "$1" "$3" "$caught" >>"$TABLE"
+  printf '| %-42s | refused: %-16s | %-15s |\n' "$1" "$3" "$caught" >>"$TABLE"
 }
 plant 1_no_owner_check             impl-Cache-find       isolation        "isolation"
 plant 2_hash_only_match            impl-Cache-find       exact            "exact match"
@@ -119,9 +146,16 @@ plant 11_engine_looks_up_as_wrong_user   start           right_context    "right
 plant 12_engine_saves_private_as_public  keep            honest           "honest saving"
 plant 13_engine_loads_a_non_prefix       start           right_context    "right context"
 plant 14_engine_keeps_working_memory     load            clean            "clean start"
+CRATE=//server:server SOURCE=server/src/lib.rt
+plant 15_server_takes_no_key_as_user_0     admit   right_user   "right user"
+plant 16_server_matches_the_start_of_a_key user_of exact        "exact key"    is
+plant 17_server_keeps_the_last_user        admit   right_user   "right user"   who
+plant 18_server_cuts_a_long_prompt         impl-Server-M-respond right_answer "right answer" prompted
+plant 19_server_repeats_the_last_response  impl-Server-M-respond right_answer "right answer" sent
+plant 20_server_saves_for_everybody        impl-Server-M-respond right_answer "right answer" saved
 
 step "Result"
-echo "| Planted bug                        | Proved build              | Tests that fail |"
-echo "|------------------------------------|---------------------------|-----------------|"
+echo "| Planted bug                                | Proved build              | Tests that fail |"
+echo "|--------------------------------------------|---------------------------|-----------------|"
 cat "$TABLE"
 echo "verify: all steps gave the expected result"

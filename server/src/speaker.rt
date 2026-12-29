@@ -1,0 +1,47 @@
+//! The real model with its tokenizer. Their code has no proof, so the relations say nothing.
+
+#![dialect(Rust)]
+
+use crate::{Message, Role, Voice};
+use engine::{Choice, Network};
+use model::{Model, Tokenizer};
+
+pub struct Speaker {
+    pub model: Model,
+    pub tokenizer: Tokenizer,
+}
+
+impl Network for Speaker {
+    ghost stepped = { λ _ _ _ _. ⊤ };
+    ghost chosen = { λ _ _ _ _. ⊤ };
+
+    fn step(&self, context: &mut Vec<u8>, token: u32) {
+        Network::step(&self.model, context, token);
+    }
+
+    fn next(&self, context: &[u8], choice: Choice) -> Option<u32> {
+        Network::next(&self.model, context, choice)
+    }
+}
+
+impl Voice for Speaker {
+    ghost prompted = { λ _ _ _. ⊤ };
+    ghost spoken = { λ _ _ _. ⊤ };
+
+    fn prompt(&self, messages: &[Message]) -> Vec<u32> {
+        let mut chat = Vec::new();
+        for message in messages {
+            let role = match message.role {
+                Role::System => "system",
+                Role::User => "user",
+                Role::Assistant => "assistant",
+            };
+            chat.push((String::from(role), String::from_utf8_lossy(&message.text).to_string()));
+        }
+        self.tokenizer.chat(&chat)
+    }
+
+    fn speak(&self, token: u32) -> Vec<u8> {
+        self.tokenizer.decode(token).to_vec()
+    }
+}

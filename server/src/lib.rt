@@ -1,0 +1,447 @@
+//! Turns the bytes of one HTTP request into the bytes of its response.
+//!
+//! Each `ensures` is a promise that the build proves for every input, every network and every format.
+
+#![targets("x86_64-linux")]
+
+mod keys;
+mod read;
+mod show;
+mod speaker;
+
+#[cfg(test)]
+mod tests;
+
+ghost { from Rattle.server.types use Answered, Ask, Done, Message, Plain, Replied, Yes };
+
+use engine::{Choice, Engine, Network};
+
+pub use keys::read_keys;
+pub use read::is_enough;
+pub use show::Json;
+pub use speaker::Speaker;
+
+/// The most bytes that a request may have.
+pub const MOST_BYTES: usize = 65536;
+
+/// How many tokens an answer may have if the request doesn't say.
+const USUAL_LIMIT: usize = 256;
+
+/// The letters before a key, in lower case.
+const LABEL: [u8; 24] = *b"\r\nauthorization: bearer ";
+
+/// A key of the operator's list, and the number of the user that it stands for.
+#[derive(Drop)]
+pub struct Key {
+    pub secret: Vec<u8>,
+    pub user: u64,
+}
+
+#[derive(Clone, Copy)]
+pub enum Role {
+    System,
+    User,
+    Assistant,
+}
+
+#[derive(Drop)]
+pub struct Message {
+    pub role: Role,
+    pub text: Vec<u8>,
+}
+
+/// What a request asks for.
+#[derive(Drop)]
+pub struct Ask {
+    pub messages: Vec<Message>,
+    pub limit: Option<usize>,
+    pub choice: Choice,
+    pub is_stream: bool,
+}
+
+/// The replies that need no model.
+#[derive(Clone, Copy)]
+pub enum Plain {
+    Health,
+    Models,
+    NotFound,
+    TooLarge,
+    Malformed,
+    BadKey,
+    BadBody,
+    TooLong,
+}
+
+#[derive(Clone, Copy)]
+pub struct Answered {
+    pub user: u64,
+    /// How many of the prompt's tokens came from the cache.
+    pub reused: usize,
+    /// Whether the prompt's context is a new entry of the cache.
+    pub stored: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Outcome {
+    Replied(Plain),
+    Done(Answered),
+}
+
+/// How a network's tokens relate to text. As with `Network`, the `ghost` lines are any relations.
+pub trait Voice {
+    ghost prompted: { Self → List Message → List ℕ → Type 0 };
+    ghost spoken: { Self → ℕ → List ℕ → Type 0 };
+
+    /// The tokens of a chat.
+    fn prompt(&self, messages: &[Message]) -> Vec<u32>
+        ensures { prompted self.now messages.now result };
+
+    /// The bytes of one token.
+    fn speak(&self, token: u32) -> Vec<u8>
+        ensures { spoken self.now token result };
+}
+
+/// How requests and responses are written. The server's promises hold for every format, so all that
+/// a response has comes from these functions and what they are given here.
+pub trait Format {
+    ghost asked: { Self → List ℕ → Option Ask → Type 0 };
+    ghost plainly: { Self → Plain → List ℕ → Type 0 };
+    ghost opened: { Self → Bool → List ℕ → Type 0 };
+    ghost showed: { Self → Bool → List ℕ → List ℕ → List ℕ → Type 0 };
+    ghost closed: { Self → Bool → List ℕ → Bool → ℕ → ℕ → ℕ → List ℕ → Type 0 };
+
+    /// Reads a request's body. `None` if there is anything that it doesn't know.
+    fn read(&self, body: &[u8]) -> Option<Ask>
+        ensures { asked self.now body.now result };
+
+    /// A whole reply that needs no model.
+    fn plain(&self, why: Plain) -> Vec<u8>
+        ensures { plainly self.now why result };
+
+    /// The start of an answer.
+    fn open(&self, is_stream: bool) -> Vec<u8>
+        ensures { opened self.now is_stream result };
+
+    /// The next bytes of an answer's text, after those of `said`.
+    fn show(&self, is_stream: bool, said: &[u8], bytes: &[u8]) -> Vec<u8>
+        ensures { showed self.now is_stream said.now bytes.now result };
+
+    /// The end of an answer, whose text is `said`. `is_over` if the network ended the text itself.
+    fn close(&self, is_stream: bool, said: &[u8], is_over: bool, prompt: usize, reused: usize, written: usize) -> Vec<u8>
+        ensures { closed self.now is_stream said.now is_over prompt reused written result };
+}
+
+/// Where a response goes.
+pub trait Sink {
+    /// All bytes that it got so far.
+    ghost sent: { Self → List ℕ };
+
+    #[unconfined]
+    fn send(&mut self, bytes: &[u8])
+        ensures { sent self.new ≡ sent self.old ++ bytes.now };
+}
+
+impl Sink for Vec<u8> {
+    ghost sent = { λ it. it };
+
+    #[unconfined]
+    fn send(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+}
+
+#[derive(Drop)]
+pub struct Server<M> {
+    engine: Engine<M>,
+    keys: Vec<Key>,
+    /// The most tokens that a context may have.
+    longest: usize,
+}
+
+/// Whether an empty line starts at this place.
+#[total]
+fn is_blank(request: &[u8], at: usize) -> bool
+    ensures { at < length request.now → result ≡ specs.starts_blank (drop at request.now) }
+{
+    if at >= request.len() || request.len() - at < 4 {
+        return false;
+    }
+    request[at] == 13 && request[at + 1] == 10 && request[at + 2] == 13 && request[at + 3] == 10
+}
+
+/// Where the first empty line starts, or the request's length if there is none.
+#[total]
+fn head_end(request: &[u8]) -> usize
+    ensures first { result ≡ specs.head_end request.now }
+    ensures within { result ≤ length request.now }
+{
+    let mut at = 0;
+    'find: while at < request.len() {
+        if is_blank(request, at) {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
+
+#[total]
+fn lower(byte: u8) -> u8
+    ensures { result ≡ specs.lower byte }
+{
+    if byte >= 65 && byte <= 90 { byte + 32 } else { byte }
+}
+
+/// Whether the label is at this place, in any case.
+#[total]
+fn has_label(head: &[u8], at: usize) -> bool
+    ensures { result ≡ true → specs.HasLabel head.now at }
+{
+    if at > head.len() || head.len() - at < 24 {
+        return false;
+    }
+    let mut i = 0;
+    'same: while i < 24 {
+        if lower(head[at + i]) != LABEL[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Where the first key at or after `from` starts and ends.
+#[total]
+fn key_place(head: &[u8], from: usize) -> Option<(usize, usize)>
+    ensures { (start end : ℕ) → result ≡ Some (start, end) → specs.IsPlace head.now start end }
+{
+    let mut at = from;
+    'find: while at < head.len() {
+        if has_label(head, at) {
+            let start = at + 24;
+            let mut end = start;
+            'line: while end < head.len() {
+                if head[end] == 13 {
+                    return Some((start, end));
+                }
+                end += 1;
+            }
+            return None;
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The user of exactly this key.
+#[total]
+fn user_of(keys: &[Key], secret: &[u8]) -> Option<u64>
+    ensures exact { result ≡ specs.user_of keys.now secret.now }
+{
+    let mut at = 0;
+    'find: while at < keys.len() {
+        if keys[at].secret.as_slice() == secret {
+            return Some(keys[at].user);
+        }
+        at += 1;
+    }
+    None
+}
+
+#[derive(Drop)]
+enum Admitted {
+    No(Plain),
+    Yes(u64, Ask),
+}
+
+/// Decides whether a request may reach the model.
+///
+/// - `size`: only if it is small enough.
+/// - `right_user`: only if its head has a key of the list, and then for that key's user.
+/// - `asked`: and then with what the format reads from this request's body.
+fn admit<F: Format>(keys: &[Key], format: &F, request: &[u8]) -> Admitted
+    ensures size { (user : ℕ) (ask : Ask) → result ≡ Yes user ask → length request.now ≤ 65536 }
+    ensures right_user {
+        (user : ℕ) (ask : Ask) → result ≡ Yes user ask
+        → (secret : List ℕ) × specs.IsKey request.now secret × (specs.user_of keys.now secret ≡ Some user)
+    }
+    ensures asked {
+        (user : ℕ) (ask : Ask) → result ≡ Yes user ask → F-Format.asked format.now (specs.body request.now) (Some ask)
+    }
+{
+    if request.len() > MOST_BYTES {
+        return Admitted::No(Plain::TooLarge);
+    }
+    if request.starts_with(b"GET /health HTTP/1.") {
+        return Admitted::No(Plain::Health);
+    }
+    if request.starts_with(b"GET /v1/models HTTP/1.") {
+        return Admitted::No(Plain::Models);
+    }
+    if !request.starts_with(b"POST /v1/chat/completions HTTP/1.") {
+        return Admitted::No(Plain::NotFound);
+    }
+    let end = head_end(request);
+    if request.len() - end < 4 || read::size(request) != Some(request.len()) {
+        return Admitted::No(Plain::Malformed);
+    }
+    let head = &request[..end + 2];
+    let Some((from, to)) = key_place(head, 0) else {
+        return Admitted::No(Plain::BadKey);
+    };
+    // Two keys could mean two users.
+    if key_place(head, to).is_some() {
+        return Admitted::No(Plain::BadKey);
+    }
+    let Some(user) = user_of(keys, &head[from..to]) else {
+        return Admitted::No(Plain::BadKey);
+    };
+    match format.read(&request[end + 4..]) {
+        Some(ask) => Admitted::Yes(user, ask),
+        None => Admitted::No(Plain::BadBody),
+    }
+}
+
+/// What `speak` did.
+#[derive(Drop)]
+struct Speech {
+    tokens: Vec<u32>,
+    said: Vec<u8>,
+    is_over: bool,
+}
+
+/// Has the engine write an answer, and sends each token's text at once.
+///
+/// - `text`: the tokens are a text that the network can write from the engine's context.
+/// - `sent`: what is sent is made of exactly these tokens.
+#[unconfined]
+fn speak<M: Network + Voice + Drop, F: Format, S: Sink>(
+    engine: &mut Engine<M>,
+    format: &F,
+    limit: usize,
+    choice: Choice,
+    is_stream: bool,
+    out: &mut S,
+) -> Speech
+    ensures text {
+        specs.IsText (M-Network.stepped engine.old.network) (M-Network.chosen engine.old.network choice)
+          engine.old.work limit result.tokens
+    }
+    ensures sent {
+        (bytes : List ℕ)
+        × specs.Speaks (M-Voice.spoken engine.old.network) (F-Format.showed format.now is_stream) [] result.tokens
+            result.said bytes
+        × (S-Sink.sent out.new ≡ S-Sink.sent out.old ++ bytes)
+    }
+    ensures cache { engine.new.cache ≡ engine.old.cache }
+    ensures network { engine.new.network ≡ engine.old.network }
+{
+    let mut tokens = Vec::new();
+    let mut said = Vec::new();
+    'speak: while tokens.len() < limit {
+        match engine.one_more(choice) {
+            Some(token) => {
+                let bytes = engine.network().speak(token);
+                let shown = format.show(is_stream, &said, &bytes);
+                out.send(&shown);
+                said.extend_from_slice(&bytes);
+                tokens.push(token);
+            }
+            None => return Speech { tokens, said, is_over: true },
+        }
+    }
+    Speech { tokens, said, is_over: false }
+}
+
+impl<M: Network + Voice + Drop> Server<M> {
+    /// Takes an engine that the operator prepared. No function here saves anything for everybody.
+    pub fn new(engine: Engine<M>, keys: Vec<Key>, longest: usize) -> Server<M>
+        ensures { result ≡ record { engine = engine; keys = keys; longest = longest } }
+    {
+        Server { engine, keys, longest }
+    }
+
+    /// Answers one request.
+    ///
+    /// - `plain`: a reply without the model is the format's text for its reason, and the engine doesn't change.
+    /// - `right_user`: an answer is for the user of the key in this request's head.
+    /// - `right_answer`: the format read this request's body. The prompt is made of that, and fits. The
+    ///   network starts from nothing or from an entry that this user may read, reads the rest of the
+    ///   prompt and writes the text. All that is sent is made of that. Only the prompt's context is
+    ///   saved, for this user.
+    /// - `stays_made`: if each entry is what the network makes of its tokens, then that also holds afterwards.
+    /// - `settings`: the network, the keys and the limit don't change.
+    #[unconfined]
+    pub fn respond<F: Format, S: Sink>(&mut self, format: &F, request: &[u8], out: &mut S) -> Outcome
+        ensures plain {
+            (why : Plain) → result ≡ Replied why
+            → (self.new.engine ≡ self.old.engine)
+              × ((bytes : List ℕ) × F-Format.plainly format.now why bytes
+                × (S-Sink.sent out.new ≡ S-Sink.sent out.old ++ bytes))
+        }
+        ensures right_user {
+            (done : Answered) → result ≡ Done done
+            → (length request.now ≤ 65536)
+              × ((secret : List ℕ) × specs.IsKey request.now secret
+                × (specs.user_of self.old.keys secret ≡ Some done.user))
+        }
+        ensures right_answer {
+            (done : Answered) → result ≡ Done done
+            → (ask : Ask) × (prompt from context tokens : List ℕ) × (limit : ℕ)
+              × F-Format.asked format.now (specs.body request.now) (Some ask)
+              × M-Voice.prompted self.old.engine.network ask.messages prompt
+              × (length prompt + limit ≤ self.old.longest)
+              × ((done.reused ≡ 0) × (from ≡ [])
+                ⊎ specs.IsStart done.user prompt (specs.held self.old.engine.cache) done.reused from)
+              × specs.Reads (M-Network.stepped self.old.engine.network) from (drop done.reused prompt) context
+              × specs.IsText (M-Network.stepped self.old.engine.network)
+                  (M-Network.chosen self.old.engine.network ask.choice) context limit tokens
+              × (specs.held self.new.engine.cache
+                ≡ specs.kept done.user prompt context (specs.held self.old.engine.cache) done.stored)
+              × ((bytes : List ℕ)
+                × specs.Response (M-Voice.spoken self.old.engine.network) (F-Format.opened format.now ask.is_stream)
+                    (F-Format.showed format.now ask.is_stream) (F-Format.closed format.now ask.is_stream) tokens
+                    (length prompt) done.reused bytes
+                × (S-Sink.sent out.new ≡ S-Sink.sent out.old ++ bytes))
+        }
+        ensures stays_made {
+            specs.Made (M-Network.stepped self.old.engine.network) (specs.held self.old.engine.cache)
+            → specs.Made (M-Network.stepped self.new.engine.network) (specs.held self.new.engine.cache)
+        }
+        ensures settings {
+            (self.new.engine.network ≡ self.old.engine.network) × (self.new.keys ≡ self.old.keys)
+            × (self.new.longest ≡ self.old.longest)
+        }
+    {
+        let (user, ask) = match admit(&self.keys, format, request) {
+            Admitted::Yes(user, ask) => (user, ask),
+            Admitted::No(why) => {
+                out.send(&format.plain(why));
+                return Outcome::Replied(why);
+            }
+        };
+        let prompt = self.engine.network().prompt(&ask.messages);
+        let room = if prompt.len() < self.longest { self.longest - prompt.len() } else { 0 };
+        let limit = match ask.limit {
+            Some(limit) => limit,
+            None => if room < USUAL_LIMIT { room } else { USUAL_LIMIT },
+        };
+        if room == 0 || limit > room {
+            out.send(&format.plain(Plain::TooLong));
+            return Outcome::Replied(Plain::TooLong);
+        }
+        let begun = self.engine.begin(user, &prompt);
+        out.send(&format.open(ask.is_stream));
+        let speech = speak(&mut self.engine, format, limit, ask.choice, ask.is_stream, out);
+        let end = format.close(
+            ask.is_stream,
+            &speech.said,
+            speech.is_over,
+            prompt.len(),
+            begun.reused,
+            speech.tokens.len(),
+        );
+        out.send(&end);
+        Outcome::Done(Answered { user, reused: begun.reused, stored: begun.stored })
+    }
+}

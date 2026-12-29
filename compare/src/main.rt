@@ -1,0 +1,10 @@
+//! Compares the chat model with the reference answers: `compare MODEL_FOLDER REFERENCE_FOLDER`.
+
+#![targets("x86_64-linux")]
+
+mod check;
+
+#[unconfined]
+fn main() {
+    check::run();
+}

@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "serve",
+    deps = [
+        "//engine",
+        "//model",
+        "//server",
+        "@rattle//library/std",
+    ],
+)

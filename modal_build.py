@@ -24,6 +24,16 @@ MODEL_SHA256 = {
     "stories260K.bin": "b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696",
     "tok512.bin": "037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312",
 }
+# The chat model is by Hugging Face, with an Apache 2.0 license.
+CHAT = (
+    "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/"
+    "12fd25f77366fa6b3b4b768ec3050bf629380bac"
+)
+CHAT_SHA256 = {
+    "model.safetensors": "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c",
+    "tokenizer.json": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c",
+    "config.json": "8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a",
+}
 PROJECT = "/work/kvproof"
 
 # Each download has a pinned SHA-256, and a wrong one stops the build of the image.
@@ -38,12 +48,18 @@ image = (
         f"echo '{RATTLE_SHA256}  /tmp/rattle.tar.gz' | sha256sum -c -",
         "mkdir /opt/rattle && tar -xzf /tmp/rattle.tar.gz -C /opt/rattle --strip-components=1",
         "rm /tmp/rattle.tar.gz",
-        "mkdir /opt/model",
+        "mkdir /opt/model /opt/smol",
     )
     .run_commands(
         *(
             f"curl -fL --retry 3 -o /opt/model/{name} {MODEL}/{name} && echo '{sha256}  /opt/model/{name}' | sha256sum -c -"
             for name, sha256 in MODEL_SHA256.items()
+        )
+    )
+    .run_commands(
+        *(
+            f"curl -fL --retry 3 -o /opt/smol/{name} {CHAT}/{name} && echo '{sha256}  /opt/smol/{name}' | sha256sum -c -"
+            for name, sha256 in CHAT_SHA256.items()
         )
     )
     .add_local_dir(

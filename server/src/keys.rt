@@ -1,0 +1,28 @@
+//! Reads the operator's list of keys, once at the start.
+
+#![dialect(Rust)]
+
+use crate::Key;
+
+/// Each line has a user's number, a space and a key. `None` if a line is wrong, a key is there twice, or
+/// a key is shorter than 16 characters.
+pub fn read_keys(file: &str) -> Option<Vec<Key>> {
+    let mut keys: Vec<Key> = Vec::new();
+    for line in file.lines() {
+        if line.is_empty() || line.starts_with("#") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split(' ').collect();
+        if parts.len() != 2 || parts[1].len() < 16 || !parts[1].bytes().all(|it| it > 32 && it < 127) {
+            return None;
+        }
+        let secret = parts[1].as_bytes().to_vec();
+        for key in &keys {
+            if key.secret == secret {
+                return None;
+            }
+        }
+        keys.push(Key { secret, user: parts[0].parse::<u64>().ok()? });
+    }
+    if keys.is_empty() { None } else { Some(keys) }
+}

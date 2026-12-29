@@ -5,8 +5,12 @@
 #![targets("x86_64-linux")]
 
 // The crate's root is plain Rattle, so that the crate can't do IO.
+mod chat;
+mod json;
+mod letters;
 mod llama;
 mod words;
 
+pub use chat::*;
 pub use llama::*;
 pub use words::*;

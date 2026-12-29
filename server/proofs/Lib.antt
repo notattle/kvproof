@@ -1,0 +1,203 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Lemmas
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.server.crate.needs use
+    admit-index-requires-goal, admit-returns-clause-right_user-goal, head_end-find-preserved-goal,
+    impl-Server-M-respond-returns-clause-right_answer-goal, is_blank-returns-goal, speak-speak-preserved-goal,
+    user_of-find-preserved-goal, user_of-returns-then-eq-clause-exact-goal
+from Rattle.server.crate.proofs.Lemmas use
+    at_dropped, head_here, head_next, inside, same_is, speaks_next, user_here, writes_next
+from Rattle.server.specs use
+    IsPlace, IsStart, IsText, Reads, Speaks, Writes, head, held, kept, same, starts_blank, user_of
+from Rattle.engine.specs use Wrote
+from RattleGenerated.Prelude use Some, [], drop, false, inl, inr, length, refl, take, true, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use lengths, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Rattle's own tactic answers every goal but the ones below.
+pub ruleset default_tactic = (with_elements, append-nil, take_of_length-le, head_here)
+
+pub is_blank-returns {𝓁} : is_blank-returns-goal {𝓁}
+is_blank-returns known less =
+    let list = known.args.request.now in
+    let at = known.args.at in
+    grind (with_elements, at_dropped list at 0, at_dropped list at 1, at_dropped list at 2, at_dropped list at 3)
+
+pub head_end-find-preserved {𝓁} : head_end-find-preserved-goal {𝓁}
+head_end-find-preserved known =
+    let old = known.find.invariant in
+    let list = known.args.request.now in
+    let less : known.find.at < length list = grind_qf in
+    let no : starts_blank (drop known.find.at list) ≡ false =
+      sym (known.is_blank.ensures.value less) ∙ known.if-is_blank.is in
+    let next = head_next list known.find.at less no in
+    (grind_qf, grind (old.1, next))
+
+pub user_of-returns-then-eq-clause-exact {𝓁} : user_of-returns-then-eq-clause-exact-goal {𝓁}
+user_of-returns-then-eq-clause-exact known =
+    let key = known.element-keys.value in
+    let is : same key.secret known.args.secret.now ≡ true = grind (with_elements, same_is) in
+    sym (known.find.invariant ∙ user_here known.args.keys.now known.find.at known.args.secret.now true known.element-keys.is is)
+
+pub user_of-find-preserved {𝓁} : user_of-find-preserved-goal {𝓁}
+user_of-find-preserved known =
+    let key = known.element-keys.value in
+    let is : same key.secret known.args.secret.now ≡ false = grind (with_elements, same_is) in
+    known.find.invariant
+    ∙ user_here known.args.keys.now known.find.at known.args.secret.now false known.element-keys.is is
+    ∙ ap (λ i. user_of (drop i known.args.keys.now) known.args.secret.now) (sym known.at.is)
+
+pub admit-index-requires {𝓁} : admit-index-requires-goal {𝓁}
+admit-index-requires generics known =
+    let place = known.key_place-from.ensures.value known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some.is in
+    let less = inside known.index-head.result.now known.in-Some.field-0.1 place.3 in
+    grind (with_elements, place.1, less)
+
+pub admit-returns-clause-right_user {𝓁} : admit-returns-clause-right_user-goal {𝓁}
+admit-returns-clause-right_user generics known user ask is =
+    elim known.match-read.branch [
+      | inl way ↦
+        let start = known.in-Some.field-0.0 in
+        let end = known.in-Some.field-0.1 in
+        let place = known.key_place-from.ensures.value start end known.in-Some.is in
+        let all : known.index-head.result.now ≡ head known.args.request.now =
+          grind (with_elements, known.head_end-end.ensures.first) in
+        let secret : known.index.result.now ≡ drop start (take end known.index-head.result.now) =
+          known.index.ensures.value in
+        let who : user ≡ known.in-Some-user_of.field-0 = grind_qf in
+        (known.index.result.now,
+          (start, end, subst (λ it. IsPlace it start end) all place,
+            secret ∙ ap (λ it. drop start (take end it)) all),
+          sym known.user_of-user.ensures.exact ∙ known.in-Some-user_of.is ∙ ap Some (sym who))
+      | inr way ↦ absurd grind_qf
+    ]
+
+pub speak-speak-preserved {𝓁} : speak-speak-preserved-goal {𝓁}
+speak-speak-preserved generics known =
+    let old = known.speak.invariant in
+    let first = known.args.engine.old in
+    let now = known.speak.engine in
+    let new = known.borrow-one_more.new in
+    let token = known.in-Some.field-0 in
+    let network = old.4 in
+    let step = generics.M-Network.stepped first.network in
+    let chosen = generics.M-Network.chosen first.network known.args.choice in
+    let spoken = generics.M-Voice.spoken first.network in
+    let showed = generics.F-Format.showed known.args.format.now known.args.is_stream in
+    let wrote : Wrote step chosen now.work (Some token) new.work =
+      subst (λ it. Wrote step chosen now.work it new.work) known.in-Some.is
+        (subst
+          (λ it. Wrote (generics.M-Network.stepped it) (generics.M-Network.chosen it known.args.choice) now.work
+            known.one_more.result new.work)
+          network known.one_more.ensures.wrote) in
+    let says : spoken token known.speak-bytes.result =
+      subst (λ it. generics.M-Voice.spoken it token known.speak-bytes.result)
+        (known.network.ensures.value ∙ known.one_more.ensures.network ∙ network) known.speak-bytes.ensures.value in
+    let one : known.deref.result.now ≡ known.speak.said = grind with_elements in
+    let two : known.deref-in-Some.result.now ≡ known.speak-bytes.result = grind with_elements in
+    let three : known.deref-in-Some-2.result.now ≡ known.show-shown.result = grind with_elements in
+    let shows : showed known.speak.said known.speak-bytes.result known.show-shown.result =
+      subst (λ it. showed it known.speak-bytes.result known.show-shown.result) one
+        (subst (λ it. showed known.deref.result.now it known.show-shown.result) two known.show-shown.ensures.value) in
+    let said : known.borrow-extend_from_slice.new ≡ known.speak.said ++ known.speak-bytes.result = grind with_elements in
+    let sent = old.2 in
+    let speaks =
+      speaks_next spoken showed [] known.speak.tokens known.speak.said sent.0 token known.speak-bytes.result
+        known.show-shown.result sent.1 says shows in
+    (subst (λ text. Writes step chosen first.work text new.work) (sym known.push.ensures.value)
+      (writes_next step chosen first.work known.speak.tokens now.work token new.work old.0 wrote.0 wrote.1),
+      grind (lengths, known.push.ensures.value),
+      (sent.0 ++ known.show-shown.result,
+        subst (λ it. Speaks spoken showed [] it known.borrow-extend_from_slice.new (sent.0 ++ known.show-shown.result))
+          (sym known.push.ensures.value)
+          (subst
+            (λ it. Speaks spoken showed [] (known.speak.tokens ++ [ token ]) it (sent.0 ++ known.show-shown.result))
+            (sym said) speaks),
+        known.send.ensures.value
+        ∙ ap (λ it. generics.S-Sink.sent known.speak.out ++ it) three
+        ∙ ap (λ it. it ++ known.show-shown.result) sent.2
+        ∙ append_assoc (generics.S-Sink.sent known.args.out.old) sent.0 known.show-shown.result),
+      known.one_more.ensures.cache ∙ old.3,
+      known.one_more.ensures.network ∙ network)
+
+pub impl-Server-M-respond-returns-clause-right_answer {𝓁} : impl-Server-M-respond-returns-clause-right_answer-goal {𝓁}
+impl-Server-M-respond-returns-clause-right_answer generics known done is =
+    let old = known.args.self.old in
+    let network = old.engine.network in
+    let step = generics.M-Network.stepped network in
+    let user = known.in-Yes.field-0 in
+    let ask = known.in-Yes.field-1 in
+    let prompt = known.prompt-prompt.result in
+    let begun = known.begin-begun.result in
+    let context = known.borrow-begin.new.work in
+    let tokens = known.speak-speech.result.tokens in
+    let said = known.speak-speech.result.said in
+    let limit = known.match-limit.limit in
+    let who : user ≡ done.user = grind_qf in
+    let reused : begun.reused ≡ done.reused = grind_qf in
+    let stored : begun.stored ≡ done.stored = grind_qf in
+    let begins = known.begin-begun.ensures.right_context in
+    let whole : known.deref-3.result.now ≡ prompt = grind with_elements in
+    let messages : known.deref-2.result.now ≡ ask.messages = grind with_elements in
+    let prompted : generics.M-Voice.prompted network ask.messages prompt =
+      subst (λ it. generics.M-Voice.prompted it ask.messages prompt) known.network.ensures.value
+        (subst (λ it. generics.M-Voice.prompted known.network.result.now it prompt) messages
+          known.prompt-prompt.ensures.value) in
+    let fits : length prompt + limit ≤ old.longest =
+      elim known.if-len-longest.branch [ inl way ↦ grind_qf | inr way ↦ absurd grind_qf ] in
+    let from = begins.0 in
+    let start : (done.reused ≡ 0) × (from ≡ []) ⊎ IsStart done.user prompt (held old.engine.cache) done.reused from =
+      subst (λ it. (it ≡ 0) × (from ≡ []) ⊎ IsStart done.user prompt (held old.engine.cache) it from) reused
+        (subst (λ it. (begun.reused ≡ 0) × (from ≡ []) ⊎ IsStart it prompt (held old.engine.cache) begun.reused from) who
+          (subst (λ it. (begun.reused ≡ 0) × (from ≡ []) ⊎ IsStart user it (held old.engine.cache) begun.reused from) whole
+            begins.1)) in
+    let reads : Reads step from (drop done.reused prompt) context =
+      subst (λ it. Reads step from (drop it prompt) context) reused
+        (subst (λ it. Reads step from (drop begun.reused it) context) whole begins.2) in
+    let same_network = known.begin-begun.ensures.network in
+    let text : IsText step (generics.M-Network.chosen network ask.choice) context limit tokens =
+      subst (λ it. IsText (generics.M-Network.stepped it) (generics.M-Network.chosen it ask.choice) context limit tokens)
+        same_network known.speak-speech.ensures.text in
+    let saved : held known.args.self.new.engine.cache ≡ kept done.user prompt context (held old.engine.cache) done.stored =
+      ap (λ (it : _). held it.engine.cache) known.end-self
+      ∙ ap held known.speak-speech.ensures.cache
+      ∙ begins.3
+      ∙ ap (λ it. kept user it context (held old.engine.cache) begun.stored) whole
+      ∙ ap (λ it. kept it prompt context (held old.engine.cache) begun.stored) who
+      ∙ ap (λ it. kept done.user prompt context (held old.engine.cache) it) stored in
+    let spoke = known.speak-speech.ensures.sent in
+    let showed = generics.F-Format.showed known.args.format.now ask.is_stream in
+    let speaks : Speaks (generics.M-Voice.spoken network) showed [] tokens said spoke.0 =
+      subst (λ it. Speaks (generics.M-Voice.spoken it) showed [] tokens said spoke.0) same_network spoke.1 in
+    let closed = generics.F-Format.closed known.args.format.now ask.is_stream in
+    let whole_said : known.deref-5.result.now ≡ said = grind with_elements in
+    let is_over = known.speak-speech.result.is_over in
+    let closing : closed said is_over (length prompt) done.reused (length tokens) known.close-end.result =
+      subst (λ it. closed it is_over (length prompt) done.reused (length tokens) known.close-end.result)
+        whole_said
+        (subst (λ it. closed known.deref-5.result.now is_over it done.reused (length tokens) known.close-end.result)
+          known.len-2.ensures.value
+          (subst (λ it. closed known.deref-5.result.now is_over known.len-2.result it (length tokens) known.close-end.result)
+            reused
+            (subst
+              (λ it. closed known.deref-5.result.now is_over known.len-2.result begun.reused it known.close-end.result)
+              known.len-3.ensures.value known.close-end.ensures.value))) in
+    let open_ : known.deref-4.result.now ≡ known.open.result = grind with_elements in
+    let end_ : known.deref-6.result.now ≡ known.close-end.result = grind with_elements in
+    let out = generics.S-Sink.sent known.args.out.old in
+    let sent : generics.S-Sink.sent known.args.out.new
+        ≡ out ++ (known.open.result ++ spoke.0 ++ known.close-end.result) =
+      known.send-3.ensures.value
+      ∙ ap (λ it. generics.S-Sink.sent known.borrow-speak-2.new ++ it) end_
+      ∙ ap (λ it. it ++ known.close-end.result) (spoke.2 ∙ ap (λ it. it ++ spoke.0) (known.send-2.ensures.value ∙ ap (λ it. out ++ it) open_))
+      ∙ ap (λ it. it ++ known.close-end.result) (append_assoc out known.open.result spoke.0)
+      ∙ append_assoc out (known.open.result ++ spoke.0) known.close-end.result in
+    (ask, prompt, from, context, tokens, limit, known.admit.ensures.asked user ask known.in-Yes.is, prompted, fits, start,
+      reads, text, saved,
+      (known.open.result ++ spoke.0 ++ known.close-end.result,
+        (known.open.result, said, spoke.0, known.close-end.result, is_over, known.open.ensures.value, speaks, closing, refl),
+        sent))

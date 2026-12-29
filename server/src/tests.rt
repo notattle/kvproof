@@ -1,0 +1,352 @@
+//! Ordinary tests, with a small network whose tokens are the bytes of the text.
+
+#![dialect(Rust)]
+
+use crate::{Ask, Format, Json, Message, Outcome, Plain, Server, Voice, is_enough, read_keys};
+use engine::{Choice, Engine, Network};
+
+const KEYS: &str = "# number and key\n1 ana-ana-ana-ana-ana\n2 ben-ben-ben-ben-ben\n0 zoe-zoe-zoe-zoe-zoe\n";
+const ANA: &str = "ana-ana-ana-ana-ana";
+const BEN: &str = "ben-ben-ben-ben-ben";
+const LONGEST: usize = 200;
+
+/// Its context is all bytes that it read. It writes letters that depend on all of them.
+struct Toy;
+
+impl Network for Toy {
+    ghost stepped = { λ _ _ _ _. ⊤ };
+    ghost chosen = { λ _ _ _ _. ⊤ };
+
+    fn step(&self, context: &mut Vec<u8>, token: u32) {
+        context.push(token as u8);
+    }
+
+    fn next(&self, context: &[u8], choice: Choice) -> Option<u32> {
+        let mut sum = choice.seed as u32 % 1000;
+        for &byte in context {
+            sum = (sum * 31 + byte as u32 + 1) % 10007;
+        }
+        // Some of its tokens are the parts of the two-byte letter é, and others have to be escaped.
+        match sum % 31 {
+            0 => None,
+            1 => Some(34),
+            2 => Some(10),
+            3 => Some(0xC3),
+            4 => Some(0xA9),
+            _ => Some(97 + sum % 26),
+        }
+    }
+}
+
+impl Voice for Toy {
+    ghost prompted = { λ _ _ _. ⊤ };
+    ghost spoken = { λ _ _ _. ⊤ };
+
+    fn prompt(&self, messages: &[Message]) -> Vec<u32> {
+        let mut tokens = Vec::new();
+        for message in messages {
+            tokens.push(1);
+            for &byte in &message.text {
+                tokens.push(byte as u32);
+            }
+        }
+        tokens
+    }
+
+    fn speak(&self, token: u32) -> Vec<u8> {
+        vec![token as u8]
+    }
+}
+
+fn server() -> Server<Toy> {
+    Server::new(Engine::new(Toy, 8, 400), read_keys(KEYS).unwrap(), LONGEST)
+}
+
+fn post(key: &str, body: &str) -> Vec<u8> {
+    format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+fn chat(text: &str, more: &str) -> String {
+    format!("{{\"messages\":[{{\"role\":\"user\",\"content\":\"{text}\"}}],\"max_tokens\":12{more}}}")
+}
+
+#[unconfined]
+fn send(server: &mut Server<Toy>, request: &[u8]) -> (Outcome, String) {
+    let mut out = Vec::new();
+    let outcome = server.respond(&Json, request, &mut out);
+    (outcome, String::from_utf8(out).unwrap())
+}
+
+/// Sends a request that has to be answered: the user, the reused tokens and the response.
+#[unconfined]
+fn ask(server: &mut Server<Toy>, request: &[u8]) -> (u64, usize, String) {
+    match send(server, request) {
+        (Outcome::Done(done), text) => (done.user, done.reused, text),
+        (Outcome::Replied(_), text) => panic!("refused: {text}"),
+    }
+}
+
+/// Sends a request that has to be refused with this status, and shows that nothing changed.
+#[unconfined]
+fn refused(request: &[u8], status: &str) {
+    let mut server = server();
+    ask(&mut server, &post(ANA, &chat("hello", "")));
+    let (outcome, text) = send(&mut server, request);
+    assert!(matches!(outcome, Outcome::Replied(_)), "it was answered: {text}");
+    assert!(text.starts_with(&format!("HTTP/1.1 {status}")), "another status: {text}");
+    let (_, reused, _) = ask(&mut server, &post(ANA, &chat("hello", "")));
+    assert!(reused == 6);
+    let (_, reused, _) = ask(&mut server, &post("zoe-zoe-zoe-zoe-zoe", &chat("hello", "")));
+    assert!(reused == 0);
+}
+
+#[test]
+#[unconfined]
+fn each_key_gives_its_own_user() {
+    let mut server = server();
+    assert!(ask(&mut server, &post(ANA, &chat("a", ""))).0 == 1);
+    assert!(ask(&mut server, &post(BEN, &chat("a", ""))).0 == 2);
+    assert!(ask(&mut server, &post(ANA, &chat("a", ""))).0 == 1);
+    let request = String::from_utf8(post(BEN, &chat("a", ""))).unwrap().replace("Authorization: Bearer", "AUTHORIZATION: bearer");
+    assert!(ask(&mut server, request.as_bytes()).0 == 2);
+}
+
+#[test]
+#[unconfined]
+fn a_user_reuses_only_their_own_context() {
+    let mut server = server();
+    assert!(ask(&mut server, &post(ANA, &chat("the secret", ""))).1 == 0);
+    assert!(ask(&mut server, &post(ANA, &chat("the secret is", ""))).1 == 11);
+    assert!(ask(&mut server, &post(BEN, &chat("the secret is", ""))).1 == 0);
+}
+
+#[test]
+#[unconfined]
+fn a_wrong_key_is_refused() {
+    let body = chat("hello", "");
+    for key in ["", "ana-ana-ana-ana-an", "ana-ana-ana-ana-anaa", "ana-ana-ana-ana-anb", "ANA-ANA-ANA-ANA-ANA", " ana-ana-ana-ana-ana"] {
+        refused(&post(key, &body), "401");
+    }
+    let good = String::from_utf8(post(ANA, &body)).unwrap();
+    refused(good.replace("Authorization: Bearer ana-ana-ana-ana-ana\r\n", "").as_bytes(), "401");
+    refused(good.replace("Bearer", "Basic").as_bytes(), "401");
+    refused(good.replace("Host: x", "Authorization: Bearer ben-ben-ben-ben-ben").as_bytes(), "401");
+}
+
+#[test]
+#[unconfined]
+fn a_key_in_the_body_does_not_count() {
+    let body = "\r\nAuthorization: Bearer ana-ana-ana-ana-ana\r\n";
+    refused(format!("POST /v1/chat/completions HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes(), "401");
+}
+
+#[test]
+#[unconfined]
+fn a_wrong_body_is_refused() {
+    for more in [
+        ",\"tools\":[]",
+        ",\"n\":2",
+        ",\"temperature\":-1",
+        ",\"temperature\":2.5",
+        ",\"temperature\":1e3",
+        ",\"top_p\":0",
+        ",\"seed\":99999999999999999999",
+        ",\"stream\":1",
+        ",\"seed\":1,\"seed\":2",
+        ",\"model\":\"another\"",
+        ",",
+    ] {
+        refused(&post(ANA, &chat("hello", more)), "400");
+    }
+    for body in [
+        "",
+        "{}",
+        "[]",
+        "{\"messages\":[]}",
+        "{\"messages\":[{\"role\":\"user\"}]}",
+        "{\"messages\":[{\"role\":\"boss\",\"content\":\"a\"}]}",
+        "{\"messages\":[{\"role\":\"user\",\"content\":\"\\ud800\"}]}",
+        "{\"messages\":[{\"role\":\"user\",\"content\":\"a\"}]} x",
+        "{\"messages\":[{\"role\":\"user\",\"content\":\"a\"}],\"max_tokens\":0}",
+    ] {
+        refused(&post(ANA, body), "400");
+    }
+}
+
+#[test]
+#[unconfined]
+fn a_request_with_an_unclear_size_is_refused() {
+    let good = String::from_utf8(post(ANA, &chat("hello", ""))).unwrap();
+    refused(good.replace("Host: x", "Content-Length: 5").as_bytes(), "400");
+    refused(good.replace("Host: x", "Transfer-Encoding: chunked").as_bytes(), "400");
+    refused(format!("{good}more").as_bytes(), "400");
+    refused(&good.as_bytes()[..good.len() - 1], "400");
+    refused(b"GET /other HTTP/1.1\r\n\r\n", "404");
+}
+
+#[test]
+#[unconfined]
+fn a_large_request_is_refused() {
+    let text = "a".repeat(70000);
+    refused(&post(ANA, &chat(&text, "")), "413");
+}
+
+#[test]
+#[unconfined]
+fn a_long_prompt_is_refused() {
+    let mut server = server();
+    // With its first token and 12 new ones, this just fits.
+    ask(&mut server, &post(ANA, &chat(&"a".repeat(LONGEST - 13), "")));
+    refused(&post(ANA, &chat(&"a".repeat(LONGEST - 12), "")), "400");
+    refused(&post(ANA, &chat(&"a".repeat(LONGEST + 50), "")), "400");
+}
+
+#[test]
+#[unconfined]
+fn a_response_depends_only_on_its_request() {
+    let requests = [post(ANA, &chat("one", "")), post(ANA, &chat("two", ",\"seed\":7")), post(ANA, &chat("three", ",\"stream\":true"))];
+    let mut used = server();
+    for request in &requests {
+        ask(&mut used, &post(BEN, &chat("something before", ",\"seed\":3")));
+        assert!(ask(&mut used, request).2 == ask(&mut server(), request).2);
+    }
+    let health = b"GET /health HTTP/1.1\r\n\r\n";
+    assert!(send(&mut used, health).1 == send(&mut server(), health).1);
+}
+
+/// The texts between `"content":"` and the next quote that isn't escaped.
+fn contents(response: &str) -> String {
+    let mut all = String::new();
+    let parts: Vec<&str> = response.split("\"content\":\"").collect();
+    for part in &parts[1..] {
+        let mut is_escaped = false;
+        for character in part.chars() {
+            if character == '"' && !is_escaped {
+                break;
+            }
+            is_escaped = character == '\\' && !is_escaped;
+            all.push(character);
+        }
+    }
+    all
+}
+
+#[test]
+#[unconfined]
+fn a_stream_has_the_same_text() {
+    for seed in 0..40 {
+        let whole = ask(&mut server(), &post(ANA, &chat("tell me", &format!(",\"seed\":{seed}")))).2;
+        let stream = ask(&mut server(), &post(ANA, &chat("tell me", &format!(",\"seed\":{seed},\"stream\":true")))).2;
+        assert!(contents(&whole) == contents(&stream), "{whole}\n{stream}");
+        assert!(stream.ends_with("data: [DONE]\n\n"));
+    }
+}
+
+#[test]
+#[unconfined]
+fn the_body_is_read_right() {
+    let body = r#" { "messages" : [ {"content":"a\"\\\/\n\u00e9\ud83d\ude00é","role":"system"}, {"role":"assistant","content":""} ],
+        "temperature": 0.25, "top_p": 0.90000001, "seed": 18446744073709551615, "stream": true, "user": "x",
+        "model": "smollm2-135m-instruct" } "#;
+    let Some(Ask { messages, limit, choice, is_stream }) = Json.read(body.as_bytes()) else {
+        panic!("not read");
+    };
+    assert!(messages.len() == 2 && messages[0].text == "a\"\\/\né😀é".as_bytes().to_vec() && messages[1].text.is_empty());
+    assert!(limit.is_none() && is_stream && choice.seed == u64::MAX);
+    assert!(choice.temperature == 250 && choice.top_p == 900);
+}
+
+#[test]
+#[unconfined]
+fn a_wrong_key_file_is_refused() {
+    for file in ["", "1\n", "1 short\n", "x ana-ana-ana-ana-ana\n", "1 ana-ana-ana-ana-ana\n2 ana-ana-ana-ana-ana\n"] {
+        assert!(read_keys(file).is_none());
+    }
+}
+
+/// 120,000 requests: valid ones with random damage, and random bytes.
+#[test]
+#[unconfined]
+fn damaged_requests_do_no_harm() {
+    let mut random: u64 = 4;
+    let mut next = |below: usize| -> usize {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random % below as u64) as usize
+    };
+    let good = [
+        post(ANA, &chat("hello \\u00e9\\n", ",\"seed\":5,\"temperature\":0.5")),
+        post(BEN, &chat("x", ",\"stream\":true,\"top_p\":0.5")),
+        b"GET /health HTTP/1.1\r\n\r\n".to_vec(),
+    ];
+    let pieces: [&[u8]; 8] = [b"\r\n\r\n", b"\r\n", b"\"", b"\\u", b"{", b"Content-Length: ", b"Authorization: Bearer ", b"\xff"];
+    let mut server = server();
+    let (mut answered, mut plain) = (0, 0);
+    for round in 0..120_000 {
+        let mut request = good[round % 3].clone();
+        if round % 10 == 9 {
+            request.clear();
+            for _ in 0..next(300) {
+                request.push(next(256) as u8);
+            }
+        } else {
+            for _ in 0..next(4) {
+                let at = next(request.len());
+                match next(5) {
+                    0 => request[at] = next(256) as u8,
+                    1 => request.truncate(at + 1),
+                    2 => {
+                        request.remove(at);
+                    }
+                    3 => request.insert(at, next(256) as u8),
+                    _ => {
+                        let mut new = request[..at].to_vec();
+                        new.extend_from_slice(pieces[next(8)]);
+                        new.extend_from_slice(&request[at..]);
+                        request = new;
+                    }
+                }
+                if request.is_empty() {
+                    break;
+                }
+            }
+        }
+        is_enough(&request);
+        let mut out = Vec::new();
+        match server.respond(&Json, &request, &mut out) {
+            Outcome::Done(done) => {
+                assert!(done.user == 1 || done.user == 2);
+                answered += 1;
+            }
+            Outcome::Replied(_) => plain += 1,
+        }
+        assert!(out.starts_with(b"HTTP/1.1 "));
+    }
+    assert!(answered > 10_000 && plain > 10_000, "{answered} {plain}");
+}
+
+#[test]
+#[unconfined]
+fn nobody_gets_a_public_context() {
+    let mut server = server();
+    for text in ["a", "ab", "abc"] {
+        ask(&mut server, &post(ANA, &chat(text, "")));
+        ask(&mut server, &post(ANA, &chat(text, ",\"user\":\"operator\"")));
+        assert!(ask(&mut server, &post(BEN, &chat(text, ""))).1 <= text.len());
+    }
+    assert!(ask(&mut server, &post("zoe-zoe-zoe-zoe-zoe", &chat("abc", ""))).1 == 0);
+}
+
+#[test]
+#[unconfined]
+fn the_plain_pages_need_no_key() {
+    let mut server = server();
+    assert!(send(&mut server, b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n").1.ends_with("{\"status\":\"ok\"}\n"));
+    assert!(send(&mut server, b"GET /v1/models HTTP/1.1\r\n\r\n").1.contains("smollm2-135m-instruct"));
+    assert!(String::from_utf8(Json.plain(Plain::BadKey)).unwrap().contains("401"));
+}

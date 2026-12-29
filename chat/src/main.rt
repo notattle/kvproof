@@ -1,0 +1,10 @@
+//! A chat in the terminal: `chat MODEL_FOLDER [SEED]`. Each line of the input is a message.
+
+#![targets("x86_64-linux")]
+
+mod talk;
+
+#[unconfined]
+fn main() {
+    talk::run();
+}

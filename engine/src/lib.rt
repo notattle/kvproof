@@ -9,10 +9,25 @@ mod llama;
 #[cfg(test)]
 mod tests;
 
+ghost { from Rattle.engine.types use Choice };
 ghost { from Rattle.kvproof.specs use visible, without };
 ghost { from Rattle.kvproof.types use Public, User };
 
 use kvproof::{Cache, Inserted};
+
+/// How a request wants its tokens chosen.
+#[derive(Clone, Copy)]
+pub struct Choice {
+    /// In thousandths. With 0, the network takes the likeliest token.
+    pub temperature: u32,
+    /// In thousandths. The network chooses among the likeliest tokens whose chances add up to this.
+    pub top_p: u32,
+    /// All that is random in an answer comes from this number.
+    pub seed: u64,
+}
+
+/// The likeliest token each time.
+pub const LIKELIEST: Choice = Choice { temperature: 0, top_p: 1000, seed: 0 };
 
 /// A language model that keeps all that it remembers in a list of bytes, its context.
 ///
@@ -22,16 +37,25 @@ pub trait Network {
     /// Which context it can make from a context and one more token.
     ghost stepped: { Self → specs.Step };
 
-    /// What it can choose to come after a context: a token, or the end of the text.
-    ghost chosen: { Self → List ℕ → Option ℕ → Type 0 };
+    /// What it can choose to come after a context, for these wishes: a token, or the end of the text.
+    ghost chosen: { Self → Choice → List ℕ → Option ℕ → Type 0 };
 
     /// Reads one more token.
     fn step(&self, context: &mut Vec<u8>, token: u32)
         ensures { stepped self.now context.old token context.new };
 
     /// Chooses the next token, or `None` to end the text.
-    fn next(&self, context: &[u8]) -> Option<u32>
-        ensures { chosen self.now context.now result };
+    fn next(&self, context: &[u8], choice: Choice) -> Option<u32>
+        ensures { chosen self.now choice context.now result };
+}
+
+/// What `begin` did.
+#[derive(Drop)]
+pub struct Begun {
+    /// How many of the prompt's tokens came from the cache. The network read the others.
+    pub reused: usize,
+    /// Whether the prompt's context is a new entry of the cache.
+    pub stored: bool,
 }
 
 /// What a request gets.
@@ -99,15 +123,30 @@ fn read<M: Network>(network: &M, work: &mut Vec<u8>, tokens: &[u32])
     }
 }
 
-/// Has the network write up to `limit` tokens.
-fn write<M: Network>(network: &M, work: &mut Vec<u8>, limit: usize) -> Vec<u32>
+/// Has the network write one token, or end the text.
+fn write_one<M: Network>(network: &M, work: &mut Vec<u8>, choice: Choice) -> Option<u32>
     ensures {
-        specs.IsText (M-Network.stepped network.now) (M-Network.chosen network.now) work.old limit result
+        specs.Wrote (M-Network.stepped network.now) (M-Network.chosen network.now choice) work.old result work.new
+    }
+{
+    match network.next(work, choice) {
+        Some(token) => {
+            network.step(work, token);
+            Some(token)
+        }
+        None => None,
+    }
+}
+
+/// Has the network write up to `limit` tokens.
+fn write<M: Network>(network: &M, work: &mut Vec<u8>, limit: usize, choice: Choice) -> Vec<u32>
+    ensures {
+        specs.IsText (M-Network.stepped network.now) (M-Network.chosen network.now choice) work.old limit result
     }
 {
     let mut text = Vec::new();
     'write: while text.len() < limit {
-        match network.next(work) {
+        match network.next(work, choice) {
             Some(token) => {
                 network.step(work, token);
                 text.push(token);
@@ -143,23 +182,79 @@ impl<M: Network + Drop> Engine<M> {
         Engine { network, cache: Cache::new(blocks, block_size), work: Vec::new() }
     }
 
-    /// Answers a prompt of `user` with up to `limit` tokens.
+    pub fn network(&self) -> &M
+        ensures { result.now ≡ self.now.network }
+    {
+        &self.network
+    }
+
+    /// Reads a prompt of `user` into the working memory. `one_more` then writes the answer.
     ///
     /// - `right_context`: the network starts from an empty context, or from exactly the data of an entry
     ///   that is public or belongs to `user` and whose tokens start this prompt. From there it reads
-    ///   the rest of the prompt and writes the text. Only the prompt's context is saved, for `user`.
+    ///   the rest of the prompt. Only the prompt's context is saved, for `user`.
     /// - `no_influence`: how much it reuses is a function of the prompt and of the entries that `user` may read.
-    /// - `as_uncached`: if each entry is what the network makes of its tokens, then the text is one that
-    ///   the network can write with no cache.
+    /// - `as_uncached`: if each entry is what the network makes of its tokens, then the context is one
+    ///   that the network can make with no cache.
     /// - `stays_made`: and then that also holds for each entry afterwards.
     /// - `network`: the network doesn't change.
-    pub fn answer(&mut self, user: u64, prompt: &[u32], limit: usize) -> Answer
+    pub fn begin(&mut self, user: u64, prompt: &[u32]) -> Begun
+        ensures right_context {
+            (from : List ℕ)
+            × ((result.reused ≡ 0) × (from ≡ [])
+              ⊎ specs.IsStart user prompt.now (specs.held self.old.cache) result.reused from)
+            × specs.Reads (M-Network.stepped self.old.network) from (drop result.reused prompt.now) self.new.work
+            × (specs.held self.new.cache
+              ≡ specs.kept user prompt.now self.new.work (specs.held self.old.cache) result.stored)
+        }
+        ensures no_influence {
+            result.reused
+            ≡ (specs.longest prompt.now (length prompt.now) (visible user (specs.held self.old.cache))).0
+        }
+        ensures as_uncached {
+            specs.Made (M-Network.stepped self.old.network) (specs.held self.old.cache)
+            → specs.Reads (M-Network.stepped self.old.network) [] prompt.now self.new.work
+        }
+        ensures stays_made {
+            specs.Made (M-Network.stepped self.old.network) (specs.held self.old.cache)
+            → specs.Made (M-Network.stepped self.new.network) (specs.held self.new.cache)
+        }
+        ensures network { self.new.network ≡ self.old.network }
+    {
+        let reused = start(&self.cache, user, prompt, &mut self.work);
+        read(&self.network, &mut self.work, &prompt[reused..]);
+        let stored = reused < prompt.len() && keep(&mut self.cache, user, prompt, &self.work);
+        Begun { reused, stored }
+    }
+
+    /// Writes the next token of the answer, or ends it.
+    ///
+    /// - `wrote`: the network chose it from the working memory, and then read it.
+    /// - `cache` and `network`: these don't change.
+    pub fn one_more(&mut self, choice: Choice) -> Option<u32>
+        ensures wrote {
+            specs.Wrote (M-Network.stepped self.old.network) (M-Network.chosen self.old.network choice) self.old.work
+              result self.new.work
+        }
+        ensures cache { self.new.cache ≡ self.old.cache }
+        ensures network { self.new.network ≡ self.old.network }
+    {
+        write_one(&self.network, &mut self.work, choice)
+    }
+
+    /// Answers a prompt of `user` with up to `limit` tokens. Its promises are those of `begin`, and:
+    ///
+    /// - `right_context`: the network writes the text from the prompt's context.
+    /// - `as_uncached`: if each entry is what the network makes of its tokens, then the text is one that
+    ///   the network can write with no cache.
+    pub fn answer(&mut self, user: u64, prompt: &[u32], limit: usize, choice: Choice) -> Answer
         ensures right_context {
             (from context : List ℕ)
             × ((result.reused ≡ 0) × (from ≡ [])
               ⊎ specs.IsStart user prompt.now (specs.held self.old.cache) result.reused from)
             × specs.Reads (M-Network.stepped self.old.network) from (drop result.reused prompt.now) context
-            × specs.IsText (M-Network.stepped self.old.network) (M-Network.chosen self.old.network) context limit result.text
+            × specs.IsText (M-Network.stepped self.old.network) (M-Network.chosen self.old.network choice) context limit
+                result.text
             × (specs.held self.new.cache
               ≡ specs.kept user prompt.now context (specs.held self.old.cache) result.stored)
         }
@@ -171,7 +266,7 @@ impl<M: Network + Drop> Engine<M> {
             specs.Made (M-Network.stepped self.old.network) (specs.held self.old.cache)
             → (context : List ℕ)
               × specs.Reads (M-Network.stepped self.old.network) [] prompt.now context
-              × specs.IsText (M-Network.stepped self.old.network) (M-Network.chosen self.old.network) context limit
+              × specs.IsText (M-Network.stepped self.old.network) (M-Network.chosen self.old.network choice) context limit
                   result.text
         }
         ensures stays_made {
@@ -180,11 +275,9 @@ impl<M: Network + Drop> Engine<M> {
         }
         ensures network { self.new.network ≡ self.old.network }
     {
-        let reused = start(&self.cache, user, prompt, &mut self.work);
-        read(&self.network, &mut self.work, &prompt[reused..]);
-        let stored = reused < prompt.len() && keep(&mut self.cache, user, prompt, &self.work);
-        let text = write(&self.network, &mut self.work, limit);
-        Answer { text, reused, stored }
+        let begun = self.begin(user, prompt);
+        let text = write(&self.network, &mut self.work, limit, choice);
+        Answer { text, reused: begun.reused, stored: begun.stored }
     }
 
     /// Saves the context of some tokens for every user. Only the operator may call it, and its tokens

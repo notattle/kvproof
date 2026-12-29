@@ -3,7 +3,7 @@
 #![dialect(Rust)]
 
 use crate::ben_reuses_anas;
-use engine::{Answer, Engine};
+use engine::{Answer, Engine, LIKELIEST};
 use model::{Model, START, Words};
 
 const ANA: u64 = 1;
@@ -84,8 +84,8 @@ pub fn run() {
     let (mut all, mut saved) = (0, 0);
     for (user, end) in ends {
         let prompt = words.encode(&format!("{BASE}{end}"));
-        let one = with.answer(user, &prompt, LIMIT);
-        let other = without.answer(user, &prompt, LIMIT);
+        let one = with.answer(user, &prompt, LIMIT, LIKELIEST);
+        let other = without.answer(user, &prompt, LIMIT, LIKELIEST);
         assert!(other.reused == 0 && !other.stored);
         assert!(one.text == other.text, "the cache changes the text");
         let name = if user == ANA { "Ana" } else { "Ben" };
@@ -100,23 +100,23 @@ pub fn run() {
     let mut engine = cached(model(&args[1]), BLOCKS);
     let secret = words.encode(&format!("{BASE} Ana hid the key under the big tree."));
     let more = words.encode(&format!("{BASE} Ana hid the key under the big tree. Then"));
-    let first = engine.answer(ANA, &secret, LIMIT);
+    let first = engine.answer(ANA, &secret, LIMIT, LIKELIEST);
     say("Ana asks", &words, &secret, &first);
-    let second = engine.answer(BEN, &secret, LIMIT);
+    let second = engine.answer(BEN, &secret, LIMIT, LIKELIEST);
     say("Ben asks the same", &words, &secret, &second);
     assert!(first.reused == 0 && second.reused == 0);
 
     engine.forget(BEN, &secret);
     assert!(engine.save_public(&base));
     println!("Ben deletes his context, and the operator saves the first {} tokens for everybody.", base.len());
-    let third = engine.answer(ANA, &more, LIMIT);
+    let third = engine.answer(ANA, &more, LIMIT, LIKELIEST);
     say("Ana asks more", &words, &more, &third);
     assert!(third.reused == secret.len());
-    let fourth = engine.answer(BEN, &more, LIMIT);
+    let fourth = engine.answer(BEN, &more, LIMIT, LIKELIEST);
     say("Ben asks that too", &words, &more, &fourth);
     assert!(fourth.reused == base.len() && fourth.text == third.text);
     let fifth_prompt = words.encode(&format!("{BASE} Her mom"));
-    let fifth = engine.answer(ANA, &fifth_prompt, LIMIT);
+    let fifth = engine.answer(ANA, &fifth_prompt, LIMIT, LIKELIEST);
     say("Ana asks something else", &words, &fifth_prompt, &fifth);
     assert!(fifth.reused == base.len());
 

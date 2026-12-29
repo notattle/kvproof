@@ -1,18 +1,18 @@
 //! The real model is a network. Its math has no proof, so its relations say nothing.
 
-use crate::Network;
-use model::{Model, START};
+use crate::{Choice, Network};
+use model::Model;
 
 impl Network for Model {
     ghost stepped = { λ _ _ _ _. ⊤ };
-    ghost chosen = { λ _ _ _. ⊤ };
+    ghost chosen = { λ _ _ _ _. ⊤ };
 
     fn step(&self, context: &mut Vec<u8>, token: u32) {
         Model::step(self, context, token);
     }
 
-    fn next(&self, context: &[u8]) -> Option<u32> {
-        let token = Model::next(self, context);
-        if token == START { None } else { Some(token) }
+    fn next(&self, context: &[u8], choice: Choice) -> Option<u32> {
+        let token = self.choose(context, choice.temperature, choice.top_p, choice.seed);
+        if token == self.end() { None } else { Some(token) }
     }
 }

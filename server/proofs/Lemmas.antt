@@ -1,0 +1,97 @@
+mod Lemmas where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.server.specs use Speaks, Step, Writes, head_end, same, starts_blank, user_of
+from Rattle.server.types use Key
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌↔◌
+from native.List use get_elem?, get_or
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+pub drop_next : {A : Type 0} (list : List A) (i : ℕ) {x : A}
+    → get_elem? list i ≡ Some x
+    → drop i list ≡ x ∷ drop (i + 1) list
+drop_next [] _ at = absurd grind_qf
+drop_next (y ∷ list) zero at = grind
+drop_next (y ∷ list) (suc i) at = grind (drop_next list i at)
+
+pub at_dropped : (list : List ℕ) (n i : ℕ) → get_or (drop n list) i 0 ≡ get_or list (n + i) 0
+at_dropped [] n i = grind
+at_dropped (x ∷ list) zero i = grind
+at_dropped (x ∷ list) (suc n) i = grind (at_dropped list n i)
+
+pub inside : {A : Type 0} (list : List A) (i : ℕ) {x : A} → get_elem? list i ≡ Some x → i < length list
+inside [] _ at = absurd grind_qf
+inside (y ∷ list) zero at = grind
+inside (y ∷ list) (suc i) at = grind (inside list i at)
+
+pub item_at : (list : List ℕ) (i : ℕ) → i < length list → (x : ℕ) × (get_elem? list i ≡ Some x)
+item_at [] _ less = absurd omega
+item_at (y ∷ list) zero _ = (y, refl)
+item_at (y ∷ list) (suc i) less = item_at list i omega
+
+-- ---- The head of a request
+
+pub head_next : (list : List ℕ) (i : ℕ)
+    → i < length list
+    → starts_blank (drop i list) ≡ false
+    → head_end (drop i list) ≡ 1 + head_end (drop (i + 1) list)
+head_next list i less is_not =
+    let is = drop_next list i (item_at list i less).1 in
+    ap head_end is ∙ ap (λ it. cond it 0 (1 + head_end (drop (i + 1) list))) (sym (ap starts_blank is) ∙ is_not)
+
+pub head_here : (list : List ℕ) (i : ℕ)
+    → i < length list
+    → starts_blank (drop i list) ≡ true
+    → head_end (drop i list) ≡ 0
+head_here list i less yes_ =
+    let is = drop_next list i (item_at list i less).1 in
+    ap head_end is ∙ ap (λ it. cond it 0 (1 + head_end (drop (i + 1) list))) (sym (ap starts_blank is) ∙ yes_)
+
+-- ---- Keys
+
+pub same_is : (one other : List ℕ) → same one other ≡ true ↔ one ≡ other
+same_is [] [] = (λ _. refl, λ _. refl)
+same_is [] (y ∷ other) = (λ no. absurd grind_qf, λ no. absurd grind_qf)
+same_is (x ∷ one) [] = (λ no. absurd grind_qf, λ no. absurd grind_qf)
+same_is (x ∷ one) (y ∷ other) =
+    let ih = same_is one other in
+    (λ yes_. let rest : one ≡ other = ih.0 grind in grind, λ same. let rest = ih.1 grind_qf in grind)
+
+pub user_here : (keys : List Key) (i : ℕ) (secret : List ℕ) {key : Key} (is_same : Bool)
+    → get_elem? keys i ≡ Some key
+    → same key.secret secret ≡ is_same
+    → user_of (drop i keys) secret ≡ cond is_same (Some key.user) (user_of (drop (i + 1) keys) secret)
+user_here keys i secret {key} is_same at is =
+    ap (λ all. user_of all secret) (drop_next keys i at)
+    ∙ ap (λ it. cond it (Some key.user) (user_of (drop (i + 1) keys) secret)) is
+
+-- ---- Texts
+
+pub writes_next : (step : Step) (chosen : List ℕ → Option ℕ → Type 0) (before text middle : List ℕ) (token : ℕ)
+      (after : List ℕ)
+    → Writes step chosen before text middle
+    → chosen middle (Some token)
+    → step middle token after
+    → Writes step chosen before (text ++ [ token ]) after
+writes_next step chosen before [] middle token after same choice one =
+    (subst (λ it. chosen it (Some token)) (sym same) choice, after,
+      subst (λ it. step it token after) (sym same) one, refl)
+writes_next step chosen before (t ∷ text) middle token after (choice, next, one, writes) choice2 one2 =
+    (choice, next, one, writes_next step chosen next text middle token after writes choice2 one2)
+
+pub speaks_next : (spoken : ℕ → List ℕ → Type 0) (showed : List ℕ → List ℕ → List ℕ → Type 0)
+      (before tokens said sent : List ℕ) (token : ℕ) (bytes shown : List ℕ)
+    → Speaks spoken showed before tokens said sent
+    → spoken token bytes
+    → showed said bytes shown
+    → Speaks spoken showed before (tokens ++ [ token ]) (said ++ bytes) (sent ++ shown)
+speaks_next spoken showed before [] said sent token bytes shown (is, none) says shows =
+    (bytes, shown, [], says, subst (λ it. showed it bytes shown) is shows, (ap (λ it. it ++ bytes) is, refl),
+      ap (λ it. it ++ shown) none ∙ sym (append-nil shown))
+speaks_next spoken showed before (t ∷ tokens) said sent token bytes shown (b, s, more, one, two, rest, is) says shows =
+    (b, s, more ++ shown, one, two, speaks_next spoken showed (before ++ b) tokens said more token bytes shown rest says shows,
+      ap (λ it. it ++ shown) is ∙ append_assoc s more shown)

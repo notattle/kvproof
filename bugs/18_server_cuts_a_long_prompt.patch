@@ -1,0 +1,23 @@
+--- a/server/proofs/Lib.antt
++++ b/server/proofs/Lib.antt
+@@ -131,7 +131,7 @@
+     let step = generics.M-Network.stepped network in
+     let user = known.in-Yes.field-0 in
+     let ask = known.in-Yes.field-1 in
+-    let prompt = known.prompt-prompt.result in
++    let prompt = known.borrow-truncate.new in
+     let begun = known.begin-begun.result in
+     let context = known.borrow-begin.new.work in
+     let tokens = known.speak-speech.result.tokens in
+--- a/server/src/lib.rt
++++ b/server/src/lib.rt
+@@ -420,7 +420,8 @@
+                 return Outcome::Replied(why);
+             }
+         };
+-        let prompt = self.engine.network().prompt(&ask.messages);
++        let mut prompt = self.engine.network().prompt(&ask.messages);
++        prompt.truncate(self.longest / 2);
+         let room = if prompt.len() < self.longest { self.longest - prompt.len() } else { 0 };
+         let limit = match ask.limit {
+             Some(limit) => limit,
