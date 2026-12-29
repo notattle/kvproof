@@ -1,0 +1,13 @@
+diff --git a/engine/src/lib.rt b/engine/src/lib.rt
+index 6518f40..bf53144 100644
+--- a/engine/src/lib.rt
++++ b/engine/src/lib.rt
+@@ -80,7 +80,7 @@ fn start(cache: &Cache, user: u64, prompt: &[u32], work: &mut Vec<u8>) -> usize
+ {
+     let mut count = prompt.len();
+     'search: while count > 0 {
+-        if let Some(bytes) = cache.lookup(user, &prompt[..count]) {
++        if let Some(bytes) = cache.lookup(user % 1024, &prompt[..count]) {
+             load(work, bytes);
+             return count;
+         }

@@ -1,0 +1,116 @@
+//! The tokenizer, as in https://github.com/karpathy/llama2.c.
+
+#![dialect(Rust)]
+
+use crate::START;
+
+/// Which text each token stands for.
+pub struct Words {
+    texts: Vec<Vec<u8>>,
+    scores: Vec<f32>,
+}
+
+/// The token of the byte 0. Those of the other bytes follow it.
+const BYTES: u32 = 3;
+
+impl Words {
+    pub fn load(file: &[u8], count: usize) -> Option<Words> {
+        let mut texts = Vec::new();
+        let mut scores = Vec::new();
+        let mut at = 4;
+        for _ in 0..count {
+            if at + 8 > file.len() {
+                return None;
+            }
+            scores.push(f32::from_le_bytes([file[at], file[at + 1], file[at + 2], file[at + 3]]));
+            let size = u32::from_le_bytes([file[at + 4], file[at + 5], file[at + 6], file[at + 7]]) as usize;
+            at += 8;
+            if size > file.len() - at {
+                return None;
+            }
+            texts.push(file[at..at + size].to_vec());
+            at += size;
+        }
+        Some(Words { texts, scores })
+    }
+
+    fn find(&self, text: &[u8]) -> Option<usize> {
+        for i in 0..self.texts.len() {
+            if self.texts[i].as_slice() == text {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// The tokens of a text, with `START` before them.
+    pub fn encode(&self, text: &str) -> Vec<u32> {
+        let mut tokens = vec![START];
+        if text.is_empty() {
+            return tokens;
+        }
+        if let Some(space) = self.find(b" ") {
+            tokens.push(space as u32);
+        }
+        // One token for each character, or for each of its bytes if it has none.
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        while start < bytes.len() {
+            let mut end = start + 1;
+            while end < bytes.len() && bytes[end] & 0xC0 == 0x80 {
+                end += 1;
+            }
+            match self.find(&bytes[start..end]) {
+                Some(token) => tokens.push(token as u32),
+                None => {
+                    for i in start..end {
+                        tokens.push(bytes[i] as u32 + BYTES);
+                    }
+                }
+            }
+            start = end;
+        }
+        // Joins the pair with the best score until no pair is a token.
+        loop {
+            let mut best: Option<(usize, usize)> = None;
+            for i in 0..tokens.len() - 1 {
+                let mut pair = self.texts[tokens[i] as usize].clone();
+                pair.extend_from_slice(&self.texts[tokens[i + 1] as usize]);
+                if let Some(token) = self.find(&pair) {
+                    let better = match best {
+                        Some((_, other)) => self.scores[token] > self.scores[other],
+                        None => true,
+                    };
+                    if better {
+                        best = Some((i, token));
+                    }
+                }
+            }
+            match best {
+                Some((i, token)) => {
+                    tokens[i] = token as u32;
+                    tokens.remove(i + 1);
+                }
+                None => return tokens,
+            }
+        }
+    }
+
+    /// The text of tokens that come after `before`.
+    pub fn decode(&self, before: u32, tokens: &[u32]) -> Vec<u8> {
+        let mut text = Vec::new();
+        let mut before = before;
+        for &token in tokens {
+            let all = &self.texts[token as usize];
+            // A space after the start of a text is left out.
+            let skip = if before == START && !all.is_empty() && all[0] == b' ' { 1 } else { 0 };
+            if token >= BYTES && token < BYTES + 256 {
+                text.push((token - BYTES) as u8);
+            } else {
+                text.extend_from_slice(&all[skip..]);
+            }
+            before = token;
+        }
+        text
+    }
+}

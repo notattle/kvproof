@@ -10,12 +10,12 @@ from Rattle.kvproof.crate.needs use
     impl-Cache-remove-invariant_of-self-goal, impl-Cache-remove-returns-clause-honest-goal,
     impl-Cache-delete-returns-clause-gone-goal, impl-Cache-delete_public-returns-clause-gone-goal,
     impl-Cache-lookup-returns-clause-found-goal, impl-Cache-lookup-returns-clause-useful-goal,
-    impl-Cache-new-make-preserved-goal, impl-Cache-pick-returns-clause-last-goal,
+    impl-Cache-lookup-returns-clause-no_influence-goal, impl-Cache-new-make-preserved-goal, impl-Cache-pick-returns-clause-last-goal,
     impl-Cache-remove_all-sweep-preserved-goal
 from Rattle.kvproof.crate.proofs.Lemmas use
     added_free, added_held, added_rest, added_saved, around, held_apart, removed_free, removed_held, removed_rest,
     removed_saved, saved-drop, saved-take, sized_set, used_inside, written_rest, at_or, count-append, gone_after, is_counted, is_user, length-saved, meant, pass_has, pass_without,
-    pushed_zeros, rest_at, same_tokens_is, saved-append, saved_at, saved_from, sweep_front, sweep_has,
+    first_is, first_none, pushed_zeros, rest_at, same_tokens_is, saved-append, saved_at, saved_from, sweep_front, sweep_has,
     sweep_without, users-append, write_next
 from Rattle.kvproof.specs use CanRead, Saved, count, has, is_for, saved, without, zeros
 from Rattle.kvproof.types use Entry, Public, User
@@ -71,6 +71,39 @@ impl-Cache-lookup-returns-clause-useful known i entry at reads same nothing =
         way.read.ensures.some (known.find.ensures.place way.in-Some.field-0 way.in-Some.is)
           (sym way.value-is ∙ nothing)
       | inr way ↦ finds way.in-None.is
+    ]
+
+-- `find` gives the first match, so the answer is the first of the entries that the user may read.
+pub impl-Cache-lookup-returns-clause-no_influence {𝓁} : impl-Cache-lookup-returns-clause-no_influence-goal {𝓁}
+impl-Cache-lookup-returns-clause-no_influence known =
+    let cache = known.args.self.now in
+    let user = known.args.user in
+    let tokens = known.args.tokens.now in
+    let all = saved cache.pool cache.entries in
+    elim known.match-find.branch [
+      | inl way ↦
+        let i = way.in-Some.field-0 in
+        (λ found is.
+          let it = way.read.ensures.exact_data found (sym way.value-is ∙ is) in
+          let from = saved_from cache.pool cache.entries i it.1 in
+          first_is user tokens all i it.0 it.1
+            (subst (λ (one : Saved). CanRead user one.owner) (sym from.2)
+              (known.find.ensures.isolation i from.0 way.in-Some.is from.1))
+            (ap (λ (one : Saved). one.tokens) from.2 ∙ known.find.ensures.exact i from.0 way.in-Some.is from.1)
+            (λ j entry less at reads same.
+              let old = saved_from cache.pool cache.entries j at in
+              known.find.ensures.first i j old.0 way.in-Some.is less old.1
+                (subst (λ (one : Saved). CanRead user one.owner) old.2 reads)
+                (sym (ap (λ (one : Saved). one.tokens) old.2) ∙ same))
+          ∙ ap Some it.2,
+        λ nothing. absurd (way.read.ensures.some (known.find.ensures.place i way.in-Some.is) (sym way.value-is ∙ nothing)))
+      | inr way ↦
+        (λ found is. absurd grind_qf,
+        λ _. first_none user tokens all (λ j entry at reads same.
+          let old = saved_from cache.pool cache.entries j at in
+          known.find.ensures.useful j old.0 old.1
+            (subst (λ (one : Saved). CanRead user one.owner) old.2 reads)
+            (sym (ap (λ (one : Saved). one.tokens) old.2) ∙ same) way.in-None.is))
     ]
 
 pub impl-Cache-pick-returns-clause-last {𝓁} : impl-Cache-pick-returns-clause-last-goal {𝓁}

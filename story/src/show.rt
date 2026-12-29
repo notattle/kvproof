@@ -1,0 +1,125 @@
+//! What the program prints. It stops with an error if a result isn't the expected one.
+
+#![dialect(Rust)]
+
+use crate::ben_reuses_anas;
+use engine::{Answer, Engine};
+use model::{Model, START, Words};
+
+const ANA: u64 = 1;
+const BEN: u64 = 2;
+
+/// llama2.c's `run` reads 256 tokens if nobody asks for another number.
+const STEPS: usize = 256;
+const BLOCKS: usize = 16;
+const LIMIT: usize = 24;
+
+const BASE: &str = "Once upon a time, there was a little girl named Lily.";
+
+#[unconfined]
+fn model(path: &str) -> Model {
+    Model::load(&std::fs::read(path).unwrap()).unwrap()
+}
+
+fn cached(network: Model, blocks: usize) -> Engine<Model> {
+    let block_size = network.context_size(network.longest());
+    Engine::new(network, blocks, block_size)
+}
+
+/// The model alone, with no engine.
+fn sample(network: &Model) -> Vec<u32> {
+    let mut context = Vec::new();
+    let mut text = Vec::new();
+    let mut token = START;
+    for _ in 0..STEPS {
+        network.step(&mut context, token);
+        token = network.next(&context);
+        if token == START {
+            break;
+        }
+        text.push(token);
+    }
+    text
+}
+
+#[unconfined]
+fn say(who: &str, words: &Words, prompt: &[u32], answer: &Answer) {
+    let text = words.decode(prompt[prompt.len() - 1], &answer.text);
+    println!(
+        "{who}: {} of {} prompt tokens came from the cache. The model writes:{}",
+        answer.reused,
+        prompt.len(),
+        String::from_utf8_lossy(&text).replace("\n", " "),
+    );
+}
+
+#[unconfined]
+pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    let network = model(&args[1]);
+    let words = Words::load(&std::fs::read(&args[2]).unwrap(), network.vocab()).unwrap();
+
+    println!("--- The model alone, with no prompt");
+    let mut text = words.decode(START, &sample(&network));
+    text.push(b'\n');
+    println!("{}", String::from_utf8_lossy(&text));
+    assert!(text == std::fs::read(&args[3]).unwrap(), "the text isn't the sample");
+    println!("This is the readme's sample, byte for byte.");
+
+    println!("\n--- The same prompts with and without the cache, {LIMIT} new tokens each");
+    let mut with = cached(network, BLOCKS);
+    let mut without = cached(model(&args[1]), 0);
+    let base = words.encode(BASE);
+    assert!(with.save_public(&base));
+    let ends = [
+        (ANA, " She loved to play outside."),
+        (ANA, " She loved to play outside. One day, she saw a big dog."),
+        (ANA, " She loved to play outside. One day, she saw a big dog."),
+        (BEN, " She loved to play outside."),
+        (BEN, " She loved to play outside. She had a red ball."),
+        (BEN, ""),
+    ];
+    println!("| User | Prompt tokens | From the cache | Read by the model | Read with no cache | Same new tokens |");
+    println!("|------|---------------|----------------|-------------------|--------------------|-----------------|");
+    let (mut all, mut saved) = (0, 0);
+    for (user, end) in ends {
+        let prompt = words.encode(&format!("{BASE}{end}"));
+        let one = with.answer(user, &prompt, LIMIT);
+        let other = without.answer(user, &prompt, LIMIT);
+        assert!(other.reused == 0 && !other.stored);
+        assert!(one.text == other.text, "the cache changes the text");
+        let name = if user == ANA { "Ana" } else { "Ben" };
+        let (count, reused) = (prompt.len(), one.reused);
+        println!("| {name}  | {count:<13} | {reused:<14} | {:<17} | {count:<18} | yes, all {:<6} |", count - reused, one.text.len());
+        all += count;
+        saved += reused;
+    }
+    println!("The cache saved {saved} of {all} prompt tokens from being read again.");
+
+    println!("\n--- Ana and Ben share an engine, and their prompts start alike");
+    let mut engine = cached(model(&args[1]), BLOCKS);
+    let secret = words.encode(&format!("{BASE} Ana hid the key under the big tree."));
+    let more = words.encode(&format!("{BASE} Ana hid the key under the big tree. Then"));
+    let first = engine.answer(ANA, &secret, LIMIT);
+    say("Ana asks", &words, &secret, &first);
+    let second = engine.answer(BEN, &secret, LIMIT);
+    say("Ben asks the same", &words, &secret, &second);
+    assert!(first.reused == 0 && second.reused == 0);
+
+    engine.forget(BEN, &secret);
+    assert!(engine.save_public(&base));
+    println!("Ben deletes his context, and the operator saves the first {} tokens for everybody.", base.len());
+    let third = engine.answer(ANA, &more, LIMIT);
+    say("Ana asks more", &words, &more, &third);
+    assert!(third.reused == secret.len());
+    let fourth = engine.answer(BEN, &more, LIMIT);
+    say("Ben asks that too", &words, &more, &fourth);
+    assert!(fourth.reused == base.len() && fourth.text == third.text);
+    let fifth_prompt = words.encode(&format!("{BASE} Her mom"));
+    let fifth = engine.answer(ANA, &fifth_prompt, LIMIT);
+    say("Ana asks something else", &words, &fifth_prompt, &fifth);
+    assert!(fifth.reused == base.len());
+
+    let reused = ben_reuses_anas(model(&args[1]), &secret, &secret, 1);
+    println!("Proved for all networks and prompts, Ben reuses this many of Ana's tokens in a new engine: {reused}");
+}

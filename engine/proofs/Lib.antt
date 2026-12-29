@@ -1,0 +1,133 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Lemmas
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.engine.crate.needs use
+    impl-Engine-M-answer-returns-clause-as_uncached-goal, impl-Engine-M-answer-returns-clause-stays_made-goal,
+    impl-Engine-M-forget-returns-clause-stays_made-goal, impl-Engine-M-save_public-returns-clause-stays_made-goal,
+    read-loop-token-preserved-goal, read-returns-goal, write-write-preserved-goal
+from Rattle.engine.crate.proofs.Lemmas use made_kept, made_more, made_without, reads_next, whole, writes_next
+from Rattle.engine.specs use Made, Reads, Writes, held
+from Rattle.kvproof.specs use saved
+from Rattle.kvproof.types use Public, Stored, User
+from RattleGenerated.Prelude use [], drop, inl, inr, length, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from native.List use lengths, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- Rattle's own tactic answers every goal but the ones below.
+pub ruleset default_tactic = (with_elements, append-nil, take_of_length-le)
+
+pub read-loop-token-preserved {𝓁} : read-loop-token-preserved-goal {𝓁}
+read-loop-token-preserved generics known =
+    let old = known.loop-token.invariant in
+    let token = known.in-Some.field-0.now in
+    let step = generics.M-Network.stepped known.args.network.now in
+    let left : known.loop-token.token-iterator ≡ token ∷ known.borrow-next.new = grind_qf in
+    (old.0 ++ [ token ],
+      append_assoc old.0 [ token ] known.borrow-next.new ∙ ap (λ rest. old.0 ++ rest) (sym left) ∙ old.1,
+      reads_next step known.args.work.old old.0 known.loop-token.work token known.borrow-step.new old.2
+        known.step.ensures.value)
+
+pub read-returns {𝓁} : read-returns-goal {𝓁}
+read-returns generics known =
+    let old = known.loop-token.invariant in
+    let step = generics.M-Network.stepped known.args.network.now in
+    let none : known.loop-token.token-iterator ≡ [] = grind_qf in
+    let all : old.0 ≡ known.args.tokens.now =
+      sym (append-nil old.0) ∙ ap (λ rest. old.0 ++ rest) (sym none) ∙ old.1 in
+    subst (λ after. Reads step known.args.work.old known.args.tokens.now after) (sym known.end-work)
+      (subst (λ tokens. Reads step known.args.work.old tokens known.loop-token.work) all old.2)
+
+pub write-write-preserved {𝓁} : write-write-preserved-goal {𝓁}
+write-write-preserved generics known =
+    let old = known.write.invariant in
+    let token = known.in-Some.field-0 in
+    let step = generics.M-Network.stepped known.args.network.now in
+    let chosen = generics.M-Network.chosen known.args.network.now in
+    let same : known.deref.result.now ≡ known.write.work = grind with_elements in
+    let choice : chosen known.write.work known.next.result =
+      subst (λ it. chosen it known.next.result) same known.next.ensures.value in
+    (subst (λ text. Writes step chosen known.args.work.old text known.borrow-step.new) (sym known.push.ensures.value)
+      (writes_next step chosen known.args.work.old known.write.text known.write.work token known.borrow-step.new old.0
+        (subst (λ it. chosen known.write.work it) known.in-Some.is choice) known.step.ensures.value),
+      grind (lengths, known.push.ensures.value))
+
+-- The context that `answer` saves is one that the network can make from nothing.
+pub impl-Engine-M-answer-returns-clause-as_uncached {𝓁} : impl-Engine-M-answer-returns-clause-as_uncached-goal {𝓁}
+impl-Engine-M-answer-returns-clause-as_uncached generics known made =
+    let old = known.args.self.old in
+    let step = generics.M-Network.stepped old.network in
+    let start = known.start-reused.ensures in
+    let rest : known.index.result.now ≡ drop known.start-reused.result known.args.prompt.now = grind with_elements in
+    (known.borrow-read.new,
+      whole step known.args.user known.args.prompt.now (held old.cache) known.start-reused.result known.borrow-start.new
+        known.borrow-read.new made start.empty start.right_context
+        (subst (λ tokens. Reads step known.borrow-start.new tokens known.borrow-read.new) rest known.read.ensures.value),
+      known.write-text.ensures.value)
+
+pub impl-Engine-M-answer-returns-clause-stays_made {𝓁} : impl-Engine-M-answer-returns-clause-stays_made-goal {𝓁}
+impl-Engine-M-answer-returns-clause-stays_made generics known made =
+    let old = known.args.self.old in
+    let step = generics.M-Network.stepped old.network in
+    let start = known.start-reused.ensures in
+    let rest : known.index.result.now ≡ drop known.start-reused.result known.args.prompt.now = grind with_elements in
+    let reads : Reads step [] known.args.prompt.now known.borrow-read.new =
+      whole step known.args.user known.args.prompt.now (held old.cache) known.start-reused.result known.borrow-start.new
+        known.borrow-read.new made start.empty start.right_context
+        (subst (λ tokens. Reads step known.borrow-start.new tokens known.borrow-read.new) rest known.read.ensures.value) in
+    let after : Made step (held known.after-if-reused-len.self-cache) =
+      elim known.after-if-reused-len.branch [
+        | inl way ↦
+          let same : way.deref.result.now ≡ known.borrow-read.new = grind with_elements in
+          subst (Made step) (sym (ap held way.self-cache-is ∙ way.keep.ensures.honest))
+            (made_kept step known.args.user known.args.prompt.now way.deref.result.now (held old.cache) way.keep.result made
+              (subst (λ it. Reads step [] known.args.prompt.now it) (sym same) reads))
+        | inr way ↦
+          elim way.not-then-reused-len.branch [
+            | inl way2 ↦ subst (Made step) (sym (ap held (way.self-cache-is ∙ way2.self-cache-is))) made
+            | inr way2 ↦
+              let same : way2.deref.result.now ≡ known.borrow-read.new = grind with_elements in
+              subst (Made step) (sym (ap held (way.self-cache-is ∙ way2.self-cache-is) ∙ way2.keep.ensures.honest))
+                (made_kept step known.args.user known.args.prompt.now way2.deref.result.now (held old.cache)
+                  way2.keep.result made (subst (λ it. Reads step [] known.args.prompt.now it) (sym same) reads))
+          ]
+      ] in
+    subst (λ (it : _). Made (generics.M-Network.stepped it.network) (held it.cache)) (sym known.end-self) after
+
+pub impl-Engine-M-save_public-returns-clause-stays_made {𝓁} : impl-Engine-M-save_public-returns-clause-stays_made-goal {𝓁}
+impl-Engine-M-save_public-returns-clause-stays_made generics known made =
+    let old = known.args.self.old in
+    let step = generics.M-Network.stepped old.network in
+    let tokens : known.to_vec.result ≡ known.args.tokens.now = grind with_elements in
+    let same : known.deref.result.now ≡ known.borrow-read.new = grind with_elements in
+    let reads : Reads step [] known.to_vec.result known.deref.result.now =
+      subst (λ it. Reads step [] it known.deref.result.now) (sym tokens)
+        (subst (λ it. Reads step [] known.args.tokens.now it) (sym same)
+          (subst (λ it. Reads step it known.args.tokens.now known.borrow-read.new) known.load.ensures.clean
+            known.read.ensures.value)) in
+    let unchanged : known.insert_public.result ≢ Stored → Made step (held known.borrow-insert_public.new) =
+      λ not_.
+        let is = known.insert_public.ensures.unchanged not_ in
+        subst (Made step) (sym (ap (λ pool. saved pool known.borrow-insert_public.new.entries) is.1 ∙ ap (saved old.cache.pool) is.0))
+          made in
+    let after : Made step (held known.borrow-insert_public.new) =
+      elim known.match-insert_public.branch [
+        | inl way ↦
+          subst (Made step) (sym (known.insert_public.ensures.honest way.in-Stored.is))
+            (made_more step (held old.cache)
+              (record { owner = Public; tokens = known.to_vec.result; bytes = known.deref.result.now }) made reads)
+        | inr (inl way) ↦ unchanged (λ is. absurd grind_qf)
+        | inr (inr way) ↦ unchanged (λ is. absurd grind_qf)
+      ] in
+    subst (λ (it : _). Made (generics.M-Network.stepped it.network) (held it.cache)) (sym known.end-self) after
+
+pub impl-Engine-M-forget-returns-clause-stays_made {𝓁} : impl-Engine-M-forget-returns-clause-stays_made-goal {𝓁}
+impl-Engine-M-forget-returns-clause-stays_made generics known made =
+    let old = known.args.self.old in
+    let step = generics.M-Network.stepped old.network in
+    subst (λ (it : _). Made (generics.M-Network.stepped it.network) (held it.cache)) (sym known.end-self)
+      (subst (Made step) (sym known.delete.ensures.honest)
+        (made_without step (User known.args.user) known.args.prompt.now (held old.cache) made))

@@ -1,17 +1,17 @@
 diff --git a/proofs/Lib.antt b/proofs/Lib.antt
-index 578367a..c1f16f5 100644
+index 48f71ad..0a4a222 100644
 --- a/proofs/Lib.antt
 +++ b/proofs/Lib.antt
 @@ -11,7 +11,7 @@ from Rattle.kvproof.crate.needs use
      impl-Cache-delete-returns-clause-gone-goal, impl-Cache-delete_public-returns-clause-gone-goal,
      impl-Cache-lookup-returns-clause-found-goal, impl-Cache-lookup-returns-clause-useful-goal,
-     impl-Cache-new-make-preserved-goal, impl-Cache-pick-returns-clause-last-goal,
+     impl-Cache-lookup-returns-clause-no_influence-goal, impl-Cache-new-make-preserved-goal, impl-Cache-pick-returns-clause-last-goal,
 -    impl-Cache-remove_all-sweep-preserved-goal
 +    impl-Cache-remove_all-returns-then-is_for-clause-told-goal, impl-Cache-remove_all-sweep-preserved-goal
  from Rattle.kvproof.crate.proofs.Lemmas use
      added_free, added_held, added_rest, added_saved, around, held_apart, removed_free, removed_held, removed_rest,
      removed_saved, saved-drop, saved-take, sized_set, used_inside, written_rest, at_or, count-append, gone_after, is_counted, is_user, length-saved, meant, pass_has, pass_without,
-@@ -86,38 +86,6 @@ pub impl-Cache-delete_public-returns-clause-gone {𝓁} : impl-Cache-delete_publ
+@@ -119,38 +119,6 @@ pub impl-Cache-delete_public-returns-clause-gone {𝓁} : impl-Cache-delete_publ
  impl-Cache-delete_public-returns-clause-gone known =
      gone_after Public known.args.tokens.now _ _ known.remove_all.ensures.honest
  
@@ -50,7 +50,7 @@ index 578367a..c1f16f5 100644
  -- An insert takes a block that no entry uses, and writes the bytes over its zeros.
  pub impl-Cache-add-invariant_of-self {𝓁} : impl-Cache-add-invariant_of-self-goal {𝓁}
  impl-Cache-add-invariant_of-self known =
-@@ -238,3 +206,28 @@ impl-Cache-remove-returns-clause-honest known =
+@@ -271,3 +239,28 @@ impl-Cache-remove-returns-clause-honest known =
          known.remove-entry.ensures.rest known.release.ensures.listed (was.no_sharing b)
      ∙ ap (λ front. front ++ saved old.pool (drop (i + 1) old.entries)) (saved-take old.pool old.entries i)
      ∙ ap (λ back. take i (saved old.pool old.entries) ++ back) (saved-drop old.pool old.entries (i + 1))
@@ -80,10 +80,10 @@ index 578367a..c1f16f5 100644
 +    sym (sweep_has known.args.owner known.args.tokens.now (saved old.pool old.entries) known.sweep.at there
 +      (sym known.is_for.ensures.owner_and_tokens ∙ known.if-is_for.is))
 diff --git a/src/lib.rt b/src/lib.rt
-index 630c39a..48ce5f5 100644
+index e6bc1bf..34c7fe4 100644
 --- a/src/lib.rt
 +++ b/src/lib.rt
-@@ -397,7 +397,7 @@ impl Cache {
+@@ -410,7 +410,7 @@ impl Cache {
          'sweep: while at < self.entries.len() {
              if is_for(&owner, tokens, &self.entries[at]) {
                  self.remove(at);

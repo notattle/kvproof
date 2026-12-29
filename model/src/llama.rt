@@ -1,0 +1,287 @@
+//! The network, as in https://github.com/karpathy/llama2.c.
+//!
+//! A context is a list of bytes, and it is all that the model remembers of the tokens before. For
+//! each token it has the keys and the values of every layer, as 32-bit floats. The last 4 bytes are
+//! the token that the model finds the likeliest to come next.
+
+#![dialect(Rust)]
+
+/// It starts a text, and the model gives it to end one.
+pub const START: u32 = 1;
+
+pub struct Model {
+    dim: usize,
+    hidden: usize,
+    layers: usize,
+    heads: usize,
+    kv_heads: usize,
+    vocab: usize,
+    longest: usize,
+    embedding: Vec<f32>,
+    attention_norm: Vec<f32>,
+    query: Vec<f32>,
+    key: Vec<f32>,
+    value: Vec<f32>,
+    output: Vec<f32>,
+    feed_norm: Vec<f32>,
+    gate: Vec<f32>,
+    down: Vec<f32>,
+    up: Vec<f32>,
+    final_norm: Vec<f32>,
+}
+
+const NEXT_SIZE: usize = 4;
+
+fn word(bytes: &[u8], at: usize) -> [u8; 4] {
+    [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+}
+
+fn float(bytes: &[u8], at: usize) -> f32 {
+    f32::from_le_bytes(word(bytes, at))
+}
+
+/// Takes `count` floats off the file.
+fn floats(file: &[u8], at: &mut usize, count: usize) -> Vec<f32> {
+    let mut all = Vec::with_capacity(count);
+    for i in 0..count {
+        all.push(float(file, *at + 4 * i));
+    }
+    *at += 4 * count;
+    all
+}
+
+/// `matrix` times `x`, where the matrix has `rows` rows.
+fn product(matrix: &[f32], x: &[f32], rows: usize) -> Vec<f32> {
+    let width = x.len();
+    let mut out = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let line = &matrix[row * width..(row + 1) * width];
+        let mut sum: f32 = 0.0;
+        for i in 0..width {
+            sum += line[i] * x[i];
+        }
+        out.push(sum);
+    }
+    out
+}
+
+fn normalized(x: &[f32], weight: &[f32]) -> Vec<f32> {
+    let mut sum: f32 = 0.0;
+    for i in 0..x.len() {
+        sum += x[i] * x[i];
+    }
+    let scale = 1.0 / (sum / x.len() as f32 + 1e-5).sqrt();
+    let mut out = Vec::with_capacity(x.len());
+    for i in 0..x.len() {
+        out.push(weight[i] * (scale * x[i]));
+    }
+    out
+}
+
+fn softmax(x: &mut Vec<f32>) {
+    let mut most = x[0];
+    for i in 1..x.len() {
+        if x[i] > most {
+            most = x[i];
+        }
+    }
+    let mut sum: f32 = 0.0;
+    for i in 0..x.len() {
+        x[i] = (x[i] - most).exp();
+        sum += x[i];
+    }
+    for i in 0..x.len() {
+        x[i] /= sum;
+    }
+}
+
+/// Turns each pair of numbers by an angle that depends on the token's position.
+fn rotate(x: &mut Vec<f32>, position: usize, head: usize) {
+    let mut i = 0;
+    while i + 1 < x.len() {
+        let frequency = 1.0 / 10000.0f32.powf((i % head) as f32 / head as f32);
+        let angle = position as f32 * frequency;
+        let (cos, sin) = (angle.cos(), angle.sin());
+        let (a, b) = (x[i], x[i + 1]);
+        x[i] = a * cos - b * sin;
+        x[i + 1] = a * sin + b * cos;
+        i += 2;
+    }
+}
+
+fn save(context: &mut Vec<u8>, x: &[f32]) {
+    for i in 0..x.len() {
+        let bytes = x[i].to_le_bytes();
+        for j in 0..4 {
+            context.push(bytes[j]);
+        }
+    }
+}
+
+impl Model {
+    /// Reads a checkpoint in the format of llama2.c's version 0.
+    pub fn load(file: &[u8]) -> Option<Model> {
+        if file.len() < 28 {
+            return None;
+        }
+        let mut header = [0usize; 7];
+        for i in 0..7 {
+            let n = u32::from_le_bytes(word(file, 4 * i));
+            // A larger number, or a negative one, would mean another format.
+            if n == 0 || n > 100_000 {
+                return None;
+            }
+            header[i] = n as usize;
+        }
+        let [dim, hidden, layers, heads, kv_heads, vocab, longest] = header;
+        if dim % heads != 0 || heads % kv_heads != 0 {
+            return None;
+        }
+        let head = dim / heads;
+        let kv = head * kv_heads;
+        let count = vocab * dim + layers * dim * (2 + 2 * dim + 2 * kv + 3 * hidden) + dim + longest * (head / 2) * 2;
+        if file.len() != 28 + 4 * count {
+            return None;
+        }
+        let mut at = 28;
+        let embedding = floats(file, &mut at, vocab * dim);
+        let attention_norm = floats(file, &mut at, layers * dim);
+        let query = floats(file, &mut at, layers * dim * dim);
+        let key = floats(file, &mut at, layers * dim * kv);
+        let value = floats(file, &mut at, layers * dim * kv);
+        let output = floats(file, &mut at, layers * dim * dim);
+        let feed_norm = floats(file, &mut at, layers * dim);
+        let gate = floats(file, &mut at, layers * dim * hidden);
+        let down = floats(file, &mut at, layers * hidden * dim);
+        let up = floats(file, &mut at, layers * dim * hidden);
+        let final_norm = floats(file, &mut at, dim);
+        Some(Model {
+            dim,
+            hidden,
+            layers,
+            heads,
+            kv_heads,
+            vocab,
+            longest,
+            embedding,
+            attention_norm,
+            query,
+            key,
+            value,
+            output,
+            feed_norm,
+            gate,
+            down,
+            up,
+            final_norm,
+        })
+    }
+
+    /// How many tokens the model knows.
+    pub fn vocab(&self) -> usize {
+        self.vocab
+    }
+
+    /// How many tokens a context can have.
+    pub fn longest(&self) -> usize {
+        self.longest
+    }
+
+    fn kv(&self) -> usize {
+        self.dim / self.heads * self.kv_heads
+    }
+
+    fn size_per_token(&self) -> usize {
+        self.layers * 2 * self.kv() * 4
+    }
+
+    /// How many bytes a context of this many tokens has.
+    pub fn context_size(&self, tokens: usize) -> usize {
+        self.size_per_token() * tokens + NEXT_SIZE
+    }
+
+    /// Reads one more token.
+    pub fn step(&self, context: &mut Vec<u8>, token: u32) {
+        let before = context.len().saturating_sub(NEXT_SIZE);
+        context.truncate(before);
+        let per_token = self.size_per_token();
+        let position = before / per_token;
+        let dim = self.dim;
+        let head = dim / self.heads;
+        let kv = self.kv();
+        let shared = self.heads / self.kv_heads;
+        let token = token as usize % self.vocab;
+
+        let mut x = self.embedding[token * dim..(token + 1) * dim].to_vec();
+        for layer in 0..self.layers {
+            let part = |all: &[f32], size: usize| all[layer * size..(layer + 1) * size].to_vec();
+
+            let input = normalized(&x, &part(&self.attention_norm, dim));
+            let mut query = product(&part(&self.query, dim * dim), &input, dim);
+            let mut key = product(&part(&self.key, dim * kv), &input, kv);
+            let value = product(&part(&self.value, dim * kv), &input, kv);
+            rotate(&mut query, position, head);
+            rotate(&mut key, position, head);
+            save(context, &key);
+            save(context, &value);
+
+            let mut mixed = vec![0.0f32; dim];
+            for h in 0..self.heads {
+                let mut scores = Vec::with_capacity(position + 1);
+                for t in 0..position + 1 {
+                    let keys = t * per_token + layer * 2 * kv * 4 + h / shared * head * 4;
+                    let mut sum: f32 = 0.0;
+                    for i in 0..head {
+                        sum += query[h * head + i] * float(context, keys + 4 * i);
+                    }
+                    scores.push(sum / (head as f32).sqrt());
+                }
+                softmax(&mut scores);
+                for t in 0..position + 1 {
+                    let values = t * per_token + (layer * 2 + 1) * kv * 4 + h / shared * head * 4;
+                    for i in 0..head {
+                        mixed[h * head + i] += scores[t] * float(context, values + 4 * i);
+                    }
+                }
+            }
+            let mixed = product(&part(&self.output, dim * dim), &mixed, dim);
+            for i in 0..dim {
+                x[i] += mixed[i];
+            }
+
+            let input = normalized(&x, &part(&self.feed_norm, dim));
+            let mut wide = product(&part(&self.gate, dim * self.hidden), &input, self.hidden);
+            let up = product(&part(&self.up, dim * self.hidden), &input, self.hidden);
+            for i in 0..self.hidden {
+                wide[i] = wide[i] * (1.0 / (1.0 + (-wide[i]).exp())) * up[i];
+            }
+            let fed = product(&part(&self.down, self.hidden * dim), &wide, dim);
+            for i in 0..dim {
+                x[i] += fed[i];
+            }
+        }
+
+        let x = normalized(&x, &self.final_norm);
+        let scores = product(&self.embedding, &x, self.vocab);
+        let mut best = 0;
+        for i in 1..scores.len() {
+            if scores[i] > scores[best] {
+                best = i;
+            }
+        }
+        // The model learned no position past `longest`, so the text ends there.
+        let next = if position + 1 < self.longest { best as u32 } else { START };
+        let bytes = next.to_le_bytes();
+        for j in 0..4 {
+            context.push(bytes[j]);
+        }
+    }
+
+    /// The likeliest token to come after a context.
+    pub fn next(&self, context: &[u8]) -> u32 {
+        if context.len() < NEXT_SIZE {
+            return START;
+        }
+        u32::from_le_bytes(word(context, context.len() - NEXT_SIZE))
+    }
+}

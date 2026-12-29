@@ -3,10 +3,10 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Auto use with_lists
-from Rattle.demo.crate.needs use ben_reuses_anas_block-returns-goal
-from Rattle.kvproof.specs use Saved, same_tokens, saved, without
+from Rattle.demo.crate.needs use anas_save_changes_nothing-returns-goal, ben_reuses_anas_block-returns-goal
+from Rattle.kvproof.specs use Saved, first, may_read, same_tokens, saved, visible, without
 from Rattle.kvproof.types use Full, Inserted, Stored, TooLong, User
-from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from native.List use get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -81,3 +81,44 @@ ben_reuses_anas_block-returns known fits =
       | inr way ↦
         absurd (known.lookup.ensures.useful 0 ben (ap (λ list. get_elem? list 0) all) refl copied2 way.in-None.is)
     ]
+
+-- ---- Ana's entries don't change what Ben finds
+
+keep_same : (yes_ : Bool) (e : Saved) (one other : List Saved)
+    → one ≡ other
+    → cond yes_ (e ∷ one) one ≡ cond yes_ (e ∷ other) other
+keep_same yes_ e one other same = ap (λ rest. cond yes_ (e ∷ rest) rest) same
+
+unseen : (tokens bytes : List ℕ) (all : List Saved) → visible 2 (all ++ [ kept 1 tokens bytes ]) ≡ visible 2 all
+unseen tokens bytes [] = refl
+unseen tokens bytes (e ∷ all) = keep_same (may_read 2 e.owner) e _ _ (unseen tokens bytes all)
+
+is_the_first : (it wanted : Option (List ℕ))
+    → (it ≡ None → wanted ≡ None)
+    → ((bytes : List ℕ) → it ≡ Some bytes → wanted ≡ Some bytes)
+    → it ≡ wanted
+is_the_first None wanted none _ = sym (none refl)
+is_the_first (Some bytes) wanted _ some = sym (some bytes refl)
+
+pub anas_save_changes_nothing-returns {𝓁} : anas_save_changes_nothing-returns-goal {𝓁}
+anas_save_changes_nothing-returns known =
+    let asked = known.args.asked.now in
+    let old = known.args.cache in
+    let new = known.borrow-insert.new in
+    let ana : Saved = kept 1 known.args.prompt known.args.secret.now in
+    let before = known.lookup.ensures.no_influence in
+    let after = known.lookup-2.ensures.no_influence in
+    let one : known.copy-before.result ≡ first asked (visible 2 (saved old.pool old.entries)) =
+      is_the_first _ _ (λ is. before.1 (known.copy-before.ensures.value.0 is))
+        (λ it is. let from = known.copy-before.ensures.value.1 it is in before.0 from.0 from.1 ∙ ap Some (sym from.2)) in
+    let two : known.copy-after.result ≡ first asked (visible 2 (saved new.pool new.entries)) =
+      is_the_first _ _ (λ is. after.1 (known.copy-after.ensures.value.0 is))
+        (λ it is. let from = known.copy-after.ensures.value.1 it is in after.0 from.0 from.1 ∙ ap Some (sym from.2)) in
+    let same : visible 2 (saved new.pool new.entries) ≡ visible 2 (saved old.pool old.entries) =
+      elim (stored_or_not known.insert.result) [
+        | inl yes_ ↦ ap (visible 2) (known.insert.ensures.honest yes_) ∙ unseen _ _ (saved old.pool old.entries)
+        | inr not_ ↦
+          let is = known.insert.ensures.unchanged not_ in
+          ap (λ pool. visible 2 (saved pool new.entries)) is.1 ∙ ap (λ entries. visible 2 (saved old.pool entries)) is.0
+      ] in
+    one ∙ ap (first asked) (sym same) ∙ sym two

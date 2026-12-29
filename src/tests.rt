@@ -200,3 +200,31 @@ fn a_deleted_block_holds_only_zeros() {
     assert!(cache.delete(ANA, &[1]));
     assert!(cache.pool[0].as_slice() == &[0, 0, 0, 0]);
 }
+
+#[test]
+#[partial]
+fn the_oldest_match_wins() {
+    let mut cache = Cache::new(4, 8);
+    assert!(is_stored(cache.insert(BEN, vec![7, 7], &[1])));
+    assert!(is_stored(cache.insert_public(vec![7, 7], &[2])));
+    assert!(finds(cache.lookup(BEN, &[7, 7]), &[1]));
+    assert!(finds(cache.lookup(ANA, &[7, 7]), &[2]));
+}
+
+/// Ana's entries go before, between and after those that Ben may read.
+#[test]
+#[partial]
+fn another_users_entries_change_no_answer() {
+    let mut cache = Cache::new(8, 8);
+    assert!(is_stored(cache.insert(ANA, vec![7, 7], &[9])));
+    assert!(is_stored(cache.insert(BEN, vec![7, 7], &[1])));
+    assert!(finds(cache.lookup(BEN, &[7, 7]), &[1]));
+    assert!(is_stored(cache.insert(ANA, vec![7, 7], &[9])));
+    assert!(finds(cache.lookup(BEN, &[7, 7]), &[1]));
+    assert!(is_stored(cache.insert_public(vec![7, 7], &[2])));
+    let alone = finds(cache.lookup(BEN, &[7, 7]), &[1]);
+    assert!(is_stored(cache.insert(ANA, vec![7, 7], &[9])));
+    assert!(finds(cache.lookup(BEN, &[7, 7]), &[1]) == alone);
+    assert!(cache.delete(ANA, &[7, 7]));
+    assert!(finds(cache.lookup(BEN, &[7, 7]), &[1]) == alone);
+}

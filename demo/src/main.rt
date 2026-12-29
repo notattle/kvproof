@@ -38,6 +38,30 @@ fn ben_reuses_anas_block(prompt: &[u32], secret: &[u8], own: &[u8]) -> Vec<u8>
     }
 }
 
+#[total]
+fn copy(found: Option<&[u8]>) -> Option<Vec<u8>>
+    ensures {
+        (result ≡ None → found ≡ None) × ((it : _) → result ≡ Some it → (from : _) × (found ≡ Some from) × (it ≡ from.now))
+    }
+{
+    match found {
+        Some(bytes) => Some(bytes.to_vec()),
+        None => None,
+    }
+}
+
+/// What Ben finds before and after Ana saves something. The build proves that both are the same, for
+/// every cache, all tokens and all data.
+#[total]
+fn anas_save_changes_nothing(mut cache: Cache, prompt: Vec<u32>, secret: &[u8], asked: &[u32]) -> (Option<Vec<u8>>, Option<Vec<u8>>)
+    ensures { result.0 ≡ result.1 }
+{
+    let before = copy(cache.lookup(BEN, asked));
+    cache.insert(ANA, prompt, secret);
+    let after = copy(cache.lookup(BEN, asked));
+    (before, after)
+}
+
 #[unconfined]
 fn report(what: &str, it: Inserted) {
     match it {
@@ -76,4 +100,6 @@ fn main() {
     println!("Proved for all inputs, Ben finds Ana's: {}", ben_finds_anas(vec![5, 6], &[7], &[5, 6]));
     let read = ben_reuses_anas_block(&[5, 6], &[71, 72, 73, 74, 75, 76, 77, 78], &[5]);
     println!("Proved for all inputs, Ben reads only his own bytes from Ana's old block: {read:?}");
+    let (before, after) = anas_save_changes_nothing(cache, vec![10, 20], &[9, 9], &[10, 20]);
+    println!("Proved for all inputs, Ben finds the same before and after Ana saves: {before:?} and {after:?}");
 }

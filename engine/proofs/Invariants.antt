@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.engine.crate.given use read-given, start-given, write-given
+from Rattle.engine.specs use Reads, Writes, held, longest
+from Rattle.kvproof.specs use visible
+from RattleGenerated.Prelude use List, length, ℕ, ◌++◌, ◌≡◌, ◌≤◌
+
+-- No start with more than `count` tokens is there.
+abbrev pub start {𝓁} : start-given {𝓁, _}
+start = record {
+  search = λ now.
+      let entries = visible now.user (held now.cache.now) in
+      (now.count ≤ length now.prompt.now)
+      × (longest now.prompt.now (length now.prompt.now) entries ≡ longest now.prompt.now now.count entries);
+}
+
+-- The network read the tokens that are done.
+abbrev pub read {𝓁} : (generics : _) → read-given {𝓁, _} generics
+read generics = record {
+  loop-token = λ now.
+      (done : List ℕ) × (done ++ now.token-iterator ≡ now.tokens.now)
+      × Reads (generics.M-Network.stepped now.network.now) now.args.work.old done now.work.old;
+}
+
+-- The network wrote the text so far.
+abbrev pub write {𝓁} : (generics : _) → write-given {𝓁, _} generics
+write generics = record {
+  write = λ now.
+      Writes (generics.M-Network.stepped now.network.now) (generics.M-Network.chosen now.network.now)
+        now.args.work.old now.text now.work.old
+      × (length now.text ≤ now.limit);
+}

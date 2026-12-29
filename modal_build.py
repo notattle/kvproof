@@ -1,4 +1,4 @@
-"""Proves kvproof from scratch on Modal:
+"""Proves the cache and the engine from scratch on Modal, and runs the model:
 
     modal run --env claude modal_build.py
 
@@ -18,6 +18,12 @@ RATTLE = (
     "rattle-3237c14-linux-x86_64.tar.gz"
 )
 RATTLE_SHA256 = "f7617c3ebba78de26fa8404bbdf28a98fce983dd30350ae16591f0786d5bc47f"
+# The model is by Andrej Karpathy, with an MIT license.
+MODEL = "https://huggingface.co/karpathy/tinyllamas/resolve/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K"
+MODEL_SHA256 = {
+    "stories260K.bin": "b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696",
+    "tok512.bin": "037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312",
+}
 PROJECT = "/work/kvproof"
 
 # Each download has a pinned SHA-256, and a wrong one stops the build of the image.
@@ -32,6 +38,13 @@ image = (
         f"echo '{RATTLE_SHA256}  /tmp/rattle.tar.gz' | sha256sum -c -",
         "mkdir /opt/rattle && tar -xzf /tmp/rattle.tar.gz -C /opt/rattle --strip-components=1",
         "rm /tmp/rattle.tar.gz",
+        "mkdir /opt/model",
+    )
+    .run_commands(
+        *(
+            f"curl -fL --retry 3 -o /opt/model/{name} {MODEL}/{name} && echo '{sha256}  /opt/model/{name}' | sha256sum -c -"
+            for name, sha256 in MODEL_SHA256.items()
+        )
     )
     .add_local_dir(
         pathlib.Path(__file__).parent,

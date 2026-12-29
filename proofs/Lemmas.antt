@@ -3,7 +3,7 @@ mod Lemmas where
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, drop_next, same_or_not, take_next
 from Rattle.kvproof.specs use
-    RestScrubbed, Saved, count, has, is_for, same_owner, once, same_tokens, saved, users, without, zeros
+    CanRead, RestScrubbed, Saved, count, first, has, is_for, may_read, visible, same_owner, once, same_tokens, saved, users, without, zeros
 from Rattle.kvproof.types use Entry, Owner, Public, User
 from RattleGenerated.Prelude use
     Bool, List, None, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, refl, take, true, ℕ, ⊤, ◌&&◌,
@@ -163,6 +163,64 @@ same_tokens_is (x ∷ one) [] = (λ no. absurd grind_qf, λ no. absurd grind_qf)
 same_tokens_is (x ∷ one) (y ∷ other) =
     let ih = same_tokens_is one other in
     (λ yes_. let rest : one ≡ other = ih.0 grind in grind, λ same. let rest = ih.1 grind_qf in grind)
+
+-- ---- What a user can see
+
+can_read : (user : ℕ) (owner : Owner) → may_read user owner ≡ true → CanRead user owner
+can_read user Public _ = tt
+can_read user (User id) yes_ = grind
+
+may_too : (user : ℕ) (owner : Owner) → CanRead user owner → may_read user owner ≡ true
+may_too user Public _ = refl
+may_too user (User id) same = grind
+
+pass_by : (user : ℕ) (tokens : List ℕ) (e : Saved) (rest : List Saved) (may same : Bool)
+    → may_read user e.owner ≡ may
+    → same_tokens tokens e.tokens ≡ same
+    → (CanRead user e.owner → e.tokens ≢ tokens)
+    → first tokens (visible user (e ∷ rest)) ≡ first tokens (visible user rest)
+pass_by user tokens e rest false _ is _ _ =
+    ap (λ it. first tokens (cond it (e ∷ visible user rest) (visible user rest))) is
+pass_by user tokens e rest true true is is2 miss =
+    absurd (miss (can_read user e.owner is) (sym ((same_tokens_is tokens e.tokens).0 is2)))
+pass_by user tokens e rest true false is is2 _ =
+    ap (λ it. first tokens (cond it (e ∷ visible user rest) (visible user rest))) is
+    ∙ ap (λ it. cond it (Some e.bytes) (first tokens (visible user rest))) is2
+
+-- An entry that isn't a match for the user changes nothing.
+pass : (user : ℕ) (tokens : List ℕ) (e : Saved) (rest : List Saved)
+    → (CanRead user e.owner → e.tokens ≢ tokens)
+    → first tokens (visible user (e ∷ rest)) ≡ first tokens (visible user rest)
+pass user tokens e rest = pass_by user tokens e rest _ _ refl refl
+
+-- If no entry before one that matches is a match, that one is the first.
+pub first_is : (user : ℕ) (tokens : List ℕ) (all : List Saved) (i : ℕ) (it : Saved)
+    → get_elem? all i ≡ Some it
+    → CanRead user it.owner
+    → it.tokens ≡ tokens
+    → ((j : ℕ) (entry : Saved) → j < i → get_elem? all j ≡ Some entry → CanRead user entry.owner → entry.tokens ≢ tokens)
+    → first tokens (visible user all) ≡ Some it.bytes
+first_is user tokens [] i it at _ _ _ = absurd grind_qf
+first_is user tokens (e ∷ rest) zero it at reads same _ =
+    let is : e ≡ it = grind_qf in
+    let may : may_read user e.owner ≡ true =
+      ap (λ (one : Saved). may_read user one.owner) is ∙ may_too user it.owner reads in
+    let match : same_tokens tokens e.tokens ≡ true =
+      (same_tokens_is tokens e.tokens).1 (sym (ap (λ (one : Saved). one.tokens) is ∙ same)) in
+    ap (λ yes_. first tokens (cond yes_ (e ∷ visible user rest) (visible user rest))) may
+    ∙ ap (λ yes_. cond yes_ (Some e.bytes) (first tokens (visible user rest))) match
+    ∙ ap (λ (one : Saved). Some one.bytes) is
+first_is user tokens (e ∷ rest) (suc i) it at reads same before =
+    pass user tokens e rest (before 0 e omega refl)
+    ∙ first_is user tokens rest i it at reads same (λ j entry less. before (suc j) entry omega)
+
+-- If no entry is a match, there is no first one.
+pub first_none : (user : ℕ) (tokens : List ℕ) (all : List Saved)
+    → ((j : ℕ) (entry : Saved) → get_elem? all j ≡ Some entry → CanRead user entry.owner → entry.tokens ≢ tokens)
+    → first tokens (visible user all) ≡ None
+first_none user tokens [] _ = refl
+first_none user tokens (e ∷ rest) miss =
+    pass user tokens e rest (miss 0 e refl) ∙ first_none user tokens rest (λ j. miss (suc j))
 
 pub same_owner_itself : (owner : Owner) → same_owner owner owner ≡ true
 same_owner_itself Public = refl

@@ -2,7 +2,7 @@
 
 from Rattle.kvproof.types use Entry, Owner, Public, User
 from RattleGenerated.Prelude use
-    Bool, List, [], cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
 from native.List use get_or, replicate
 
 -- Who may read an entry: everybody if it is public, and otherwise only its owner.
@@ -22,6 +22,16 @@ saved _ [] = []
 saved pool (entry ∷ rest) =
     record { owner = entry.owner; tokens = entry.tokens; bytes = take entry.used (get_or pool entry.block []) }
     ∷ saved pool rest
+
+-- The same question as `CanRead`, with `true` or `false` for an answer.
+abbrev pub may_read : (user : ℕ) → Owner → Bool
+may_read _ Public = true
+may_read user (User owner) = eqb user owner
+
+-- The entries that a user may read, in order. Nothing of the others is left, not even their number.
+abbrev pub visible : (user : ℕ) → List Saved → List Saved
+visible _ [] = []
+visible user (entry ∷ rest) = cond (may_read user entry.owner) (entry ∷ visible user rest) (visible user rest)
 
 -- How many entries use a block.
 abbrev pub users : (block : ℕ) → List Entry → ℕ
@@ -59,6 +69,11 @@ same_tokens [] [] = true
 same_tokens [] (_ ∷ _) = false
 same_tokens (_ ∷ _) [] = false
 same_tokens (x ∷ xs) (y ∷ ys) = eqb x y && same_tokens xs ys
+
+-- The data of the first entry with exactly these tokens.
+abbrev pub first : (tokens : List ℕ) → List Saved → Option (List ℕ)
+first _ [] = None
+first tokens (entry ∷ rest) = cond (same_tokens tokens entry.tokens) (Some entry.bytes) (first tokens rest)
 
 -- Whether an entry has this owner and exactly these tokens.
 abbrev pub is_for : Owner → (tokens : List ℕ) → Saved → Bool

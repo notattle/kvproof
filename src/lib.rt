@@ -154,6 +154,8 @@ impl Cache {
     /// - `found`: the bytes that it returns are the exact data of one saved entry. That entry is
     ///   public or belongs to `user`, and has exactly the tokens that were asked for.
     /// - `useful`: if the cache has such an entry, it doesn't return `None`.
+    /// - `no_influence`: the answer is a function of the tokens and of the entries that `user` may read.
+    ///   So the entries of other users can't change it.
     pub fn lookup(&self, user: u64, tokens: &[u32]) -> Option<&[u8]>
         ensures found {
             (found : _) → result ≡ Some found
@@ -163,6 +165,12 @@ impl Cache {
         ensures useful {
             (i : ℕ) (entry : _) → get_elem? (specs.saved self.now.pool self.now.entries) i ≡ Some entry
             → specs.CanRead user entry.owner → entry.tokens ≡ tokens.now → result ≢ None
+        }
+        ensures no_influence {
+            ((found : _) → result ≡ Some found
+              → specs.first tokens.now (specs.visible user (specs.saved self.now.pool self.now.entries)) ≡ Some found.now)
+            × (result ≡ None
+              → specs.first tokens.now (specs.visible user (specs.saved self.now.pool self.now.entries)) ≡ None)
         }
     {
         match self.find(user, tokens) {
@@ -176,6 +184,7 @@ impl Cache {
     /// - `isolation`: that entry is public or belongs to `user`.
     /// - `exact`: it has exactly the tokens that were asked for.
     /// - `useful`: if there is such an entry, it doesn't return `None`.
+    /// - `first`: no such entry comes before it.
     fn find(&self, user: u64, tokens: &[u32]) -> Option<usize>
         ensures place { (i : ℕ) → result ≡ Some i → i < length self.now.entries }
         ensures isolation {
@@ -189,6 +198,10 @@ impl Cache {
         ensures useful {
             (i : ℕ) (entry : _) → get_elem? self.now.entries i ≡ Some entry
             → specs.CanRead user entry.owner → entry.tokens ≡ tokens.now → result ≢ None
+        }
+        ensures first {
+            (i j : ℕ) (entry : _) → result ≡ Some i → j < i → get_elem? self.now.entries j ≡ Some entry
+            → specs.CanRead user entry.owner → entry.tokens ≢ tokens.now
         }
     {
         let mut index = 0;

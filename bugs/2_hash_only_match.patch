@@ -24,19 +24,19 @@ index 29e74a2..009d5de 100644
 +  mix = λ now. hash_of now.mixed now.mix-iterator ≡ hash_of 14695981039346656037 now.tokens.now;
 +}
 diff --git a/specs/Lib.antt b/specs/Lib.antt
-index 96cfc57..808d00d 100644
+index c98dba7..c288c0a 100644
 --- a/specs/Lib.antt
 +++ b/specs/Lib.antt
 @@ -2,7 +2,7 @@
  
  from Rattle.kvproof.types use Entry, Owner, Public, User
  from RattleGenerated.Prelude use
--    Bool, List, [], cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
-+    Bool, List, [], bit_xor, cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌^◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+-    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
++    Bool, List, None, Option, Some, [], bit_xor, cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌^◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
  from native.List use get_or, replicate
  
  -- Who may read an entry: everybody if it is public, and otherwise only its owner.
-@@ -74,3 +74,8 @@ without owner tokens (entry ∷ rest) =
+@@ -89,3 +89,8 @@ without owner tokens (entry ∷ rest) =
  abbrev pub has : Owner → (tokens : List ℕ) → List Saved → Bool
  has _ _ [] = false
  has owner tokens (entry ∷ rest) = is_for owner tokens entry || has owner tokens rest
@@ -46,7 +46,7 @@ index 96cfc57..808d00d 100644
 +hash mixed [] = mixed
 +hash mixed (token ∷ rest) = hash (bit_xor mixed token * 1099511628211 % 2 ^ 64) rest
 diff --git a/src/lib.rt b/src/lib.rt
-index 630c39a..f81d832 100644
+index e6bc1bf..15fc02e 100644
 --- a/src/lib.rt
 +++ b/src/lib.rt
 @@ -93,6 +93,17 @@ fn is_for(owner: &Owner, tokens: &[u32], entry: &Entry) -> bool
@@ -67,7 +67,7 @@ index 630c39a..f81d832 100644
  /// Writes `bytes` over the start of a block, and leaves the bytes after it.
  fn write(block: &mut Vec<u8>, bytes: &[u8])
      ensures { length bytes.now ≤ length block.old → block.new ≡ bytes.now ++ drop (length bytes.now) block.old }
-@@ -194,7 +205,7 @@ impl Cache {
+@@ -207,7 +218,7 @@ impl Cache {
          let mut index = 0;
          'scan: while index < self.entries.len() {
              let entry = &self.entries[index];
