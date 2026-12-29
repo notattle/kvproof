@@ -143,7 +143,10 @@ refused() { # NAME PATTERN
   bazel build "${BAZEL_FLAGS[@]}" "$CRATE" >"$LOG" 2>&1 || status=$?
   [ "$status" != 0 ] || stop "the build accepted $1"
   grep -E '^error|^ +goal |^found ' "$LOG"
-  [ "$(grep -cE '^error' "$LOG")" = 1 ] || { cat "$LOG"; stop "$1 was refused for more than one reason"; }
+  # The build checks a crate with and without its tests at the same time, so it can report one error twice.
+  # The line after an error has its place. The same error at the same place is one reason.
+  [ "$(grep -A1 -E '^error' "$LOG" | grep -v '^--$' | paste - - | sort -u | wc -l)" = 1 ] ||
+    { cat "$LOG"; stop "$1 was refused for more than one reason"; }
   grep -qE "$2" "$LOG" || { cat "$LOG"; stop "$1 was refused for another reason"; }
   echo "bazel build exited with $status: refused, as expected"
 }
