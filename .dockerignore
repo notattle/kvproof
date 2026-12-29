@@ -1,0 +1,4 @@
+.git
+bazel-*
+**/.env*
+**/__pycache__

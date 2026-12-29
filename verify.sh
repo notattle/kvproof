@@ -1,30 +1,91 @@
 #!/bin/bash
-# Proves, tests and attacks the cache, the engine and the block manager, and runs the model and vLLM. modal_build.py runs this in a new Modal container.
+# Proves, tests and attacks the cache, the engine and the block manager, and runs the model and vLLM. Run it only in a container, because it edits the files here while it plants bugs. The Dockerfile and modal_build.py do that.
 # It exits with 0 only if every step below gives the expected result.
+#
+#     verify.sh          runs everything
+#     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, bugs-cache, bugs-engine, bugs-server or bugs-blocks
+#     verify.sh docs     checks only the documents. It changes nothing and needs no container.
 set -euo pipefail
 cd "$(dirname "$0")"
 
+PART=${1:-all}
+case $PART in all | docs | proofs | vllm | bugs-cache | bugs-engine | bugs-server | bugs-blocks) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
+
 BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
 LOG=$(mktemp)
-# modal_build.py puts the files of the two models here.
+# The image has the files of the two models here.
 MODEL=/opt/model
 CHAT=/opt/smol
-CRATE=//:kvproof
+CRATE=//cache:kvproof
 step() { printf '\n=== %s\n' "$*"; }
 stop() { printf 'verify: FAILED: %s\n' "$*" >&2; exit 1; }
 # Leaves out Bazel's progress lines.
 quiet() { grep -vE '^(Analyzing|Loading|Computing|Starting|$)' "$1" || true; }
+
+if part docs; then
+step "0. The documents: links, and what they count"
+python3 - <<'PYTHON' || stop "the documents"
+import glob, os, re, sys
+
+problems = []
+pages = sorted(glob.glob("*.md") + glob.glob("docs/*.md") + glob.glob(".claude/skills/*/SKILL.md"))
+text = {page: open(page, encoding="utf-8").read() for page in pages}
+
+
+def anchors(page):
+    # Lines in a code block that start with # are no headings.
+    prose = re.sub(r"^ *```.*?^ *```", "", text[page], flags=re.M | re.S)
+    return [re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+ (.*)$", prose, re.M)]
+
+
+for page in pages:
+    for link in re.findall(r"\]\(([^)\s]+)\)", text[page]):
+        if link.startswith("http"):
+            continue
+        path, _, heading = link.partition("#")
+        target = os.path.normpath(os.path.join(os.path.dirname(page), path)) if path else page
+        if not os.path.exists(target):
+            problems.append(f"{page}: {link} does not exist")
+        elif heading and target in text and heading not in anchors(target):
+            problems.append(f"{page}: {link} has no such heading")
+    if page.startswith("docs/") and page not in re.findall(r"docs/[a-z-]+\.md", text["README.md"]):
+        problems.append(f"README.md does not link to {page}")
+
+if len(text["README.md"].split()) > 800:
+    problems.append("README.md has more than 800 words")
+bugs = len(glob.glob("bugs/*.patch"))
+for page in pages:
+    for count in re.findall(r"plants?(?:ed)? (\d+) bugs|(\d+) planted bugs", text[page]):
+        count = "".join(count)
+        if int(count) != bugs:
+            problems.append(f"{page} says {count} planted bugs, and bugs/ has {bugs}")
+for crate in sorted(os.path.dirname(build) for build in glob.glob("*/BUILD.bazel")):
+    if crate.startswith("bazel-"):
+        continue
+    for page in ("docs/structure.md",):
+        if not re.search(rf"`{crate}[`/]", text[page]):
+            problems.append(f"{page} does not name the crate {crate}")
+print("\n".join(problems) or f"{len(pages)} pages: every link works, and the counts fit")
+sys.exit(bool(problems))
+PYTHON
+fi
+if [ "$PART" = docs ]; then echo "verify: the part docs gave the expected result"; exit; fi
 
 step "1. The compiler is the pinned one"
 echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  /opt/rattle/rattle/build/rattle" |
   sha256sum -c -
 
 step "2. Our text takes no shortcut"
-BUILDS=(BUILD.bazel demo/BUILD.bazel model/BUILD.bazel engine/BUILD.bazel story/BUILD.bazel compare/BUILD.bazel
-  chat/BUILD.bazel server/BUILD.bazel serve/BUILD.bazel blocks/BUILD.bazel plug/BUILD.bazel)
-OURS=("${BUILDS[@]}" src specs proofs demo/src demo/proofs model/src engine/src engine/specs engine/proofs story/src story/proofs
-  compare/src chat/src server/src server/specs server/proofs serve/src serve/proofs
-  blocks/src blocks/specs blocks/proofs plug/src)
+# Every folder with a BUILD.bazel is a crate of ours, so a new crate cannot be forgotten here.
+mapfile -t BUILDS < <(find . -mindepth 2 -maxdepth 2 -name BUILD.bazel -not -path './bazel-*' | sed 's@^\./@@' | LC_ALL=C sort)
+OURS=("${BUILDS[@]}")
+for build in "${BUILDS[@]}"; do
+  for folder in src specs proofs; do
+    if [ -d "${build%BUILD.bazel}$folder" ]; then OURS+=("${build%BUILD.bazel}$folder"); fi
+  done
+done
+[ "$(find . -name BUILD.bazel -not -path './bazel-*' | wc -l)" = "${#BUILDS[@]}" ] || stop "a crate is not in a folder at the top"
 # Comments don't count. In code they start with //, in AnTT with --, and in Bazel files with #.
 text() { grep -rn '' "${OURS[@]}" | sed -E 's@^([^:]*\.rt:[0-9]+:.*)//.*@\1@; s@^([^:]*\.antt:[0-9]+:)[[:space:]]*--.*@\1@; s@^([^:]*\.bazel:[0-9]+:)#.*@\1@'; }
 BANNED='\b(unsafe|extern|asm|axioms?|Axiom|by_hand|proved|unproved|unproved_tests|proves_on_build|cc_deps|rust_deps|assume|panics_only_if|total_if)\b'
@@ -35,6 +96,7 @@ if text | grep -E '(^|[^-[:alnum:]_])requires($|[^[:alnum:]_])'; then stop "a fu
 echo "no function has a requires clause, so no input is ruled out"
 echo "crates that ours depend on: $(grep -ohE '"(//|@rattle//library)[^"]*"' "${BUILDS[@]}" | grep -v visibility | sort -u | xargs)"
 
+if part proofs; then
 step "3. A clean build, with every proof"
 bazel clean --expunge >"$LOG" 2>&1
 start=$(date +%s)
@@ -55,7 +117,7 @@ fi
 echo "no axiom was printed, and no list of axioms was written"
 
 step "5. The ordinary tests"
-bazel test "${BAZEL_FLAGS[@]}" --test_output=all //:kvproof_test //engine:engine_test //server:server_test //blocks:blocks_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
+bazel test "${BAZEL_FLAGS[@]}" --test_output=all //cache:kvproof_test //engine:engine_test //server:server_test //blocks:blocks_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
 grep -E '^(ok|FAILED|failed|100000)|passed' "$LOG"
 
 step "6. The demos: the cache alone, then the engine with the real model"
@@ -73,6 +135,7 @@ printf 'What is the capital of France?\nAnd of Italy?\n' | bazel-bin/chat/chat "
 
 step "8. The server, over real connections"
 serve/demo.sh bazel-bin/serve/serve "$CHAT" 2>&1 || stop "the server"
+fi
 
 # Builds an edited copy of our text, which has to be refused for one stated reason.
 refused() { # NAME PATTERN
@@ -80,13 +143,18 @@ refused() { # NAME PATTERN
   bazel build "${BAZEL_FLAGS[@]}" "$CRATE" >"$LOG" 2>&1 || status=$?
   [ "$status" != 0 ] || stop "the build accepted $1"
   grep -E '^error|^ +goal |^found ' "$LOG"
-  [ "$(grep -cE '^error' "$LOG")" = 1 ] || { cat "$LOG"; stop "$1 was refused for more than one reason"; }
+  # The build checks a crate with and without its tests at the same time, so it can report one error twice.
+  # The line after an error has its place. The same error at the same place is one reason.
+  [ "$(grep -A1 -E '^error' "$LOG" | grep -v '^--$' | paste - - | sort -u | wc -l)" = 1 ] ||
+    { cat "$LOG"; stop "$1 was refused for more than one reason"; }
   grep -qE "$2" "$LOG" || { cat "$LOG"; stop "$1 was refused for another reason"; }
   echo "bazel build exited with $status: refused, as expected"
 }
 
+if part vllm; then
 step "9. The block manager inside vLLM 0.36.0, compared with vLLM's own"
 RUNS=$(mktemp -d)
+bazel build "${BAZEL_FLAGS[@]}" //plug >"$LOG" 2>&1 || { cat "$LOG"; stop "the proved build of plug"; }
 # Modal adds its own Python packages to a machine through this variable. vLLM runs without them.
 unset PYTHONPATH
 export NOTATTLE_PLUG="$PWD/bazel-bin/plug/plug" PYTHONDONTWRITEBYTECODE=1
@@ -104,22 +172,25 @@ for program in cancel compare; do
   done
   python3 "vllm_plugin/$program.py" check "$RUNS/$program-own.json" "$RUNS/$program-notattle.json" || stop "$program.py: the runs differ"
 done
+fi
 
+if part proofs; then
 step "10. The prover refuses a hole and a new axiom"
-cp proofs/Lib.antt "$LOG.lib"
-printf '\nunfinished : (n m : ℕ) → n ≡ m\nunfinished n m = ?\n' >>proofs/Lib.antt
+cp cache/proofs/Lib.antt "$LOG.lib"
+printf '\nunfinished : (n m : ℕ) → n ≡ m\nunfinished n m = ?\n' >>cache/proofs/Lib.antt
 refused "a hole" 'hole|goal'
-cp "$LOG.lib" proofs/Lib.antt
-printf '\naxiom cheat : (n m : ℕ) → n ≡ m\n' >>proofs/Lib.antt
+cp "$LOG.lib" cache/proofs/Lib.antt
+printf '\naxiom cheat : (n m : ℕ) → n ≡ m\n' >>cache/proofs/Lib.antt
 refused "an axiom" 'axiom'
-cp "$LOG.lib" proofs/Lib.antt
+cp "$LOG.lib" cache/proofs/Lib.antt
+fi
 
-step "11. The planted bugs, one at a time"
+if [ "$PART" = all ] || [[ $PART = bugs-* ]]; then step "11. The planted bugs, one at a time"; fi
 TABLE=$(mktemp)
 # SOURCE and CRATE say which crate the next bugs are in.
-SOURCE=src/lib.rt
+SOURCE=cache/src/lib.rt
 # A bug is refused at a goal that nothing proves, or at a step of a proof that we wrote by hand.
-# For the second kind, STEP names the step (a `let` in proofs/Lib.antt) that the bug makes false.
+# For the second kind, STEP names the step (a `let` in cache/proofs/Lib.antt) that the bug makes false.
 # CLAUSE is a clause of an ensures, or with a step it can be the name of another goal, such as a loop's.
 plant() { # PATCH FUNCTION CLAUSE RULE [STEP]
   local tests=${CRATE}_test
@@ -153,6 +224,7 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP]
   git apply -R -p1 "bugs/$1.patch"
   printf '| %-46s | refused: %-19s | %-15s |\n' "$1" "$3" "$caught" >>"$TABLE"
 }
+if part bugs-cache; then
 plant 1_no_owner_check             impl-Cache-find       isolation        "isolation"
 plant 2_hash_only_match            impl-Cache-find       exact            "exact match"
 plant 3_lookup_always_empty        impl-Cache-find       useful           "usefulness"
@@ -163,11 +235,15 @@ plant 7_delete_ignores_owner       is_for                owner_and_tokens "hones
 plant 8_delete_leaves_a_copy       impl-Cache-remove_all honest           "honest delete"
 plant 9_insert_picks_used_block    impl-Cache-pick       unused           "no sharing"
 plant 10_lookup_prefers_the_last_entry   impl-Cache-find first            "no influence"
+fi
+if part bugs-engine; then
 CRATE=//engine:engine SOURCE=engine/src/lib.rt
 plant 11_engine_looks_up_as_wrong_user   start           right_context    "right context"
 plant 12_engine_saves_private_as_public  keep            honest           "honest saving"
 plant 13_engine_loads_a_non_prefix       start           right_context    "right context"
 plant 14_engine_keeps_working_memory     load            clean            "clean start"
+fi
+if part bugs-server; then
 CRATE=//server:server SOURCE=server/src/lib.rt
 plant 15_server_takes_no_key_as_user_0     admit   right_user   "right user"
 plant 16_server_matches_the_start_of_a_key user_of exact        "exact key"    is
@@ -175,6 +251,8 @@ plant 17_server_keeps_the_last_user        admit   right_user   "right user"   w
 plant 18_server_cuts_a_long_prompt         impl-Server-M-respond right_answer "right answer" prompted
 plant 19_server_repeats_the_last_response  impl-Server-M-respond right_answer "right answer" sent
 plant 20_server_saves_for_everybody        impl-Server-M-respond right_answer "right answer" saved
+fi
+if part bugs-blocks; then
 CRATE=//blocks:blocks SOURCE=blocks/src/lib.rt
 plant 21_removing_one_holder_frees_a_shared_block  mark               each-preserved      "no early reuse"         next
 plant 22_cancel_leaves_unfilled_blocks_findable    impl-Manager-begin honest              "failure is not success"
@@ -184,9 +262,12 @@ plant 25_late_done_ends_newer_work                 impl-Manager-job   found     
 plant 26_rejected_work_counts_as_filled            impl-Manager-end   invariant_of-self-3 "failure is not success" filled_before
 plant 27_same_hash_counts_as_same_text             find               right               "right content"
 plant 28_lookup_drops_the_user                     find               right               "same user"
+fi
 
 step "Result"
-echo "| Planted bug                                    | Proved build                 | Tests that fail |"
-echo "|------------------------------------------------|------------------------------|-----------------|"
-cat "$TABLE"
-echo "verify: all steps gave the expected result"
+if [ -s "$TABLE" ]; then
+  echo "| Planted bug                                    | Proved build                 | Tests that fail |"
+  echo "|------------------------------------------------|------------------------------|-----------------|"
+  cat "$TABLE"
+fi
+if [ "$PART" = all ]; then echo "verify: all steps gave the expected result"; else echo "verify: the part $PART gave the expected result"; fi

@@ -1,0 +1,95 @@
+# Checks every proof, runs the tests and plants the bugs. Each part of verify.sh gets its own machine.
+#
+# It runs on each push to main, and on a pull request when a maintainer writes the comment /verify.
+name: Verify
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # Only a maintainer's /verify shares a group with other runs, so no other comment can cancel one.
+  group: >-
+    verify-${{ github.event_name != 'issue_comment' && github.ref ||
+    github.event.comment.body == '/verify' &&
+    contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+    github.event.issue.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request && github.event.comment.body == '/verify' &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+      statuses: write
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - name: Find the commit and mark it as pending
+        id: commit
+        run: |
+          commit=$GITHUB_SHA
+          if [ -n "$PULL" ]; then commit=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL" --jq .head.sha); fi
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$commit" -f context=verify -f state=pending -f target_url="$RUN" --silent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.issue.number }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  verify:
+    needs: start
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # This job runs the code of the pull request, so it can only read.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [proofs, bugs-cache, bugs-engine, bugs-server, bugs-blocks]
+        target: [proofs]
+        include:
+          - part: vllm
+            target: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.start.outputs.commit }}
+          persist-credentials: false
+      - name: Build the image
+        run: docker build -t notattle ${TARGET:+--target "$TARGET"} .
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Run this part
+        run: docker run --rm notattle bash verify.sh "$PART"
+        env:
+          PART: ${{ matrix.part }}
+
+  finish:
+    needs: [start, verify]
+    if: ${{ !cancelled() && needs.start.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      statuses: write
+    steps:
+      - name: Mark the commit with the result
+        run: |
+          state=failure; if [ "$RESULT" = success ]; then state=success; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f context=verify -f state="$state" -f target_url="$RUN" --silent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.verify.result }}
+          COMMIT: ${{ needs.start.outputs.commit }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

@@ -1,7 +1,7 @@
-diff --git a/src/lib.rt b/src/lib.rt
+diff --git a/cache/src/lib.rt b/cache/src/lib.rt
 index 630c39a..df1a1fd 100644
---- a/src/lib.rt
-+++ b/src/lib.rt
+--- a/cache/src/lib.rt
++++ b/cache/src/lib.rt
 @@ -251,7 +251,7 @@ impl Cache {
              (length self.new.pool ≡ length self.old.pool) × (self.new.block_size ≡ self.old.block_size)
          }
