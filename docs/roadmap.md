@@ -1,6 +1,6 @@
 # Roadmap
 
-The order can change, because the benchmark can show that another step matters more.
+The block manager inside vLLM leads, because people can use it with the engine that they already run. Our own engine shows that the whole path from a key to a response can be proved, and it follows.
 
 ## Done
 
@@ -11,15 +11,15 @@ The order can change, because the benchmark can show that another step matters m
 
 ## Next
 
-1. A benchmark against vLLM on the same CPU, then faster math with vectors and threads.
-2. Faster first use in the block manager. Requests with the same beginning that arrive together could wait one step for the first one, instead of reading the same text again.
-3. Small shared pages in our own engine, and removal of old entries with a memory limit for each user. This step also has entries that expire, and a test of what timing still tells about other users.
-4. Many requests in one step, and long prompts that are read in parts.
-5. Smaller number formats, and guessing several tokens ahead.
-6. One GPU. Rattle cannot prove GPU code, so the GPU's math will be trusted, and a proved program on the CPU will decide which memory each request can use.
+1. No slowdown with an empty cache. Requests with the same beginning that arrive together will wait for the first one, instead of reading the same text again.
+2. The block manager in vLLM on one GPU. Rattle cannot prove GPU code, so the GPU stays trusted, and the proved program decides which memory each request can use.
+3. A real transfer of saved context between two vLLM processes, with cancels and late messages.
+4. A memory limit for each user, entries that expire, and a test of what timing still tells about other users.
 
 ## Later
 
 - A customer ID for each request, for apps that send all their customers under one key
+- In our own engine: a benchmark against vLLM, faster math, small shared pages, many requests in one step, smaller number formats and a GPU
 - Development on Macs with an Apple processor
-- Several GPUs, separate machines for reading and writing, context on disk, LoRA, and forced output formats
+
+If you run vLLM or SGLang for many customers, please [open an issue](https://github.com/notattle/notattle/issues) and tell us what would stop you from using this.
