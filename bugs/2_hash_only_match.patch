@@ -1,7 +1,7 @@
-diff --git a/proofs/Invariants.antt b/proofs/Invariants.antt
+diff --git a/cache/proofs/Invariants.antt b/cache/proofs/Invariants.antt
 index 29e74a2..009d5de 100644
---- a/proofs/Invariants.antt
-+++ b/proofs/Invariants.antt
+--- a/cache/proofs/Invariants.antt
++++ b/cache/proofs/Invariants.antt
 @@ -1,9 +1,9 @@
  from RattleGenerated.Prelude use ThisTarget
  mod invariants ⦃this_target : ThisTarget⦄ where
@@ -23,10 +23,10 @@ index 29e74a2..009d5de 100644
 +hash = record {
 +  mix = λ now. hash_of now.mixed now.mix-iterator ≡ hash_of 14695981039346656037 now.tokens.now;
 +}
-diff --git a/specs/Lib.antt b/specs/Lib.antt
+diff --git a/cache/specs/Lib.antt b/cache/specs/Lib.antt
 index c98dba7..c288c0a 100644
---- a/specs/Lib.antt
-+++ b/specs/Lib.antt
+--- a/cache/specs/Lib.antt
++++ b/cache/specs/Lib.antt
 @@ -2,7 +2,7 @@
  
  from Rattle.kvproof.types use Entry, Owner, Public, User
@@ -45,10 +45,10 @@ index c98dba7..c288c0a 100644
 +abbrev pub hash : ℕ → List ℕ → ℕ
 +hash mixed [] = mixed
 +hash mixed (token ∷ rest) = hash (bit_xor mixed token * 1099511628211 % 2 ^ 64) rest
-diff --git a/src/lib.rt b/src/lib.rt
+diff --git a/cache/src/lib.rt b/cache/src/lib.rt
 index e6bc1bf..15fc02e 100644
---- a/src/lib.rt
-+++ b/src/lib.rt
+--- a/cache/src/lib.rt
++++ b/cache/src/lib.rt
 @@ -93,6 +93,17 @@ fn is_for(owner: &Owner, tokens: &[u32], entry: &Entry) -> bool
      same_owner(owner, &entry.owner) && entry.tokens.as_slice() == tokens
  }

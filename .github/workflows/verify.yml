@@ -1,0 +1,43 @@
+# Checks every proof, runs the tests and plants the bugs. Each part of verify.sh gets its own machine.
+name: Verify
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [proofs, bugs-cache, bugs-engine, bugs-server, bugs-blocks]
+        target: [proofs]
+        include:
+          - part: vllm
+            target: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build -t notattle ${TARGET:+--target "$TARGET"} .
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Run this part
+        run: docker run --rm notattle bash verify.sh "$PART"
+        env:
+          PART: ${{ matrix.part }}

@@ -1,7 +1,7 @@
-diff --git a/proofs/Lib.antt b/proofs/Lib.antt
+diff --git a/cache/proofs/Lib.antt b/cache/proofs/Lib.antt
 index 48f71ad..0a4a222 100644
---- a/proofs/Lib.antt
-+++ b/proofs/Lib.antt
+--- a/cache/proofs/Lib.antt
++++ b/cache/proofs/Lib.antt
 @@ -11,7 +11,7 @@ from Rattle.kvproof.crate.needs use
      impl-Cache-delete-returns-clause-gone-goal, impl-Cache-delete_public-returns-clause-gone-goal,
      impl-Cache-lookup-returns-clause-found-goal, impl-Cache-lookup-returns-clause-useful-goal,
@@ -79,10 +79,10 @@ index 48f71ad..0a4a222 100644
 +    let there = saved_at old.pool old.entries known.sweep.at {entry = known.element-value.value} grind_qf in
 +    sym (sweep_has known.args.owner known.args.tokens.now (saved old.pool old.entries) known.sweep.at there
 +      (sym known.is_for.ensures.owner_and_tokens ∙ known.if-is_for.is))
-diff --git a/src/lib.rt b/src/lib.rt
+diff --git a/cache/src/lib.rt b/cache/src/lib.rt
 index e6bc1bf..34c7fe4 100644
---- a/src/lib.rt
-+++ b/src/lib.rt
+--- a/cache/src/lib.rt
++++ b/cache/src/lib.rt
 @@ -410,7 +410,7 @@ impl Cache {
          'sweep: while at < self.entries.len() {
              if is_for(&owner, tokens, &self.entries[at]) {
