@@ -2,7 +2,7 @@
 
 #![dialect(Rust)]
 
-use engine::{Choice, Engine};
+use engine::{Choice, Engine, LIKELIEST};
 use model::{Model, Tokenizer};
 use std::time::Instant;
 
@@ -121,6 +121,12 @@ fn cached(folder: &str, tokenizer: &Tokenizer) {
     assert!(texts[1] == texts[2], "the same seed gives another text");
     assert!(texts[1] != texts[3], "the seed changes nothing");
     println!("The same seed gave the same text, and another seed gave another text.");
+    let prompt = tokenizer.chat(&chat);
+    assert!(with.save_public(&prompt[..20]));
+    let shared = with.answer(2, &prompt, 16, LIKELIEST);
+    let alone = without.answer(2, &prompt, 16, LIKELIEST);
+    assert!(shared.reused == 20 && alone.reused == 0 && shared.text == alone.text, "the public start changes the text");
+    println!("Another user reused only the 20 public tokens of {}, and got the same text as without the cache.", prompt.len());
 }
 
 #[unconfined]

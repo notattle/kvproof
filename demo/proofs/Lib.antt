@@ -3,14 +3,15 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Auto use with_lists
-from Rattle.demo.crate.needs use anas_save_changes_nothing-returns-goal, ben_reuses_anas_block-returns-goal
+from Rattle.demo.crate.needs use anas_save_changes_nothing-returns-goal, ben_reuses_anas-returns-goal, ben_reuses_anas_block-returns-goal
+from Rattle.engine.specs use held, kept as kept_context, longest
 from Rattle.kvproof.specs use Saved, first, may_read, same_tokens, saved, visible, without
 from Rattle.kvproof.types use Full, Inserted, Stored, TooLong, User
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from native.List use get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
 
--- Rattle's own tactic answers every goal but the one below.
+-- Rattle's own tactic answers every goal but the ones below.
 pub from Rattle.core.specs.Lemmas.Auto use with_lists as default_tactic
 
 -- What the cache keeps for a user.
@@ -122,3 +123,24 @@ anas_save_changes_nothing-returns known =
           ap (λ pool. visible 2 (saved pool new.entries)) is.1 ∙ ap (λ entries. visible 2 (saved old.pool entries)) is.0
       ] in
     one ∙ ap (first asked) (sym same) ∙ sym two
+
+-- ---- Ana's request in a new engine leaves nothing for Ben
+
+unseen_context : (prompt context : List ℕ) (stored : Bool) → visible 2 (kept_context 1 prompt context [] stored) ≡ []
+unseen_context prompt context true = refl
+unseen_context prompt context false = refl
+
+none_to_reuse : (prompt : List ℕ) (count : ℕ) → longest prompt count [] ≡ (0, [])
+none_to_reuse prompt zero = refl
+none_to_reuse prompt (suc count) = none_to_reuse prompt count
+
+pub ben_reuses_anas-returns {𝓁} : ben_reuses_anas-returns-goal {𝓁}
+ben_reuses_anas-returns generics known =
+    let his = known.args.his.now in
+    let hers = known.answer.ensures.right_context in
+    let after : held known.borrow-answer.new.cache ≡ kept_context 1 known.args.hers.now hers.1 [] known.answer.result.stored =
+      hers.5 ∙ ap (λ old. kept_context 1 known.args.hers.now hers.1 old known.answer.result.stored) known.new-engine.ensures.empty in
+    known.answer-2.ensures.no_influence
+    ∙ ap (λ all. (longest his (length his) (visible 2 all)).0) after
+    ∙ ap (λ all. (longest his (length his) all).0) (unseen_context known.args.hers.now hers.1 known.answer.result.stored)
+    ∙ ap (λ (it : ℕ × List ℕ). it.0) (none_to_reuse his (length his))

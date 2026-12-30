@@ -1,4 +1,4 @@
-"""Writes the reference answers with Hugging Face's own code. It runs only inside Modal:
+"""Writes the reference answers with Hugging Face's own code. No build and no test runs it, and it needs torch and transformers:
 
     python make.py MODEL_FOLDER OUTPUT_FOLDER
 

@@ -20,7 +20,7 @@ docker run --rm -it -v notattle-build:/root/.cache notattle bash -c 'bazel build
 
 ## The program
 
-First build it, as in [the development guide](development.md). The program is then `bazel-bin/serve/serve` in the build container, and it runs on Linux with an x86-64 processor. It needs a folder with the files `model.safetensors`, `tokenizer.json` and `config.json` of the model. `modal_build.py` has their addresses and checksums.
+First build it, as in [the development guide](development.md). The program is then `bazel-bin/serve/serve` in the build container, and it runs on Linux with an x86-64 processor. It needs a folder with the files `model.safetensors`, `tokenizer.json` and `config.json` of the model. The [`Dockerfile`](../Dockerfile) has their addresses and checksums.
 
 The key file has one line for each key: a user number, a space, and a key of at least 16 characters. These two keys are fake:
 
