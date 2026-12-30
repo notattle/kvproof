@@ -2,3 +2,4 @@
 bazel-*
 **/.env*
 **/__pycache__
+dist

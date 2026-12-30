@@ -20,6 +20,8 @@ Each crate is one folder at the top:
 
 Dependencies go in one direction: `cache` and `model`, then `engine`, then `server`, then the programs. `blocks` depends on none of them.
 
+`vllm_plugin` is no crate. It has the Python package for vLLM in `src/`, and its tests next to that. Nothing in it is proved, so it makes no decisions about users.
+
 Do not add folders such as `utils`, `common`, `helpers` or `scripts`. They have no topic, so everything ends up in them. If two crates need the same function, put it in the lower one.
 
 Make a new crate only if it has promises that somebody can state without the rest, or if proved and unproved code would mix. Otherwise add a file. A new proved crate also needs its tests, its name in `plant` and a part `bugs-NAME` in `verify.sh`, the same part in the GitHub workflow, its rules in [the claims](proofs.md), and planted bugs.

@@ -32,7 +32,7 @@ struct Block {
     last: u64,
 }
 
-/// A running request. Its first `public` blocks are for everybody.
+/// A running request. Its first `public` blocks are for everybody, because they are in the operator's public text.
 ///
 /// Work was started that writes its first `asked` tokens, and the first `done` are written.
 #[derive(Drop)]
@@ -87,9 +87,11 @@ pub enum Begun {
 /// - `ok`: each block of a request holds the right text, or is unfilled and the request's own.
 /// - `same_user`: all users of a block that isn't public are the same user.
 /// - `one_writer`: while work writes a block, nobody can find it, and no other request holds it.
+/// - `only_operator`: a filled block for everybody holds only the start of the operator's public text.
 #[derive(Drop)]
 pub struct Manager {
     size: usize,
+    public: Vec<u32>,
     blocks: Vec<Block>,
     requests: Vec<Request>,
     jobs: Vec<Job>,
@@ -99,6 +101,7 @@ pub struct Manager {
     ghost ok: { specs.Ok size blocks requests jobs next },
     ghost same_user: { specs.SameUser blocks requests jobs },
     ghost one_writer: { specs.OneWriter size blocks requests jobs },
+    ghost only_operator: { specs.OnlyOperator size public blocks requests },
 }
 
 fn can_use(user: &[u8], block: &Block) -> bool
@@ -296,6 +299,31 @@ fn find(blocks: &[Block], user: &[u8], tokens: &[u32]) -> Option<usize>
     None
 }
 
+/// How many whole blocks at the start of this text are also the start of the operator's public text.
+///
+/// - `right`: these blocks have the same tokens in both texts.
+/// - `longest`: it could not be one more.
+fn public_blocks(public: &[u32], tokens: &[u32], size: usize) -> usize
+    ensures right { specs.IsPublic size public.now tokens.now result }
+    ensures longest { 1 ≤ size → specs.IsPublic size public.now tokens.now (result + 1) → ⊥ }
+{
+    if size == 0 {
+        return 0;
+    }
+    let mut at = 0;
+    let mut count = 0;
+    let mut since = 0;
+    'same: while at < public.len() && at < tokens.len() && public[at] == tokens[at] {
+        at += 1;
+        since += 1;
+        if since == size {
+            count += 1;
+            since = 0;
+        }
+    }
+    count
+}
+
 /// Whether this request will fill the block at `place` of this text, for this user or for everybody.
 fn will_fill(request: &Request, size: usize, user: &[u8], tokens: &[u32], place: usize) -> bool
     ensures exact { result ≡ true ↔ specs.WillFill size user.now tokens.now place request.now }
@@ -310,10 +338,13 @@ fn will_fill(request: &Request, size: usize, user: &[u8], tokens: &[u32], place:
 
 impl Manager {
     /// A manager for `count` blocks of `size` tokens each. `size` can't be 0.
-    pub fn new(count: usize, size: usize) -> Option<Manager>
+    ///
+    /// `public` is the operator's text that all users share. No other function can change it.
+    pub fn new(count: usize, size: usize, public: Vec<u32>) -> Option<Manager>
         ensures empty {
             (manager : _) → result ≡ Some manager
             → (length manager.blocks ≡ count) × (manager.size ≡ size) × (manager.requests ≡ []) × (manager.jobs ≡ [])
+              × (manager.public ≡ public)
         }
         ensures nothing_filled {
             (manager : _) (b : ℕ) (block : _) → result ≡ Some manager → get_elem? manager.blocks b ≡ Some block
@@ -335,7 +366,7 @@ impl Manager {
                 last: 0,
             });
         }
-        Some(Manager { size, blocks, requests: Vec::new(), jobs: Vec::new(), next: 1, clock: 0 })
+        Some(Manager { size, public, blocks, requests: Vec::new(), jobs: Vec::new(), next: 1, clock: 0 })
     }
 
     /// The blocks that a request with this text can reuse, at most `most` of them.
@@ -474,16 +505,16 @@ impl Manager {
         count_idle(&self.used())
     }
 
-    /// Starts a request, and gives it the blocks that it can reuse. The first `public` tokens are for everybody.
+    /// Starts a request, and gives it the blocks that it can reuse.
     ///
     /// - `right`: each block that it gives is filled, for this user or for everybody, with exactly this
     ///   text from its start.
     /// - `longest`: if it could be one more block, no block with that text is there for this user.
     /// - `new_ticket`: the ticket is one that no request and no job had before.
-    /// - `honest`: the request is the only change. Of its blocks, only those that lie whole in the first
-    ///   `public` tokens are for everybody.
+    /// - `honest`: the request is the only change. Of its blocks, exactly those are for everybody whose text
+    ///   from the start is also the start of the operator's public text.
     /// - `unchanged`: after `None`, nothing changed. That happens only when no ticket is left.
-    pub fn start(&mut self, user: Vec<u8>, public: usize, tokens: Vec<u32>, most: usize) -> Option<Started>
+    pub fn start(&mut self, user: Vec<u8>, tokens: Vec<u32>, most: usize) -> Option<Started>
         ensures right {
             (started : _) → result ≡ Some started → (k b : ℕ) → get_elem? started.blocks k ≡ Some b
             → (block : _) × (get_elem? self.old.blocks b ≡ Some block)
@@ -501,9 +532,11 @@ impl Manager {
         ensures honest {
             (started : _) → result ≡ Some started
             → (self.new.blocks ≡ self.old.blocks) × (self.new.jobs ≡ self.old.jobs) × (self.new.size ≡ self.old.size)
-              × (request : _) × (self.new.requests ≡ self.old.requests ++ [ request ])
+              × (self.new.public ≡ self.old.public) × (request : _) × (self.new.requests ≡ self.old.requests ++ [ request ])
               × (request.ticket ≡ started.ticket) × (request.user ≡ user) × (request.tokens ≡ tokens)
-              × (request.blocks ≡ started.blocks) × (request.public ≡ public / self.old.size)
+              × (request.blocks ≡ started.blocks)
+              × specs.IsPublic self.old.size self.old.public tokens request.public
+              × (specs.IsPublic self.old.size self.old.public tokens (request.public + 1) → ⊥)
               × (request.asked ≡ length started.blocks * self.old.size) × (request.done ≡ request.asked)
               × (request.broken ≡ false)
         }
@@ -516,7 +549,7 @@ impl Manager {
         let blocks = self.look(&user, &tokens, most);
         let done = blocks.len() * self.size;
         let given = blocks.to_vec();
-        let public = public / self.size;
+        let public = public_blocks(&self.public, &tokens, self.size);
         self.next += 1;
         self.requests.push(Request { ticket, user, public, tokens, blocks, asked: done, done, broken: false });
         Some(Started { ticket, blocks: given })
@@ -547,6 +580,7 @@ impl Manager {
               × (self.new.requests ≡ set self.old.requests i (specs.with_blocks request given))
               × (self.new.blocks ≡ specs.handed request self.old.clock (length request.blocks) given self.old.blocks)
               × (self.new.jobs ≡ self.old.jobs) × (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size)
+              × (self.new.public ≡ self.old.public)
         }
         ensures full {
             result ≡ types.Full → specs.idle (length self.old.blocks) self.old.requests self.old.jobs < count + reserve
@@ -577,9 +611,11 @@ impl Manager {
     ///
     /// - `honest`: they come after the tokens that it has, and nothing else changes.
     /// - `late`: it returns `false` only when no running request has this ticket, and then nothing changes.
-    /// - `steady`: the next ticket doesn't change, so no ticket is used twice.
+    /// - `steady`: the next ticket doesn't change, so no ticket is used twice. The public text doesn't either.
     pub fn text(&mut self, ticket: u64, tokens: &[u32]) -> bool
-        ensures steady { (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) }
+        ensures steady {
+            (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
+        }
         ensures honest {
             result ≡ true
             → (i : ℕ) × (request : _) × (get_elem? self.old.requests i ≡ Some request) × (request.ticket ≡ ticket)
@@ -615,7 +651,7 @@ impl Manager {
               × (self.new.jobs ≡ self.old.jobs ++ [ job ]) × (self.new.blocks ≡ self.old.blocks)
               × (job.ticket ≡ ticket2) × (job.request ≡ ticket) × (job.user ≡ request.user) × (job.blocks ≡ request.blocks)
               × (job.from ≡ request.asked) × (job.to ≡ to) × (to ≤ length request.blocks * self.old.size)
-              × (self.new.size ≡ self.old.size)
+              × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
         }
         ensures new_ticket {
             (ticket2 : _) → result ≡ types.Work ticket2 → (ticket2 ≡ self.old.next) × (self.new.next ≡ self.old.next + 1)
@@ -663,9 +699,11 @@ impl Manager {
     /// - `useful`: if the work went well, came right after the blocks that are done, and no other work still
     ///   writes before its end, then each block that it completed can be found.
     /// - `late`: it returns `false` only when no running work has this ticket, and then nothing changes.
-    /// - `steady`: the next ticket doesn't change, so no ticket is used twice.
+    /// - `steady`: the next ticket doesn't change, so no ticket is used twice. The public text doesn't either.
     pub fn end(&mut self, ticket: u64, well: bool) -> bool
-        ensures steady { (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) }
+        ensures steady {
+            (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
+        }
         ensures useful {
             result ≡ true → well ≡ true
             → (i : ℕ) × (job : _) × (get_elem? self.old.jobs i ≡ Some job) × (job.ticket ≡ ticket)
@@ -765,9 +803,11 @@ impl Manager {
     /// - `honest`: the request is gone, and nothing else changes. So all work that uses its blocks still
     ///   holds them.
     /// - `late`: it returns `false` only when no running request has this ticket, and then nothing changes.
-    /// - `steady`: the next ticket doesn't change, so no ticket is used twice.
+    /// - `steady`: the next ticket doesn't change, so no ticket is used twice. The public text doesn't either.
     pub fn stop(&mut self, ticket: u64) -> bool
-        ensures steady { (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) }
+        ensures steady {
+            (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
+        }
         ensures honest {
             result ≡ true
             → (i : ℕ) × (request : _) × (get_elem? self.old.requests i ≡ Some request) × (request.ticket ≡ ticket)
@@ -791,9 +831,11 @@ impl Manager {
     ///
     /// - `forgotten`: no such block is filled.
     /// - `kept`: the other blocks don't change, and no request and no job does.
-    /// - `steady`: the next ticket doesn't change, so no ticket is used twice.
+    /// - `steady`: the next ticket doesn't change, so no ticket is used twice. The public text doesn't either.
     pub fn clear(&mut self)
-        ensures steady { (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) }
+        ensures steady {
+            (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
+        }
         ensures forgotten {
             (b : ℕ) (block : _) → get_elem? self.new.blocks b ≡ Some block
             → specs.in_use b self.old.requests self.old.jobs ≡ false → block.filled ≡ false

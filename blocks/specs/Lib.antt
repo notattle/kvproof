@@ -134,6 +134,23 @@ OneWriter size blocks requests jobs =
       × ((i2 k2 : ℕ) (request : Request) → get_elem? requests i2 ≡ Some request → get_elem? request.blocks k2 ≡ Some b
           → request.ticket ≡ job.request)
 
+-- ---- The operator's public text
+
+-- The first `count` blocks of this text are also the first blocks of the operator's text.
+abbrev pub IsPublic : (size : ℕ) (operator tokens : List ℕ) (count : ℕ) → Type 0
+IsPublic size operator tokens count =
+    (count * size ≤ length operator) × (count * size ≤ length tokens)
+    × (take (count * size) tokens ≡ take (count * size) operator)
+
+-- What a filled block for everybody holds is a start of the operator's text. The public blocks of each
+-- request are also blocks of that text. So no text of a user is ever in a block for everybody.
+abbrev pub OnlyOperator : (size : ℕ) (operator : List ℕ) → List Block → List Request → Type 0
+OnlyOperator size operator blocks requests =
+    ((b : ℕ) (block : Block) → get_elem? blocks b ≡ Some block → block.filled ≡ true → block.public ≡ true
+      → (length block.tokens ≤ length operator) × (block.tokens ≡ take (length block.tokens) operator))
+    × ((i : ℕ) (request : Request) → get_elem? requests i ≡ Some request
+      → IsPublic size operator request.tokens request.public)
+
 -- ---- What the functions do
 
 -- The block at place `k` of a request: `text` is `[]` as long as it isn't filled.

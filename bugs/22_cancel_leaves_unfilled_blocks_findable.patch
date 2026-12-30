@@ -1,9 +1,9 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -519,48 +519,6 @@
-       sized = was.sized; ok = ok2;
-       same_user = same_user_holds old.size old.blocks known.borrow-remove.new old.jobs old.next ok2;
-       one_writer = one_writer_holds old.size old.blocks known.borrow-remove.new old.jobs old.next ok2;
+@@ -631,52 +631,6 @@
+       only_operator = (was.only_operator.0,
+         subst (PublicRequests old.size old.public) (sym known.remove.ensures.rest)
+           (public_left old.size old.public old.requests i was.only_operator.1));
 -    }
 -
 -pub impl-Manager-begin-invariant_of-self {𝓁} : impl-Manager-begin-invariant_of-self-goal {𝓁}
@@ -46,12 +46,16 @@
 -      sized = was.sized; ok = ok2;
 -      same_user = same_user_holds size old.blocks known.borrow-deref_mut.new known.borrow-push.new (old.next + 1) ok2;
 -      one_writer = one_writer_holds size old.blocks known.borrow-deref_mut.new known.borrow-push.new (old.next + 1) ok2;
+-      only_operator = (was.only_operator.0,
+-        subst (PublicRequests size old.public) (sym requests2)
+-          (public_set size old.public old.requests i (with_asked request to) was.only_operator.1
+-            (was.only_operator.1 i request here)));
      }
  
  -- The rules after work left the list.
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -601,6 +601,7 @@
+@@ -683,6 +683,7 @@
          let begun = self.next;
          self.next += 1;
          self.requests[at].asked = to;

@@ -73,12 +73,31 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
       - name: Run this part
-        run: docker run --rm notattle bash verify.sh "$PART"
+        run: docker run --rm --shm-size 2g notattle bash verify.sh "$PART"
         env:
           PART: ${{ matrix.part }}
 
+  # Somebody who follows docs/vllm.md. Docker only makes the package here. The commands of the page run on the machine itself.
+  page:
+    needs: start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.start.outputs.commit }}
+          persist-credentials: false
+      - name: Make the package
+        run: |
+          docker build --target wheel -t notattle-wheel .
+          docker run --rm -v "$PWD/dist":/out notattle-wheel
+      - name: Run the commands of the page
+        run: bash verify.sh page
+
   finish:
-    needs: [start, verify]
+    needs: [start, verify, page]
     # Also after a cancel, because the status would stay on pending.
     if: ${{ always() && needs.start.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -91,6 +110,6 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f context=verify -f state="$state" -f target_url="$RUN" --silent
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ needs.verify.result }}
+          RESULT: ${{ needs.verify.result == 'success' && needs.page.result || needs.verify.result }}
           COMMIT: ${{ needs.start.outputs.commit }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Lemmas
+pub mod Public
 
 from Prim.Native.Nat use suc, zero
 from Rattle.blocks.crate.needs use
@@ -21,22 +22,26 @@ from Rattle.blocks.crate.needs use
     impl-Manager-used-jobs-init-goal, impl-Manager-used-jobs-preserved-goal,
     impl-Manager-used-requests-preserved-goal, impl-Manager-used-returns-clause-exact-goal, mark-each-preserved-goal,
     impl-Manager-wait-returns-clause-no_influence-goal, impl-Manager-wait-returns-clause-useful-goal,
-    impl-Manager-wait-returns-then-will_fill-clause-right-goal, mark-returns-clause-marked-goal
+    impl-Manager-wait-returns-then-will_fill-clause-right-goal, mark-returns-clause-marked-goal,
+    public_blocks-returns-clause-longest-goal, public_blocks-returns-clause-right-goal, public_blocks-same-preserved-goal
 from Rattle.blocks.crate.proofs.Lemmas use
-    all_kept, all_marked, asked_ok, at_or, begin_ok, broken_ok, chosen_next, done_ok, ended_ok, ends_grow, fill_next,
+    all_kept, all_marked, asked_ok, at_or, begin_ok, broken_ok, chosen_next, done_ok, either, ended_ok, ends_grow, fill_next,
     forget_next, forget_ok, handed_next, handed_ok, idle_is_unmarked, job_ok, jobs_next, less_or, made_is, mark_next,
     next_end, now_filled, one_writer_holds, or_assoc, or_false, place_inside, places_apart, pushed_at, requests_next,
     same_at, same_user_holds, set_at, start_ok, stop_ok, text_ok
+from Rattle.blocks.crate.proofs.Public use
+    PublicBlocks, PublicRequests, count_longest, count_right, public_filled, public_handed, public_left, public_longer,
+    public_pushed, public_set
 from Rattle.blocks.specs use
-    Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
+    IsPublic, Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
     with_done, with_tokens
 from Rattle.blocks.types use Block, Job, Request
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use AreClones, Equal
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, has_some, same_or_not
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, has_some, same_or_not, take_next
 from RattleGenerated.Prelude use
-    Bool, List, None, Some, [], drop, false, inl, inr, length, refl, take, true, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌,
+    Bool, List, None, Some, [], drop, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌,
     ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_elem?-eq-none, get_or, length-append, length-set, lengths, set, take_of_length-le
 from std.List use append-nil
@@ -229,6 +234,63 @@ pub find-returns-clause-useful {𝓁} : find-returns-clause-useful-goal {𝓁}
 find-returns-clause-useful known b block at full may same nothing =
     let bound = at_bound known.args.blocks.now b at in
     known.scan.invariant b block (let a = known.scan-test.is in let is = known.len.ensures.value in omega) at full may same
+
+pub public_blocks-same-preserved {𝓁} : public_blocks-same-preserved-goal {𝓁}
+public_blocks-same-preserved known =
+    let old = known.same.invariant in
+    let at = known.same.at in
+    let operator = known.args.public.now in
+    let tokens = known.args.tokens.now in
+    let same : take known.at.result tokens ≡ take known.at.result operator =
+      ap (λ n. take n tokens) known.at.is ∙ take_next tokens at known.element-tokens.is
+      ∙ ap (λ list. list ++ [ known.element-tokens.value ]) old.5
+      ∙ ap (λ x. take at operator ++ [ x ]) (sym known.if-public-tokens.is)
+      ∙ sym (take_next operator at known.element-public.is) ∙ ap (λ n. take n operator) (sym known.at.is) in
+    let one = next_end known.same.count known.args.size in
+    let is = known.at.is in
+    let more = known.since.is in
+    let bound = at_bound operator at known.element-public.is in
+    let bound2 = at_bound tokens at known.element-tokens.is in
+    elim known.if-since-size.branch [
+      | inl way ↦
+        let whole = way.if-since-size.is in
+        let next = way.count-is ∙ way.count.is in
+        let zero_ = way.since-is in
+        let last : known.if-since-size.count * known.args.size ≡ (known.same.count + 1) * known.args.size =
+          ap (λ n. n * known.args.size) next in
+        ((let was = old.0 in omega), (let was = old.1 in omega), (let was = old.2 in omega), omega, omega, same)
+      | inr way ↦
+        let part = way.if-since-size.is in
+        let next = way.count-is in
+        let since2 = way.since-is in
+        let last : known.if-since-size.count * known.args.size ≡ known.same.count * known.args.size =
+          ap (λ n. n * known.args.size) next in
+        ((let was = old.0 in omega), (let was = old.1 in omega), (let was = old.2 in omega), omega, omega, same)
+    ]
+
+pub public_blocks-returns-clause-right {𝓁} : public_blocks-returns-clause-right-goal {𝓁}
+public_blocks-returns-clause-right known =
+    let old = known.same.invariant in
+    count_right known.args.size known.same.count known.same.since known.same.at known.args.public.now known.args.tokens.now
+      old.0 old.3 old.4 old.5
+
+pub public_blocks-returns-clause-longest {𝓁} : public_blocks-returns-clause-longest-goal {𝓁}
+public_blocks-returns-clause-longest known = λ _.
+    let old = known.same.invariant in
+    let operator = known.args.public.now in
+    let tokens = known.args.tokens.now in
+    let at = known.same.at in
+    let long = known.len.ensures.value in
+    let why : (length operator ≤ at) ⊎ (length tokens ≤ at) ⊎ (get_elem? operator at ≢ get_elem? tokens at) =
+      elim known.not-then-at-len.branch [
+        | inl way ↦ let is = way.if-at-len.is in inl (omega (is, long))
+        | inr (inl way) ↦
+          let is = way.if-at-len-then-at-len.is in let long2 = way.len-then-at-len.ensures.value in inr (inl (omega (is, long2)))
+        | inr (inr way) ↦ inr (inr (λ same.
+            absurd (let differs = way.if-public-tokens.is in let one = way.element-public.is in let two = way.element-tokens.is in
+              grind_qf only (differs, one, two, same))))
+      ] in
+    count_longest known.args.size known.same.count known.same.since at operator tokens old.0 old.1 why
 
 pub impl-Manager-wait-returns-then-will_fill-clause-right {𝓁} : impl-Manager-wait-returns-then-will_fill-clause-right-goal {𝓁}
 impl-Manager-wait-returns-then-will_fill-clause-right known _ =
@@ -455,7 +517,7 @@ impl-Manager-start-invariant_of-self known =
     let user : known.deref.result.now ≡ known.args.user = grind_qf only (known.deref.ensures.value) in
     let tokens : known.deref-2.result.now ≡ known.args.tokens = grind_qf only (known.deref-2.ensures.value) in
     let request : Request = record {
-      ticket = old.next; user = known.args.user; public = known.public.result; tokens = known.args.tokens; blocks = given;
+      ticket = old.next; user = known.args.user; public = known.public_blocks-public.result; tokens = known.args.tokens; blocks = given;
       asked = known.done.result; done = known.done.result; broken = false } in
     let new : RequestOk size old.blocks request =
       (omega, omega (done_),
@@ -468,12 +530,21 @@ impl-Manager-start-invariant_of-self known =
             (λ _. subst (λ who. Right who known.args.tokens ((k + 1) * size) it.0) user
               (subst (λ list. Right known.deref.result.now list ((k + 1) * size) it.0) tokens it.2)),
             λ less. absurd (omega (less, grows, done_)))) in
+    let operator : known.deref-4.result.now ≡ old.public = grind_qf only (known.deref-4.ensures.value) in
+    let tokens2 : known.deref-5.result.now ≡ known.args.tokens = grind_qf only (known.deref-5.ensures.value) in
+    let public : IsPublic size old.public known.args.tokens known.public_blocks-public.result =
+      subst (λ list. IsPublic size list known.args.tokens known.public_blocks-public.result) operator
+        (subst (λ list. IsPublic size known.deref-4.result.now list known.public_blocks-public.result) tokens2
+          known.public_blocks-public.ensures.right) in
     let ok2 = subst (λ all. Ok size old.blocks all old.jobs (old.next + 1)) (sym known.push.ensures.value)
       (start_ok size old.blocks old.requests old.jobs old.next was.ok request refl new) in
     record {
       sized = was.sized; ok = ok2;
       same_user = same_user_holds size old.blocks known.borrow-push.new old.jobs (old.next + 1) ok2;
       one_writer = one_writer_holds size old.blocks known.borrow-push.new old.jobs (old.next + 1) ok2;
+      only_operator = (was.only_operator.0,
+        subst (PublicRequests size old.public) (sym known.push.ensures.value)
+          (public_pushed size old.public old.requests request was.only_operator.1 public));
     }
 
 pub impl-Manager-grow-invariant_of-self {𝓁} : impl-Manager-grow-invariant_of-self-goal {𝓁}
@@ -515,6 +586,11 @@ impl-Manager-grow-invariant_of-self known =
       sized = was.sized; ok = ok2;
       same_user = same_user_holds size known.borrow-hand_out.new known.borrow-deref_mut.new old.jobs old.next ok2;
       one_writer = one_writer_holds size known.borrow-hand_out.new known.borrow-deref_mut.new old.jobs old.next ok2;
+      only_operator = (subst (PublicBlocks old.public) (sym blocks2)
+          (public_handed old.public request old.clock (length request.blocks) list old.blocks was.only_operator.0),
+        subst (PublicRequests size old.public) (sym requests2)
+          (public_set size old.public old.requests i (with_blocks request list) was.only_operator.1
+            (was.only_operator.1 i request here)));
     }
 
 pub impl-Manager-text-invariant_of-self {𝓁} : impl-Manager-text-invariant_of-self-goal {𝓁}
@@ -533,6 +609,12 @@ impl-Manager-text-invariant_of-self known =
       sized = was.sized; ok = ok2;
       same_user = same_user_holds old.size old.blocks known.borrow-deref_mut.new old.jobs old.next ok2;
       one_writer = one_writer_holds old.size old.blocks known.borrow-deref_mut.new old.jobs old.next ok2;
+      only_operator = (was.only_operator.0,
+        let is = was.only_operator.1 i request here in
+        subst (PublicRequests old.size old.public) (sym requests2)
+          (public_set old.size old.public old.requests i (with_tokens request known.args.tokens.now) was.only_operator.1
+            (public_longer old.size request.public old.public request.tokens known.args.tokens.now is
+              (let fits = is.1 in let long = length-append request.tokens known.args.tokens.now in omega))));
     }
 
 pub impl-Manager-stop-invariant_of-self {𝓁} : impl-Manager-stop-invariant_of-self-goal {𝓁}
@@ -546,6 +628,9 @@ impl-Manager-stop-invariant_of-self known =
       sized = was.sized; ok = ok2;
       same_user = same_user_holds old.size old.blocks known.borrow-remove.new old.jobs old.next ok2;
       one_writer = one_writer_holds old.size old.blocks known.borrow-remove.new old.jobs old.next ok2;
+      only_operator = (was.only_operator.0,
+        subst (PublicRequests old.size old.public) (sym known.remove.ensures.rest)
+          (public_left old.size old.public old.requests i was.only_operator.1));
     }
 
 pub impl-Manager-begin-invariant_of-self {𝓁} : impl-Manager-begin-invariant_of-self-goal {𝓁}
@@ -588,6 +673,10 @@ impl-Manager-begin-invariant_of-self known =
       sized = was.sized; ok = ok2;
       same_user = same_user_holds size old.blocks known.borrow-deref_mut.new known.borrow-push.new (old.next + 1) ok2;
       one_writer = one_writer_holds size old.blocks known.borrow-deref_mut.new known.borrow-push.new (old.next + 1) ok2;
+      only_operator = (was.only_operator.0,
+        subst (PublicRequests size old.public) (sym requests2)
+          (public_set size old.public old.requests i (with_asked request to) was.only_operator.1
+            (was.only_operator.1 i request here)));
     }
 
 -- The rules after work left the list.
@@ -608,6 +697,7 @@ impl-Manager-end-invariant_of-self known =
       sized = was.sized; ok = ok2;
       same_user = same_user_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
       one_writer = one_writer_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
+      only_operator = was.only_operator;
     }
 
 pub impl-Manager-end-invariant_of-self-2 {𝓁} : impl-Manager-end-invariant_of-self-2-goal {𝓁}
@@ -620,6 +710,7 @@ impl-Manager-end-invariant_of-self-2 known =
       sized = was.sized; ok = ok2;
       same_user = same_user_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
       one_writer = one_writer_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
+      only_operator = was.only_operator;
     }
 
 pub impl-Manager-end-invariant_of-self-3 {𝓁} : impl-Manager-end-invariant_of-self-3-goal {𝓁}
@@ -638,7 +729,9 @@ impl-Manager-end-invariant_of-self-3 known =
       ap (λ (it : Request). it.ticket) (same_at old.requests i here found.1) ∙ found.2 in
     let ok1 = left_ok size old.blocks old.requests old.jobs jobs2 old.next known.in-Some.field-0 was.ok
       known.remove-job.ensures.rest in
-    let ok2 : Ok size known.if-whole.self-blocks known.if-whole.self-requests jobs2 old.next =
+    let public = was.only_operator.1 i request here in
+    let both : Ok size known.if-whole.self-blocks known.if-whole.self-requests jobs2 old.next
+        × PublicBlocks old.public known.if-whole.self-blocks × PublicRequests size old.public known.if-whole.self-requests =
       elim known.if-whole.branch [
         | inl way ↦ elim known.after-if-well.branch [
           | inr not_ ↦ absurd (let a = way.if-whole.is in let b = not_.whole-is in grind_qf only (a, b))
@@ -670,21 +763,48 @@ impl-Manager-end-invariant_of-self-3 known =
                   (place_inside size old.blocks old.requests jobs2 old.next ok1 i request here k b at) new now_ known_)
               others
               (λ j other at mine less. all.none_before.ensures.all all.if-none_before.is j other at (mine ∙ ticket) less) in
-            subst (λ all2. Ok size all2 known.if-whole.self-requests jobs2 old.next) (sym way.self-blocks-is)
-              (subst (λ all2. Ok size way.borrow-fill.new all2 jobs2 old.next) (sym requests2) ok3)
+            let change : (b : ℕ) (block : Block) → get_elem? way.borrow-fill.new b ≡ Some block → block.filled ≡ true
+                → (get_elem? old.blocks b ≡ Some block)
+                  ⊎ ((k : ℕ) × (block.public ≡ ltb k request.public)
+                    × (block.tokens ≡ take ((k + 1) * size) request.tokens)) =
+              λ b block at _.
+                let inside = subst (λ n. b < n) way.fill.ensures.length (at_bound way.borrow-fill.new b at) in
+                let before = has_some old.blocks b inside in
+                elim (now_filled size old.blocks old.requests jobs2 old.next ok1 i request here way.borrow-fill.new job.to others
+                    b before.0 before.1) [
+                  | inr kept ↦ inl (before.1 ∙ sym kept ∙ at)
+                  | inl now_ ↦
+                    let k = now_.0 in
+                    let is : made request k true (take ((k + 1) * size) request.tokens) clock ≡ block =
+                      same_at way.borrow-fill.new b
+                        (filled (places_apart size old.blocks old.requests jobs2 old.next ok1 i request here) k b now_.1 inside
+                          now_.2 now_.3 known_) at in
+                    inr (k, sym (ap (λ (it : Block). it.public) is), sym (ap (λ (it : Block). it.tokens) is))
+                ] in
+            (subst (λ all2. Ok size all2 known.if-whole.self-requests jobs2 old.next) (sym way.self-blocks-is)
+              (subst (λ all2. Ok size way.borrow-fill.new all2 jobs2 old.next) (sym requests2) ok3),
+              subst (PublicBlocks old.public) (sym way.self-blocks-is)
+                (public_filled size old.public old.blocks way.borrow-fill.new request was.only_operator.0 public change),
+              subst (PublicRequests size old.public) (sym requests2)
+                (public_set size old.public old.requests i (with_done request job.to) was.only_operator.1 public))
           ]
         | inr way ↦
           let requests2 : known.if-whole.self-requests ≡ set old.requests i (as_broken request) =
             grind_qf only (way.self-requests-is, way.deref_mut-else-whole.ensures.before, way.deref_mut-else-whole.ensures.after,
               way.end-value, way.element-value-2.is, here) in
-          subst (λ all2. Ok size all2 known.if-whole.self-requests jobs2 old.next) (sym way.self-blocks-is)
+          (subst (λ all2. Ok size all2 known.if-whole.self-requests jobs2 old.next) (sym way.self-blocks-is)
             (subst (λ all2. Ok size old.blocks all2 jobs2 old.next) (sym requests2)
-              (broken_ok size old.blocks old.requests jobs2 old.next ok1 i request here))
+              (broken_ok size old.blocks old.requests jobs2 old.next ok1 i request here)),
+            subst (PublicBlocks old.public) (sym way.self-blocks-is) was.only_operator.0,
+            subst (PublicRequests size old.public) (sym requests2)
+              (public_set size old.public old.requests i (as_broken request) was.only_operator.1 public))
       ] in
+    let ok2 = both.0 in
     record {
       sized = was.sized; ok = ok2;
       same_user = same_user_holds size known.if-whole.self-blocks known.if-whole.self-requests jobs2 old.next ok2;
       one_writer = one_writer_holds size known.if-whole.self-blocks known.if-whole.self-requests jobs2 old.next ok2;
+      only_operator = (both.1, both.2);
     }
 
 pub impl-Manager-end-returns-clause-kept {𝓁} : impl-Manager-end-returns-clause-kept-goal {𝓁}
@@ -904,4 +1024,12 @@ impl-Manager-clear-invariant_of-self known =
       sized = was.sized; ok = ok2;
       same_user = same_user_holds old.size known.borrow-forget.new old.requests old.jobs old.next ok2;
       one_writer = one_writer_holds old.size known.borrow-forget.new old.requests old.jobs old.next ok2;
+      only_operator = (λ b block at full public.
+          elim (either (get_or known.deref.result.now b false)) [
+            | inl kept ↦ was.only_operator.0 b block (sym (known.forget.ensures.kept b kept) ∙ at) full public
+            | inr gone ↦ absurd (
+              let empty = known.forget.ensures.forgotten (ap length marks ∙ known.used-marks.ensures.length) b block at gone in
+              grind_qf only (empty, full))
+          ],
+        was.only_operator.1);
     }

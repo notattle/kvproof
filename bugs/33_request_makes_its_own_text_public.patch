@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -549,7 +549,7 @@
+         let blocks = self.look(&user, &tokens, most);
+         let done = blocks.len() * self.size;
+         let given = blocks.to_vec();
+-        let public = public_blocks(&self.public, &tokens, self.size);
++        let public = public_blocks(&tokens, &tokens, self.size);
+         self.next += 1;
+         self.requests.push(Request { ticket, user, public, tokens, blocks, asked: done, done, broken: false });
+         Some(Started { ticket, blocks: given })

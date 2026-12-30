@@ -91,15 +91,25 @@ const UNKNOWN: u8 = 7;
 const REFUSED: u8 = 8;
 const IDLE: u8 = 9;
 
+/// The manager for a program that sends the operator's public text first: the number of its tokens, and then
+/// the tokens. `None` means that the bytes are something else, or that `size` is 0.
+pub fn manager(count: usize, size: usize, bytes: &[u8]) -> Option<Manager> {
+    let mut from = Cursor { bytes, at: 0 };
+    let public = from.tokens()?;
+    if from.at != bytes.len() {
+        return None;
+    }
+    Manager::new(count, size, public)
+}
+
 /// Handles the next message. `None` means that the bytes are no message.
 fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()> {
     match from.byte()? {
         1 => {
             let most = from.number()?;
-            let public = from.number()?;
             let user = from.name()?;
             let tokens = from.tokens()?;
-            match manager.start(user, public, tokens, most) {
+            match manager.start(user, tokens, most) {
                 Some(started) => {
                     out.push(STARTED);
                     put_ticket(out, started.ticket);

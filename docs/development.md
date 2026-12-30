@@ -18,7 +18,7 @@ You need Git, Docker, 12 GB of memory for Docker, about 20 GB of free disk, and 
 3. Make sure that it works. This plants four bugs in the engine, one at a time, and makes sure that the proved build refuses each one:
 
    ```sh
-   docker run --rm notattle bash verify.sh bugs-engine
+   docker run --rm --shm-size 2g notattle bash verify.sh bugs-engine
    ```
 
    The last line has to be `verify: the part bugs-engine gave the expected result`.
@@ -35,7 +35,7 @@ If you use Claude Code, start it in this folder. It reads `AGENTS.md` and the sk
 Start a container that sees your files. The second volume keeps finished builds between containers.
 
 ```sh
-docker run --rm -it -v "$PWD":/work/notattle -v notattle-build:/root/.cache notattle bash
+docker run --rm --shm-size 2g -it -v "$PWD":/work/notattle -v notattle-build:/root/.cache notattle bash
 ```
 
 In the container, build and test only the crate that you change:
@@ -59,17 +59,17 @@ bazel test --test_output=all //blocks:blocks_test
 Do not run `verify.sh` in a container that sees your files, because it edits them while it plants bugs. Use the copy in the image:
 
 ```sh
-docker build -t notattle . && docker run --rm notattle
+docker build -t notattle . && docker run --rm --shm-size 2g notattle
 ```
 
 If every step gives the expected result, the exit status is 0. Otherwise it is not 0.
 
 The titles of the steps in `verify.sh` say what it checks.
 
-To run one part, name it. The parts are `proofs`, `vllm`, `bugs-cache`, `bugs-engine`, `bugs-server` and `bugs-blocks`, for example:
+To run one part, name it. The parts are `proofs`, `vllm`, `bugs-cache`, `bugs-engine`, `bugs-server` and `bugs-blocks`. The start of the script also names a few small ones that are not in the full run. For example:
 
 ```sh
-docker run --rm notattle bash verify.sh bugs-engine
+docker run --rm --shm-size 2g notattle bash verify.sh bugs-engine
 ```
 
 With a [Modal](https://modal.com) account, `modal run --env ENVIRONMENT modal_build.py` does the same on a machine with 12 cores and 32 GB of memory.
@@ -84,6 +84,7 @@ Test on your computer first. Choose the row that fits your change:
 | One crate | Build and test that crate and each crate that uses it, then `verify.sh bugs-NAME` for it in the image |
 | A contract, an invariant or a file in `specs/` | The same, and also `verify.sh proofs` in the image |
 | `blocks`, `plug` or `vllm_plugin` | The same as for a crate, and also `verify.sh vllm` in the image |
+| The commands in `docs/vllm.md` | `bash verify.sh page` on a Linux machine without a GPU, after you made the package. GitHub also runs it. |
 | `verify.sh`, `Dockerfile` or `.bazelrc` | Everything |
 
 Build the image again before you run a part in it, because it has a copy of your files.
@@ -93,7 +94,7 @@ Build the image again before you run a part in it, because it has a copy of your
 1. Make a branch, and keep one topic in it. For a large change, open an issue first.
 2. Run the tests from the table above.
 3. Open the pull request. Say what changed, why, what you ran and what you did not run. Say it clearly if a contract changed.
-4. GitHub checks the documents on every push. It does not run the full verification by itself, because that needs six machines.
+4. GitHub checks the documents on every push. It does not run the full verification by itself, because that needs seven machines.
 5. A maintainer reads the change and writes the comment `/verify`. The comment must have only this word. The result shows as the status `verify` on the commit.
 6. After a new push, the status is gone, and a maintainer has to write `/verify` again. Merge only if the last commit has a green `verify`. A change that touches only documents does not need it.
 
@@ -139,6 +140,6 @@ The image downloads these, each with a pinned checksum. None of them is in this 
 | Rattle, in an unofficial build from [rattle-school](https://github.com/rattle-school/rattle-toolchain), and Bazel | See each project |
 | [`stories260K`](https://huggingface.co/karpathy/tinyllamas) by Andrej Karpathy | MIT |
 | [`SmolLM2-135M-Instruct`](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) by Hugging Face | Apache 2.0 |
-| [vLLM](https://github.com/vllm-project/vllm), only for one test, with 151 Python packages in the versions of [`packages.txt`](../vllm_plugin/packages.txt) | Apache 2.0 for vLLM |
+| [vLLM](https://github.com/vllm-project/vllm), only for the test of our package, with 151 Python packages in the versions of [`packages.txt`](../vllm_plugin/packages.txt) | Apache 2.0 for vLLM |
 
 The code in `model/` follows the file format and the steps of [llama2.c](https://github.com/karpathy/llama2.c) by Andrej Karpathy.

@@ -1,6 +1,6 @@
 # The planted bugs
 
-Each patch in [`bugs/`](../bugs) breaks one rule. To count as a refusal, the build has to report exactly one error, in the expected function, and the expected contract has to be among the goals that it lists as unproved. We wrote the proofs of some contracts by hand. For those, the one error has to be in the proof of the expected goal, at the step that the bug makes false. One bug breaks two promises with proofs by hand, so it has two errors, and the script names both steps.
+Each patch in [`bugs/`](../bugs) breaks one rule. To count as a refusal, the build has to report exactly one error, in the expected function, and the expected contract has to be among the goals that it lists as unproved. We wrote the proofs of some contracts by hand. For those, the one error has to be in the proof of the expected goal, at the step that the bug makes false. One bug breaks two promises with proofs by hand, so it has two errors, and the script names both steps. Another one breaks one promise of each kind, and the script names both.
 
 | Planted bug | Rule that it breaks | Proved build | Do the ordinary tests catch it? |
 |---|---|---|---|
@@ -25,7 +25,7 @@ Each patch in [`bugs/`](../bugs) breaks one rule. To count as a refusal, the bui
 | The response starts with the last bytes of the previous response | Right answer | Refused at `right_answer` | Yes, 2 of 15 tests fail |
 | Each request saves its context as public | No public saves | Refused at `right_answer` | Yes, 8 of 15 tests fail |
 
-The cache has 18 tests, the engine has 14, the server has 15 and the block manager has 17. The first ten bugs are in the cache, the next four in the engine, and the next six in the server. The last eleven are in the block manager, and the next two sections describe them.
+The cache has 18 tests, the engine has 14, the server has 15 and the block manager has 20. The first ten bugs are in the cache, the next four in the engine, and the next six in the server. The last thirteen are in the block manager, and the next three sections describe them.
 
 ## Real bugs as planted bugs
 
@@ -33,14 +33,14 @@ For each of these eight, we read the public report of a real bug, and its fix if
 
 | Real bug | Our version | Rule that it breaks | Proved build | Do the ordinary tests catch it? |
 |---|---|---|---|---|
-| Two cache entries own the same memory, and removing one frees it ([SGLang issue 49361](https://github.com/sgl-project/sglang/issues/49361)) | A block with two holders counts as idle | No early reuse | Refused in `mark`, at `each-preserved` | Yes, 2 of 17 tests fail |
-| A cancelled request leaves blocks that were never filled, and others can find them ([vLLM issue 61768](https://github.com/vllm-project/vllm/issues/61768)) | A block counts as filled when the work on it starts, and not when it ends | Failure is not success | Refused in `begin`, at `honest` | Yes, 6 of 17 tests fail |
-| A cancel frees blocks while a transfer still writes to them ([SGLang's post](https://www.lmsys.org/blog/2026-10-26-cf-security/)) | Work stops holding its blocks when its request stops | No early reuse | Refused in `used`, at `jobs-preserved` | Yes, 2 of 17 tests fail |
-| A delayed transfer starts from blocks that were already released ([vLLM GHSA-4whr-rc7m-8h52](https://github.com/vllm-project/vllm/security/advisories/GHSA-4whr-rc7m-8h52)) | Work may start for a request that is gone | Late messages | Refused in `begin`, at `honest` | Yes, 2 of 17 tests fail |
-| A late "done" for an old transfer finishes a new one ([vLLM GHSA-h27m-wg45-v2gf](https://github.com/vllm-project/vllm/security/advisories/GHSA-h27m-wg45-v2gf)) | Only the last part of a number is compared, so new work can match the number of old work | Late messages | Refused in `job`, at `found` | Yes, 1 of 17 tests fails |
-| A rejected request is handled as if its memory was filled ([Cloudflare](https://blog.cloudflare.com/kv-cache-exposure-remediation/)) | Work that failed still counts as written | Failure is not success | Refused in `end`, at its invariant and at `gives_up` | Yes, 1 of 17 tests fails |
-| Two texts with the same hash count as equal ([vLLM CVE-2025-25183](https://github.com/advisories/GHSA-rm76-4mrf-v9r8)) | The lookup compares hashes and not tokens | Right content | Refused in `find`, at `right` | No, all 17 tests pass |
-| The user is dropped from the lookup ([vLLM GHSA-935w-9g4m-p28p](https://github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p)) | The lookup does not look at the user | Same user | Refused in `find`, at `right` | Yes, 4 of 17 tests fail |
+| Two cache entries own the same memory, and removing one frees it ([SGLang issue 49361](https://github.com/sgl-project/sglang/issues/49361)) | A block with two holders counts as idle | No early reuse | Refused in `mark`, at `each-preserved` | Yes, 2 of 20 tests fail |
+| A cancelled request leaves blocks that were never filled, and others can find them ([vLLM issue 61768](https://github.com/vllm-project/vllm/issues/61768)) | A block counts as filled when the work on it starts, and not when it ends | Failure is not success | Refused in `begin`, at `honest` | Yes, 6 of 20 tests fail |
+| A cancel frees blocks while a transfer still writes to them ([SGLang's post](https://www.lmsys.org/blog/2026-10-26-cf-security/)) | Work stops holding its blocks when its request stops | No early reuse | Refused in `used`, at `jobs-preserved` | Yes, 2 of 20 tests fail |
+| A delayed transfer starts from blocks that were already released ([vLLM GHSA-4whr-rc7m-8h52](https://github.com/vllm-project/vllm/security/advisories/GHSA-4whr-rc7m-8h52)) | Work may start for a request that is gone | Late messages | Refused in `begin`, at `honest` | Yes, 2 of 20 tests fail |
+| A late "done" for an old transfer finishes a new one ([vLLM GHSA-h27m-wg45-v2gf](https://github.com/vllm-project/vllm/security/advisories/GHSA-h27m-wg45-v2gf)) | Only the last part of a number is compared, so new work can match the number of old work | Late messages | Refused in `job`, at `found` | Yes, 1 of 20 tests fails |
+| A rejected request is handled as if its memory was filled ([Cloudflare](https://blog.cloudflare.com/kv-cache-exposure-remediation/)) | Work that failed still counts as written | Failure is not success | Refused in `end`, at its invariant and at `gives_up` | Yes, 1 of 20 tests fails |
+| Two texts with the same hash count as equal ([vLLM CVE-2025-25183](https://github.com/advisories/GHSA-rm76-4mrf-v9r8)) | The lookup compares hashes and not tokens | Right content | Refused in `find`, at `right` | No, all 20 tests pass |
+| The user is dropped from the lookup ([vLLM GHSA-935w-9g4m-p28p](https://github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p)) | The lookup does not look at the user | Same user | Refused in `find`, at `right` | Yes, 6 of 20 tests fail |
 
 The one test that fails for bugs 25 and 26 is the comparison with the slow version of the rules.
 
@@ -50,9 +50,18 @@ These three are mistakes that somebody could make in the rule that lets a reques
 
 | Planted bug | Rule that it breaks | Proved build | Do the ordinary tests catch it? |
 |---|---|---|---|
-| A request also waits for a private request of another user | Right wait | Refused in `will_fill`, at `exact` | Yes, 2 of 17 tests fail |
-| A request goes on waiting for work of a cancelled request | Right wait | Refused in `wait`, at `right` | Yes, 2 of 17 tests fail |
-| A request gets a block that is not filled yet, and does not wait | Right content | Refused in `look`, at `right` | Yes, 6 of 17 tests fail |
+| A request also waits for a private request of another user | Right wait | Refused in `will_fill`, at `exact` | Yes, 2 of 20 tests fail |
+| A request goes on waiting for work of a cancelled request | Right wait | Refused in `wait`, at `right` | Yes, 2 of 20 tests fail |
+| A request gets a block that is not filled yet, and does not wait | Right content | Refused in `look`, at `right` | Yes, 6 of 20 tests fail |
+
+## Bugs in the rule for public text
+
+These two are mistakes that somebody could make in the rule that decides which text all users share. They do not come from public reports.
+
+| Planted bug | Rule that it breaks | Proved build | Do the ordinary tests catch it? |
+|---|---|---|---|
+| A block that begins with public text and goes on with private text counts as public | Only the operator's text | Refused in `public_blocks`, at `right` | Yes, 3 of 20 tests fail |
+| The manager compares a request's text with itself, and not with the operator's text, so each request makes its own text public | Only the operator's text | Refused in `start`, at the invariant and at `honest` | Yes, 7 of 20 tests fail |
 
 ## More about the planted bugs
 

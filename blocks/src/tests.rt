@@ -38,10 +38,9 @@ fn words(out: &mut Vec<u8>, tokens: &[u32]) {
 
 #[partial]
 #[unconfined]
-fn start_message(user: &[u8], public: usize, tokens: &[u32], most: usize) -> Vec<u8> {
+fn start_message(user: &[u8], tokens: &[u32], most: usize) -> Vec<u8> {
     let mut out = vec![1];
     small(&mut out, most);
-    small(&mut out, public);
     small(&mut out, user.len());
     out.extend_from_slice(user);
     words(&mut out, tokens);
@@ -97,13 +96,7 @@ fn list(answer: &[u8], at: usize) -> Vec<usize> {
 #[partial]
 #[unconfined]
 fn start(manager: &mut Manager, user: &[u8], tokens: &[u32]) -> (u64, Vec<usize>) {
-    start_public(manager, user, 0, tokens)
-}
-
-#[partial]
-#[unconfined]
-fn start_public(manager: &mut Manager, user: &[u8], public: usize, tokens: &[u32]) -> (u64, Vec<usize>) {
-    let answer = read::answer(manager, &start_message(user, public, tokens, 100));
+    let answer = read::answer(manager, &start_message(user, tokens, 100));
     assert!(answer[0] == STARTED);
     (ticket(&answer, 1), list(&answer, 9))
 }
@@ -179,14 +172,23 @@ fn idle(manager: &mut Manager) -> usize {
 #[partial]
 #[unconfined]
 fn manager(count: usize) -> Manager {
-    Manager::new(count, 2).unwrap()
+    manager_for(count, 2, &[])
+}
+
+/// A manager whose operator shares this text with all users.
+#[partial]
+#[unconfined]
+fn manager_for(count: usize, size: usize, public: &[u32]) -> Manager {
+    let mut message = Vec::new();
+    words(&mut message, public);
+    read::manager(count, size, &message).unwrap()
 }
 
 /// A request that fills blocks for this whole text, and then stops.
 #[partial]
 #[unconfined]
-fn fill(manager: &mut Manager, user: &[u8], public: usize, tokens: &[u32]) -> Vec<usize> {
-    let (request, mut blocks) = start_public(manager, user, public, tokens);
+fn fill(manager: &mut Manager, user: &[u8], tokens: &[u32]) -> Vec<usize> {
+    let (request, mut blocks) = start(manager, user, tokens);
     blocks.extend_from_slice(&grow(manager, request, tokens.len() / 2 - blocks.len()).unwrap());
     let work = begin(manager, request, tokens.len());
     assert!(end(manager, work, true) == DONE);
@@ -201,7 +203,7 @@ fn fill(manager: &mut Manager, user: &[u8], public: usize, tokens: &[u32]) -> Ve
 #[unconfined]
 fn a_user_reuses_their_own_blocks() {
     let mut manager = manager(8);
-    let blocks = fill(&mut manager, ANA, 0, &[1, 2, 3, 4]);
+    let blocks = fill(&mut manager, ANA, &[1, 2, 3, 4]);
     let (_, again) = start(&mut manager, ANA, &[1, 2, 3, 4, 5, 6]);
     assert!(again == blocks);
 }
@@ -211,7 +213,7 @@ fn a_user_reuses_their_own_blocks() {
 #[unconfined]
 fn another_user_gets_none_of_them() {
     let mut manager = manager(8);
-    fill(&mut manager, ANA, 0, &[1, 2, 3, 4]);
+    fill(&mut manager, ANA, &[1, 2, 3, 4]);
     assert!(found(&mut manager, BEN, &[1, 2, 3, 4]) == 0);
     assert!(start(&mut manager, BEN, &[1, 2, 3, 4]).1.is_empty());
 }
@@ -220,8 +222,8 @@ fn another_user_gets_none_of_them() {
 #[partial]
 #[unconfined]
 fn everybody_reuses_the_public_start() {
-    let mut manager = manager(8);
-    let blocks = fill(&mut manager, ANA, 3, &[1, 2, 3, 4]);
+    let mut manager = manager_for(8, 2, &[1, 2, 3]);
+    let blocks = fill(&mut manager, ANA, &[1, 2, 3, 4]);
     // The second block has a private token in it, so it is private.
     let (_, given) = start(&mut manager, BEN, &[1, 2, 3, 4]);
     assert!(given == blocks[..1].to_vec());
@@ -230,9 +232,41 @@ fn everybody_reuses_the_public_start() {
 #[test]
 #[partial]
 #[unconfined]
+fn text_after_the_public_start_is_private() {
+    let mut manager = manager_for(8, 2, &[1, 2, 3, 4]);
+    fill(&mut manager, ANA, &[1, 2, 3, 4, 5, 6]);
+    assert!(found(&mut manager, BEN, &[1, 2, 3, 4, 5, 6]) == 2);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4, 5, 6]) == 3);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn only_the_start_can_be_public() {
+    let mut manager = manager_for(8, 2, &[1, 2, 3, 4]);
+    // The operator's text is in these requests, but another token comes before it or inside it.
+    fill(&mut manager, ANA, &[9, 9, 1, 2]);
+    fill(&mut manager, ANA, &[1, 9, 3, 4]);
+    assert!(found(&mut manager, BEN, &[9, 9, 1, 2]) == 0);
+    assert!(found(&mut manager, BEN, &[1, 9, 3, 4]) == 0);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn broken_public_text_gives_no_manager() {
+    assert!(read::manager(8, 2, &[]).is_none());
+    assert!(read::manager(8, 2, &[1, 0, 0, 0, 7, 0, 0]).is_none());
+    assert!(read::manager(8, 2, &[0, 0, 0, 0, 7]).is_none());
+    assert!(read::manager(8, 0, &[0, 0, 0, 0]).is_none());
+}
+
+#[test]
+#[partial]
+#[unconfined]
 fn only_the_same_text_from_its_start_matches() {
     let mut manager = manager(8);
-    fill(&mut manager, ANA, 0, &[1, 2, 3, 4]);
+    fill(&mut manager, ANA, &[1, 2, 3, 4]);
     assert!(found(&mut manager, ANA, &[1, 2, 3, 5]) == 1);
     assert!(found(&mut manager, ANA, &[2, 1, 3, 4]) == 0);
     assert!(found(&mut manager, ANA, &[3, 4]) == 0);
@@ -287,7 +321,7 @@ fn blocks_stay_reserved_until_the_work_ends() {
 #[unconfined]
 fn a_block_that_two_requests_share_stays_until_both_stop() {
     let mut manager = manager(1);
-    fill(&mut manager, ANA, 0, &[1, 2]);
+    fill(&mut manager, ANA, &[1, 2]);
     let (one, _) = start(&mut manager, ANA, &[1, 2]);
     let (two, _) = start(&mut manager, ANA, &[1, 2]);
     stop(&mut manager, one);
@@ -339,8 +373,8 @@ fn a_late_message_changes_nothing() {
 #[unconfined]
 fn old_blocks_make_room_and_the_oldest_goes_first() {
     let mut manager = manager(2);
-    let first = fill(&mut manager, ANA, 0, &[1, 2]);
-    fill(&mut manager, ANA, 0, &[3, 4]);
+    let first = fill(&mut manager, ANA, &[1, 2]);
+    fill(&mut manager, ANA, &[3, 4]);
     let (request, _) = start(&mut manager, BEN, &[5, 6]);
     assert!(grow(&mut manager, request, 1) == Some(first));
     assert!(found(&mut manager, ANA, &[1, 2]) == 0);
@@ -352,8 +386,8 @@ fn old_blocks_make_room_and_the_oldest_goes_first() {
 #[unconfined]
 fn clear_forgets_all_that_nobody_uses() {
     let mut manager = manager(4);
-    fill(&mut manager, ANA, 0, &[1, 2]);
-    fill(&mut manager, BEN, 0, &[1, 2]);
+    fill(&mut manager, ANA, &[1, 2]);
+    fill(&mut manager, BEN, &[1, 2]);
     start(&mut manager, BEN, &[1, 2]);
     assert!(read::answer(&mut manager, &[8]) == vec![DONE]);
     assert!(found(&mut manager, ANA, &[1, 2]) == 0);
@@ -383,8 +417,8 @@ fn a_request_waits_for_the_same_text_of_its_user() {
 #[partial]
 #[unconfined]
 fn nobody_waits_for_a_private_request_of_another_user() {
-    let mut manager = manager(8);
-    let (request, _) = start_public(&mut manager, ANA, 2, &[1, 2, 3, 4]);
+    let mut manager = manager_for(8, 2, &[1, 2]);
+    let (request, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
     grow(&mut manager, request, 2);
     // The first block is public, so Ben can wait for it. The second one is private.
     assert!(waits(&mut manager, BEN, &[1, 2, 3, 4]));
@@ -449,6 +483,7 @@ struct Seen {
     late: usize,
     filled: usize,
     waits: usize,
+    shared: usize,
 }
 
 const USERS: [&[u8]; 3] = [b"ana", b"ben", b""];
@@ -459,8 +494,9 @@ const USERS: [&[u8]; 3] = [b"ana", b"ben", b""];
 fn sequence(dice: &mut Dice, seen: &mut Seen) {
     let count = dice.roll(10);
     let size = 1 + dice.roll(3);
-    let mut manager = Manager::new(count, size).unwrap();
-    let mut slow = Slow::new(count, size);
+    let public = if dice.roll(3) == 0 { Vec::new() } else { dice.text(7) };
+    let mut manager = manager_for(count, size, &public);
+    let mut slow = Slow::new(count, size, &public);
     // Often the newest request goes on in the usual order: blocks, work, the end of the work.
     let mut usual = 0;
     for _ in 0..20 + dice.roll(60) {
@@ -489,17 +525,17 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
             0 | 1 => {
                 usual = 3;
                 let user = USERS[dice.roll(3)];
-                let public = if dice.roll(3) == 0 { dice.roll(8) } else { 0 };
                 let most = if dice.roll(4) == 0 { dice.roll(3) } else { 9 };
                 let text = dice.text(7);
-                let answer = read::answer(&mut manager, &start_message(user, public, &text, most));
+                let answer = read::answer(&mut manager, &start_message(user, &text, most));
                 let blocks = list(&answer, 9);
                 assert!(blocks.len() == slow.matching(user, &text, most));
                 for k in 0..blocks.len() {
                     assert!(slow.holds(blocks[k], user, &text[..(k + 1) * size]));
+                    seen.shared += slow.places[blocks[k]].reader.is_none() as usize;
                 }
                 seen.reused += blocks.len();
-                let expected = slow.start(user, public, &text, &blocks);
+                let expected = slow.start(user, &text, &blocks);
                 assert!(answer[0] == STARTED && ticket(&answer, 1) == expected);
             }
             2 | 3 => {
@@ -642,16 +678,16 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
 #[unconfined]
 fn the_slow_model_agrees_on_100000_random_sequences() {
     let mut dice = Dice(88172645463325252);
-    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0, waits: 0 };
+    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0, waits: 0, shared: 0 };
     for _ in 0..100000 {
         sequence(&mut dice, &mut seen);
     }
     println!(
-        "100000 sequences, {} messages: {} blocks reused, {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end, {} waits",
-        seen.messages, seen.reused, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled, seen.waits
+        "100000 sequences, {} messages: {} blocks reused ({} of them public), {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end, {} waits",
+        seen.messages, seen.reused, seen.shared, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled, seen.waits
     );
     assert!(seen.reused > 30000 && seen.full > 1000 && seen.cancelled > 1000 && seen.failed > 1000 && seen.late > 1000);
-    assert!(seen.waits > 1000);
+    assert!(seen.waits > 1000 && seen.shared > 1000 && seen.reused > seen.shared + 1000);
 }
 
 #[test]
@@ -661,7 +697,7 @@ fn random_bytes_never_stop_the_reader() {
     let mut dice = Dice(362436069);
     let mut bad = 0;
     for _ in 0..100000 {
-        let mut manager = Manager::new(dice.roll(5), 1 + dice.roll(3)).unwrap();
+        let mut manager = manager_for(dice.roll(5), 1 + dice.roll(3), &[0, 1]);
         let mut bytes = Vec::new();
         for _ in 0..dice.roll(80) {
             bytes.push(match dice.roll(3) {

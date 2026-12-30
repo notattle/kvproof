@@ -25,8 +25,8 @@ class Ledger:
         self.writer, self.reused, self.running, self.blocks, self.names = {}, Counter(), {}, {}, {}
         start, grow, begin, end = manager.start, manager.grow, manager.begin, manager.end
 
-        def check_start(user, public, tokens, most, count, reserve):
-            ticket, reused, given = start(user, public, tokens, most, count, reserve)
+        def check_start(user, tokens, most, count, reserve):
+            ticket, reused, given = start(user, tokens, most, count, reserve)
             for block in reused:
                 assert self.writer[block] == user, f"{user} got a block of {self.writer[block]}"
             self.names[ticket] = user
