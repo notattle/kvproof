@@ -19,7 +19,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
+import notattle_vllm
 from notattle_vllm.checks import refuse_arguments
 
 MODEL = sys.argv[1]
@@ -139,6 +141,13 @@ def wrong_starts(folder: str) -> None:
     except ValueError as error:
         assert "--no-async-scheduling" in str(error)
         print(f"with async scheduling: \"{error}\"")
+    with mock.patch("importlib.metadata.version", lambda name: "0.35.1"):
+        try:
+            notattle_vllm.NoTattleScheduler
+            raise AssertionError("another version of vLLM was accepted")
+        except ImportError as error:
+            assert "needs vLLM 0.36.0" in str(error) and "found vLLM 0.35.1" in str(error)
+            print(f"with another version of vLLM: \"{error}\"")
     cases = {
         "without our plugin": (OURS + SYNC, {"VLLM_PLUGINS": "other"}, "add notattle to it", True),
         "without our scheduler": ([], {}, "is installed but off. The missing argument is: --scheduler-cls", False),
