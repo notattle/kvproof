@@ -182,12 +182,6 @@ impl<M: Network + Drop> Engine<M> {
         Engine { network, cache: Cache::new(blocks, block_size), work: Vec::new() }
     }
 
-    pub fn network(&self) -> &M
-        ensures { result.now ≡ self.now.network }
-    {
-        &self.network
-    }
-
     /// Reads a prompt of `user` into the working memory. `one_more` then writes the answer.
     ///
     /// - `right_context`: the network starts from an empty context, or from exactly the data of an entry

@@ -235,15 +235,6 @@ set_ok size blocks blocks2 requests jobs next i request request2 ok at ticket ne
         ok.one_ticket j j2 old.0 old2.0 old.1 old2.1 (sym old.2 ∙ same ∙ old2.2);
     }
 
-pub nothing_ok : (size count : ℕ) (blocks : List Block) → Ok size blocks [] [] count
-nothing_ok size count blocks = record {
-  requests_ok = λ i request at. absurd grind_qf;
-  jobs_ok = λ i job at. absurd grind_qf;
-  request_tickets = λ i request at. absurd grind_qf;
-  job_tickets = λ i job at. absurd grind_qf;
-  one_ticket = λ i j one other at at2 same. absurd grind_qf;
-}
-
 mod _ (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next : ℕ)
     (ok : Ok size blocks requests jobs next) where
   -- ---- A request starts or stops, and a job starts or ends
