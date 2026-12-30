@@ -3,19 +3,24 @@
 # It exits with 0 only if every step below gives the expected result.
 #
 #     verify.sh          runs everything
-#     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, bugs-cache, bugs-engine, bugs-server or bugs-blocks
+#     verify.sh PART     runs steps 1 and 2 and one part: proofs, models, vllm, web, bugs-cache, bugs-engine, bugs-server or bugs-blocks
 #     verify.sh docs     checks only the documents. It changes nothing and needs no container.
 #     verify.sh wheel FOLDER   runs steps 1 and 2, and puts the package for vLLM in the folder
+#     verify.sh library FOLDER   runs steps 1 and 2, checks Rattle's own library, and saves these results in the folder.
+#                        If a later part finds the folder as /library, it does not check the library again. The parts
+#                        proofs and all never use it, so they check everything from zero.
 #     verify.sh page     runs the commands of docs/vllm.md, on a GPU if there is one. It needs no container, only the
 #                        package in dist/. It makes a Python environment in the home folder.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 PART=${1:-all}
-case $PART in all | docs | proofs | vllm | bugs-cache | bugs-engine | bugs-server | bugs-blocks | wheel | page) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
+case $PART in all | docs | proofs | models | vllm | web | bugs-cache | bugs-engine | bugs-server | bugs-blocks | wheel | library | page) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
 part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
+# Bazel uses a saved result only if the program, its options and all its input files are exactly the same.
+if [ -d /library ] && [ "$PART" != proofs ] && [ "$PART" != all ]; then BAZEL_FLAGS+=(--disk_cache=/library); fi
 LOG=$(mktemp)
 # The image has the files of the two models here.
 MODEL=/opt/model
@@ -110,7 +115,7 @@ echo "verify: the page works"
 exit
 fi
 
-if part vllm && [ "$(df --output=size -m /dev/shm | tail -1)" -lt 1000 ]; then
+if { part vllm || part web; } && [ "$(df --output=size -m /dev/shm | tail -1)" -lt 1000 ]; then
   stop "vLLM needs more shared memory than Docker gives by itself: docker run --shm-size 2g"
 fi
 
@@ -144,6 +149,12 @@ PYTHONDONTWRITEBYTECODE=1 pack "${2:?a folder}"
 exit
 fi
 
+if [ "$PART" = library ]; then
+step "Rattle's own library"
+bazel build "${BAZEL_FLAGS[@]}" --disk_cache="${2:?a folder}" @rattle//library/std:std
+exit
+fi
+
 if part proofs; then
 step "3. A clean build, with every proof"
 bazel clean --expunge >"$LOG" 2>&1
@@ -173,11 +184,14 @@ bazel-bin/demo/demo
 (cd "$MODEL" && echo "b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696  stories260K.bin
 037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312  tok512.bin" | sha256sum -c -)
 bazel-bin/story/story "$MODEL/stories260K.bin" "$MODEL/tok512.bin" story/sample.txt || stop "the program with the model"
+fi
 
+if part models; then
 step "7. The chat model: its files, our tokens and scores against the reference, and the cache"
 (cd "$CHAT" && echo "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c  model.safetensors
 9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c  tokenizer.json
 8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a  config.json" | sha256sum -c -)
+bazel build "${BAZEL_FLAGS[@]}" //compare //chat //serve >"$LOG" 2>&1 || { cat "$LOG"; stop "the programs with the chat model"; }
 bazel-bin/compare/compare "$CHAT" reference || stop "the comparison with the reference"
 printf 'What is the capital of France?\nAnd of Italy?\n' | bazel-bin/chat/chat "$CHAT" || stop "the chat"
 
@@ -199,8 +213,8 @@ refused() { # NAME PATTERN [REASONS]
   echo "bazel build exited with $status: refused, as expected"
 }
 
-if part vllm; then
-step "9. The package for vLLM 0.36.0: compared with vLLM's own block manager, and with a real web server"
+if part vllm || part web; then
+step "9. The package for vLLM 0.36.0"
 RUNS=$(mktemp -d)
 # Modal adds its own Python packages to a machine through this variable. vLLM runs without them.
 unset PYTHONPATH
@@ -214,6 +228,9 @@ echo "vLLM $(python3 -c 'import importlib.metadata as m; print(m.version("vllm")
 pack "$RUNS/wheel" >"$LOG" 2>&1 || { cat "$LOG"; stop "the package"; }
 pip install --root-user-action=ignore --no-index --no-deps --quiet "$RUNS"/wheel/*.whl || stop "the installation of the package"
 sha256sum "$RUNS"/wheel/*.whl | sed "s@$RUNS/wheel/@@"
+fi
+if part vllm; then
+step "9a. The package, compared with vLLM's own block manager"
 for program in cancel compare; do
   for which in own notattle; do
     LD_PRELOAD=/usr/local/lib/libiomp5.so python3 "vllm_plugin/$program.py" "$which" "$RUNS/$program-$which.json" >"$LOG" 2>&1 ||
@@ -222,6 +239,9 @@ for program in cancel compare; do
   done
   python3 "vllm_plugin/$program.py" check "$RUNS/$program-own.json" "$RUNS/$program-notattle.json" || stop "$program.py: the runs differ"
 done
+fi
+if part web; then
+step "9b. The package with the real cache memory, and with a real web server"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/memory.py "$CHAT" >"$LOG" 2>&1 || { tail -40 "$LOG"; stop "memory.py"; }
 grep '^memory' "$LOG"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/web.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "web.py"; }
