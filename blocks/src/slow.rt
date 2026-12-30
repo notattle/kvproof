@@ -24,6 +24,7 @@ pub struct Place {
 pub struct Person {
     pub ticket: u64,
     pub user: Vec<u8>,
+    /// How many tokens at the start are the same as in the operator's text.
     pub public: usize,
     pub text: Vec<u32>,
     pub places: Vec<usize>,
@@ -39,6 +40,8 @@ pub struct Task {
 
 pub struct Slow {
     pub size: usize,
+    /// The operator's text.
+    pub public: Vec<u32>,
     pub places: Vec<Place>,
     pub persons: Vec<Person>,
     pub tasks: Vec<Task>,
@@ -57,12 +60,12 @@ fn may_read(place: &Place, user: &[u8]) -> bool {
 impl Slow {
     #[partial]
     #[unconfined]
-    pub fn new(count: usize, size: usize) -> Slow {
+    pub fn new(count: usize, size: usize, public: &[u32]) -> Slow {
         let mut places = Vec::new();
         for _ in 0..count {
             places.push(Place { holders: Vec::new(), text: None, reader: Some(Vec::new()) });
         }
-        Slow { size, places, persons: Vec::new(), tasks: Vec::new(), tickets: 0 }
+        Slow { size, public: public.to_vec(), places, persons: Vec::new(), tasks: Vec::new(), tickets: 0 }
     }
 
     #[partial]
@@ -157,10 +160,14 @@ impl Slow {
     /// The manager gave these blocks to a new request.
     #[partial]
     #[unconfined]
-    pub fn start(&mut self, user: &[u8], public: usize, text: &[u32], places: &[usize]) -> u64 {
+    pub fn start(&mut self, user: &[u8], text: &[u32], places: &[usize]) -> u64 {
         let ticket = self.next_ticket();
         for &place in places {
             self.places[place].holders.push(ticket);
+        }
+        let mut public = text.len().min(self.public.len());
+        while text[..public] != self.public[..public] {
+            public -= 1;
         }
         self.persons.push(Person {
             ticket,

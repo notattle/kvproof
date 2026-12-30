@@ -1,0 +1,144 @@
+mod Public where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.blocks.specs use IsPublic, handed, made
+from Rattle.blocks.types use Block, Request
+from Rattle.blocks.crate.proofs.Lemmas use ends_grow, left_at, next_end, pushed_at, same_at, set_at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set, at_set_other, same_or_not
+from RattleGenerated.Prelude use
+    List, None, Some, [], drop, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌,
+    ◌⊎◌
+from native.List use get_elem?, length-take_of_le, set, take-append_of_le
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The two parts of the rule `only_operator`
+
+abbrev pub StartOf : (operator text : List ℕ) → Type 0
+StartOf operator text = (length text ≤ length operator) × (text ≡ take (length text) operator)
+
+abbrev pub PublicBlocks : (operator : List ℕ) → List Block → Type 0
+PublicBlocks operator blocks =
+    (b : ℕ) (block : Block) → get_elem? blocks b ≡ Some block → block.filled ≡ true → block.public ≡ true
+    → StartOf operator block.tokens
+
+abbrev pub PublicRequests : (size : ℕ) (operator : List ℕ) → List Request → Type 0
+PublicRequests size operator requests =
+    (i : ℕ) (request : Request) → get_elem? requests i ≡ Some request → IsPublic size operator request.tokens request.public
+
+-- ---- Starts of lists
+
+pub take_twice : (e n : ℕ) (list : List ℕ) → e ≤ n → take e (take n list) ≡ take e list
+take_twice zero n list le = grind_qf
+take_twice (suc e) zero list le = absurd omega
+take_twice (suc e) (suc n) [] le = grind_qf
+take_twice (suc e) (suc n) (x ∷ list) le = ap (λ (rest : List ℕ). x ∷ rest) (take_twice e n list omega)
+
+pub at_take : (n k : ℕ) (list : List ℕ) → k < n → get_elem? (take n list) k ≡ get_elem? list k
+at_take zero k list less = absurd omega
+at_take (suc n) k [] less = grind_qf
+at_take (suc n) zero (x ∷ list) less = refl
+at_take (suc n) (suc k) (x ∷ list) less = at_take n k list omega
+
+-- If two lists have the same start, they have the same shorter start.
+pub shorter : (e n : ℕ) (one other : List ℕ) → e ≤ n → take n one ≡ take n other → take e one ≡ take e other
+shorter e n one other le same = sym (take_twice e n one le) ∙ ap (take e) same ∙ take_twice e n other le
+
+-- The start of a public part is a start of the operator's text.
+pub operator_start : (size count e : ℕ) (operator tokens : List ℕ) → IsPublic size operator tokens count → e ≤ count * size
+    → StartOf operator (take e tokens)
+operator_start size count e operator tokens is le =
+    let long : length (take e tokens) ≡ e = length-take_of_le e tokens (let fits = is.1 in omega) in
+    ((let fits = is.0 in omega),
+      shorter e (count * size) tokens operator le is.2 ∙ ap (λ n. take n operator) (sym long))
+
+-- ---- Requests
+
+pub public_set : (size : ℕ) (operator : List ℕ) (requests : List Request) (i : ℕ) (request2 : Request)
+    → PublicRequests size operator requests
+    → IsPublic size operator request2.tokens request2.public
+    → PublicRequests size operator (set requests i request2)
+public_set size operator requests i request2 ok new j one at =
+    elim (at_set requests i j request2 at) [
+      | inl here ↦ subst (λ (it : Request). IsPublic size operator it.tokens it.public) (sym here.1) new
+      | inr there ↦ ok j one there.1
+    ]
+
+pub public_pushed : (size : ℕ) (operator : List ℕ) (requests : List Request) (request : Request)
+    → PublicRequests size operator requests
+    → IsPublic size operator request.tokens request.public
+    → PublicRequests size operator (requests ++ [ request ])
+public_pushed size operator requests request ok new j one at =
+    elim (pushed_at requests request j at) [
+      | inl last ↦ subst (λ (it : Request). IsPublic size operator it.tokens it.public) (sym last.1) new
+      | inr old ↦ ok j one old
+    ]
+
+pub public_left : (size : ℕ) (operator : List ℕ) (requests : List Request) (i : ℕ)
+    → PublicRequests size operator requests
+    → PublicRequests size operator (take i requests ++ drop (i + 1) requests)
+public_left size operator requests i ok j one at = let old = left_at requests i j at in ok old.0 one old.1
+
+-- More text after the public part doesn't change it.
+pub public_longer : (size count : ℕ) (operator tokens more : List ℕ) → IsPublic size operator tokens count
+    → (count * size ≤ length (tokens ++ more))
+    → IsPublic size operator (tokens ++ more) count
+public_longer size count operator tokens more is long =
+    (is.0, long, take-append_of_le (count * size) tokens more is.1 ∙ is.2)
+
+-- ---- Blocks
+
+-- A block that was just handed out isn't filled.
+pub public_handed : (operator : List ℕ) (request : Request) (clock k : ℕ) (list : List ℕ) (blocks : List Block)
+    → PublicBlocks operator blocks
+    → PublicBlocks operator (handed request clock k list blocks)
+public_handed operator request clock k [] blocks ok = ok
+public_handed operator request clock k (b ∷ rest) blocks ok =
+    public_handed operator request clock (suc k) rest (set blocks b (made request k false [] clock))
+      (λ c block at full public.
+        elim (at_set blocks b c (made request k false [] clock) at) [
+          | inl here ↦ absurd (let empty = ap (λ (it : Block). it.filled) here.1 in grind_qf only (empty, full))
+          | inr there ↦ ok c block there.1 full public
+        ])
+
+-- Each block either is as before, or holds the text of a request up to the end of its place.
+pub public_filled : (size : ℕ) (operator : List ℕ) (blocks blocks2 : List Block) (request : Request)
+    → PublicBlocks operator blocks
+    → IsPublic size operator request.tokens request.public
+    → ((b : ℕ) (block : Block) → get_elem? blocks2 b ≡ Some block → block.filled ≡ true
+        → (get_elem? blocks b ≡ Some block)
+          ⊎ ((k : ℕ) × (block.public ≡ ltb k request.public) × (block.tokens ≡ take ((k + 1) * size) request.tokens)))
+    → PublicBlocks operator blocks2
+public_filled size operator blocks blocks2 request ok is change b block at full public =
+    elim (change b block at full) [
+      | inl same ↦ ok b block same full public
+      | inr new ↦
+        let k = new.0 in
+        let inside : k < request.public = let yes_ = sym new.1 ∙ public in grind_qf in
+        subst (StartOf operator) (sym new.2)
+          (operator_start size request.public ((k + 1) * size) operator request.tokens is
+            (ends_grow (k + 1) request.public size omega))
+    ]
+
+-- ---- Counting the public blocks
+
+pub count_right : (size count since at : ℕ) (operator tokens : List ℕ)
+    → at ≡ count * size + since → at ≤ length operator → at ≤ length tokens → take at tokens ≡ take at operator
+    → IsPublic size operator tokens count
+count_right size count since at operator tokens is fits fits2 same =
+    (omega, omega, shorter (count * size) at tokens operator omega same)
+
+-- One block more would hold the place where the texts differ, or where one of them ends.
+pub count_longest : (size count since at : ℕ) (operator tokens : List ℕ)
+    → at ≡ count * size + since → since < size
+    → (length operator ≤ at) ⊎ (length tokens ≤ at) ⊎ (get_elem? operator at ≢ get_elem? tokens at)
+    → IsPublic size operator tokens (count + 1) → ⊥
+count_longest size count since at operator tokens is less why more =
+    let one = next_end count size in
+    let past : at < (count + 1) * size = omega in
+    elim why [
+      | inl short ↦ let fits = more.0 in omega
+      | inr (inl short) ↦ let fits = more.1 in omega
+      | inr (inr differs) ↦
+        differs (sym (at_take ((count + 1) * size) at operator past) ∙ ap (λ list. get_elem? list at) (sym more.2)
+          ∙ at_take ((count + 1) * size) at tokens past)
+    ]

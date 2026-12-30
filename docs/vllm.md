@@ -1,16 +1,132 @@
-# The block manager inside vLLM
+# NoTattle for vLLM
 
-`plug` runs our block manager as a program beside vLLM 0.36.0, and `vllm_plugin/notattle_vllm.py` connects the two. It uses vLLM's own option for a different scheduler, so none of vLLM's files change:
+vLLM saves what the model remembers of a prompt, and reuses it for the next prompt that starts with the same text. With this package, a proved program decides who may reuse what: a user gets only their own saved context, and the public text that you name. You keep `vllm serve`, and you do not need another server, a list of keys or a list of users.
 
-```python
-LLM(model, scheduler_cls=NoTattleScheduler, block_size=32, async_scheduling=False)
-```
+It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.36.0. We tested it with Python 3.12 on a CPU, and not on a GPU yet.
+
+## Set it up
+
+1. Make the package. There is no release to download yet, so you need Docker for this one step. It checks the proofs of the program first, and that takes several minutes.
+
+   ```sh
+   git clone https://github.com/notattle/notattle
+   cd notattle
+   docker build --target wheel -t notattle-wheel .
+   docker run --rm -v "$PWD/dist":/out notattle-wheel
+   ```
+
+   The file in `dist/` works on every computer of the kind above, without Docker, Rattle or Bazel.
+
+2. Make a Python environment.
+
+   ```sh environment
+   python3 -m venv ~/notattle-env
+   . ~/notattle-env/bin/activate
+   ```
+
+   If the computer has no GPU, first install the version of vLLM for a CPU. The second line lets it use 4 GB for saved context, because otherwise it asks for almost all memory:
+
+   ```sh cpu
+   pip install "vllm @ https://github.com/vllm-project/vllm/releases/download/v0.36.0/vllm-0.36.0%2Bcpu-cp311-abi3-manylinux_2_39_x86_64.whl" --extra-index-url https://download.pytorch.org/whl/cpu
+   export VLLM_CPU_KVCACHE_SPACE=4
+   ```
+
+3. Install the package. If vLLM is not there yet, this also installs it.
+
+   ```sh install
+   pip install dist/notattle_vllm-*.whl
+   ```
+
+4. Write the system prompt that all users share into a file. This example is long, because vLLM only saves whole blocks of tokens (pieces of words). A block has 128 tokens on a CPU.
+
+   ```sh text
+   for i in $(seq 1 40); do echo "Rule $i: be polite and give a short answer."; done > system.txt
+   ```
+
+5. Start vLLM with two more arguments than usual, the ones on the second line. Those on the third line are only for this trial: they show how much a request reused, and they make an older CPU faster.
+
+   ```sh serve
+   NOTATTLE_PUBLIC=system.txt vllm serve HuggingFaceTB/SmolLM2-135M-Instruct \
+     --scheduler-cls notattle_vllm.NoTattleScheduler --no-async-scheduling \
+     --enable-prompt-tokens-details --dtype float32
+   ```
+
+   vLLM prints a line that starts with `NoTattle 0.1.0 is on`. It is ready when it prints `Application startup complete`.
+
+6. Send the user's ID as `cache_salt` in each request. Save this as `check.py`:
+
+   ```python check
+   from openai import OpenAI
+
+   client = OpenAI(base_url="http://localhost:8000/v1", api_key="none")
+   system = open("system.txt").read().removesuffix("\n")
+   secret = "My address is 12 Example Street. " * 40
+
+   for user in ("user-1", "user-1", "user-2"):
+       answer = client.chat.completions.create(
+           model="HuggingFaceTB/SmolLM2-135M-Instruct",
+           messages=[{"role": "system", "content": system}, {"role": "user", "content": secret}],
+           max_tokens=8,
+           extra_body={"cache_salt": user},
+       )
+       print(user, "reused", answer.usage.prompt_tokens_details.cached_tokens, "tokens")
+   ```
+
+7. In a second terminal, run it in the same environment and folder: `python check.py`. On a CPU it prints this:
+
+   ```text result
+   user-1 reused 0 tokens
+   user-1 reused 896 tokens
+   user-2 reused 512 tokens
+   ```
+
+   The second request of `user-1` reuses almost everything. `user-2` sends the same text, and reuses only the system prompt. On a GPU the blocks are smaller, so the numbers differ.
+
+## What you have to do
+
+- Your backend has to send the right ID. NoTattle keeps two IDs apart, but it cannot know which person sent a request. Take the ID from the login, and never from a field that the user can fill in.
+- Only your backend may reach vLLM. Anybody who can send a request directly can write any ID in it. vLLM's own `--api-key` helps, but it does not tell users apart.
+- Use an ID that does not change, such as `user-84213`. vLLM allows at most 128 characters, without `@`, `/` and `\`, so an email address does not work. A new user needs no setup.
+- Send the system prompt exactly as it is in the file. A line break at the end of the file does not count. Only an equal start is shared, so everything after the first difference is private to the user. That is slower, but no data leaks.
+
+If a request has no ID, it gets the status 400, and the server goes on. If the proved program stops, vLLM stops too, because it cannot keep users apart without it.
+
+## What is proved, tested and trusted
+
+- Proved: the program `plug` in the package uses our block manager, which decides which request may use which block of memory. It never gives a user a block with another user's private text, for every order of requests, cancels and late messages. Only a start that equals your public text is shared, and no request can change that text. [The claims](proofs.md#the-block-manager) have each rule.
+- Tested: the Python adapter between vLLM and the manager, and the step that turns your public text into tokens. If that step gives other tokens than vLLM, nothing is shared from there on.
+- Trusted: vLLM itself, the model and the hardware. vLLM is not proved. It has to use only the blocks that it was given, and to say truthfully when a step ended.
+
+Other users can still notice some things from the time that an answer takes. [What is not covered](proofs.md#what-is-not-covered) has the list.
+
+## Limits
+
+The package refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, async scheduling, pipeline or data parallelism, cache events, images or other media, prompt embeddings, prompts that come in parts, and models with anything but one kind of full attention.
+
+The public text works for chats with a system prompt. It uses the model's own chat template (the rule that turns messages into one text). If you give vLLM another one with `--chat-template`, or if the request has tools, the tokens can differ early, and then less or nothing is shared.
+
+If `VLLM_PLUGINS` is set, add `notattle` to it.
+
+## How it works
+
+`plug` runs beside vLLM, and vLLM starts it by itself. The adapter in [`vllm_plugin/src/`](../vllm_plugin/src/notattle_vllm) connects the two. It uses vLLM's own option for a different scheduler, so none of vLLM's files change.
 
 vLLM cannot use a block that our manager did not give it, for two reasons. vLLM's own block pool is never created, so there is no other place to get a block from. And before each step, the adapter compares the blocks that vLLM is about to use with the manager's answers, and stops with an error if they differ.
 
-The user is the request's `cache_salt`, and a request without one is refused. The adapter also refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, async scheduling, pipeline or data parallelism, cache events, images or other media, prompt embeddings, and models with anything but one kind of full attention.
+## Tests with the web server
 
-## Results
+[`web.py`](../vllm_plugin/web.py) starts a real `vllm serve` with SmolLM2-135M-Instruct on a CPU, and talks to it over HTTP. The system prompt fills 224 tokens in this test.
+
+- Ana sent a chat twice, and reused 0 and then 288 tokens. Ben sent the same chat, and reused only the 224 public tokens.
+- Ana and Ben sent the same 16 new texts at the same time, half of them as streams, and 8 other clients left in the middle. Each request reused only the 224 public tokens. When both sent their chats again, each reused 320.
+- 1,000 requests with 1,000 new IDs worked without setup, and each reused only the 224 public tokens.
+- 20 requests without an ID or with a wrong one, such as an empty one, one with 100,000 characters or a number, all got a status from 400 to 499. The server went on after them.
+- Four requests that tried to call their own text public did not change what Ben reused.
+- We stopped the manager while the server ran. The next request got the status 500, and vLLM stopped with an error that names the reason.
+
+GitHub also runs the commands of this page on a clean machine.
+
+## Compared with vLLM's own manager
 
 We ran vLLM 0.36.0 on a CPU with SmolLM2-135M-Instruct, once with vLLM's own block manager and once with ours.
 

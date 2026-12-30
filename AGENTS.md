@@ -38,7 +38,7 @@ Never run another part of `verify.sh` on the working folder than `docs`. It edit
 - Fix each page that your change makes wrong, in the same change. The table in [the development guide](docs/development.md#keep-the-documents-up-to-date) says which page.
 - Run `bash verify.sh docs` after each change to a document. It is safe on the working folder, and it is the only part that is.
 - Before a pull request, run the tests that [the guide](docs/development.md#what-to-test-before-a-pull-request) lists for your change, and say in the pull request what you ran and what you did not.
-- Do not write the comment `/verify` unless a maintainer asks for it. It starts six machines.
+- Do not write the comment `/verify` unless a maintainer asks for it. It starts seven machines.
 
 ## Claims
 

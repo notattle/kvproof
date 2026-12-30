@@ -1,4 +1,4 @@
-"""Lets vLLM 0.36.0 use NoTattle's block manager: `LLM(..., scheduler_cls=NoTattleScheduler)`.
+"""Lets vLLM use NoTattle's block manager.
 
 The manager is a separate program (`plug`). It decides which request may use which block of cache
 memory, and this file asks it. vLLM's own block pool is never created, so vLLM has no other place to
@@ -8,10 +8,10 @@ This file has no proof. It has to tell the manager the truth: which user and tok
 and when a step really ended.
 """
 
-import os
 import struct
 import subprocess
 from collections import deque
+from pathlib import Path
 
 from vllm.v1.core.kv_cache_manager import KVCacheBlocks
 from vllm.v1.core.kv_cache_utils import KVCacheBlock
@@ -19,7 +19,11 @@ from vllm.v1.core.sched import scheduler as vllm_scheduler
 from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from vllm.v1.metrics.stats import PrefixCacheStats
 
-PLUG = os.environ.get("NOTATTLE_PLUG", "plug")
+import notattle_vllm
+from notattle_vllm.checks import refuse_arguments, refuse_request
+from notattle_vllm.public import public_tokens
+
+PLUG = Path(__file__).with_name("plug")
 BAD, STARTED, FOUND, GIVEN, FULL, DONE, BEGUN, UNKNOWN, REFUSED, IDLE = range(10)
 
 
@@ -30,10 +34,14 @@ class Manager:
     out before the next question, so the manager always gets all messages in the right order.
     """
 
-    def __init__(self, blocks: int, size: int) -> None:
+    def __init__(self, blocks: int, size: int, public: list[int]) -> None:
+        # In a session of its own, the program does not get the Ctrl-C that is meant for vLLM. It ends when
+        # vLLM ends, because then its input ends.
         self.process = subprocess.Popen(
-            [PLUG, str(blocks), str(size)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0
+            [PLUG, str(blocks), str(size)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+            start_new_session=True,
         )
+        self._write(self._text(public))
         self.later: list[bytes] = []
         self.next = 1
 
@@ -44,10 +52,22 @@ class Manager:
             raise RuntimeError("the block manager does not know this work or this request")
         return answer[len(waiting) :]
 
-    def _exchange(self, message: bytes) -> bytes:
+    def _stopped(self) -> RuntimeError:
+        return RuntimeError(
+            f"NoTattle's block manager stopped (exit status {self.process.wait()}). vLLM stops too, because it "
+            "cannot keep the users apart without the manager. Start vLLM again."
+        )
+
+    def _write(self, message: bytes) -> None:
         data = memoryview(struct.pack("<I", len(message)) + message)
-        while data:
-            data = data[self.process.stdin.write(data) :]
+        try:
+            while data:
+                data = data[self.process.stdin.write(data) :]
+        except BrokenPipeError:
+            raise self._stopped() from None
+
+    def _exchange(self, message: bytes) -> bytes:
+        self._write(message)
         (length,) = struct.unpack("<I", self.read(4))
         return self.read(length)
 
@@ -56,7 +76,7 @@ class Manager:
         while count:
             part = self.process.stdout.read(count)
             if not part:
-                raise RuntimeError("the block manager stopped")
+                raise self._stopped()
             parts.append(part)
             count -= len(part)
         return b"".join(parts)
@@ -71,10 +91,10 @@ class Manager:
         return struct.pack(f"<I{len(tokens)}I", len(tokens), *tokens)
 
     def start(
-        self, user: bytes, public: int, tokens: list[int], most: int, count: int, reserve: int
+        self, user: bytes, tokens: list[int], most: int, count: int, reserve: int
     ) -> tuple[int, list[int], list[int] | None]:
         """Starts a request and asks for `count` more blocks: its ticket, the reused blocks, the new blocks."""
-        head = struct.pack("<BIII", 1, most, public, len(user))
+        head = struct.pack("<BII", 1, most, len(user))
         # The manager numbers requests and work in order, and nobody else talks to it. So we know the ticket.
         more = struct.pack("<BQII", 3, self.next, count, reserve)
         answer = self.send(head + user + self._text(tokens) + more)
@@ -136,7 +156,8 @@ class Manager:
         return struct.unpack_from("<I", answer, 1)[0]
 
     def close(self) -> None:
-        self.idle()
+        if self.process.poll() is None and self.later:
+            self.idle()
         self.process.stdin.close()
         self.process.wait()
 
@@ -152,14 +173,22 @@ class _Held:
         self.told = told
 
 
+class _Group:
+    """The one kind of block that the manager has."""
+
+    def __init__(self, block_size: int) -> None:
+        self.block_size = block_size
+
+
 class _Coordinator:
     """Answers the few questions about sizes that vLLM's scheduler asks directly."""
 
-    single_type_managers = ()
     enable_partial_hash_hits = False
 
     def __init__(self, cache: "NoTattleCache") -> None:
         self.cache = cache
+        # The web server tells its clients about each kind of block, and there is one.
+        self.single_type_managers = (_Group(cache.size),)
 
     def get_num_blocks_to_allocate(self, request_id: str, num_tokens: int, **_) -> int:
         held = self.cache.held.get(request_id)
@@ -169,6 +198,8 @@ class _Coordinator:
 class NoTattleCache:
     """Stands in for vLLM's `KVCacheManager`. A method that is missing here stops vLLM with an error."""
 
+    # The scheduler sets it before vLLM makes the cache.
+    public: list[int] = []
     mamba_shared_prefix_checkpoint = False
     reclaim_blocks = None
 
@@ -187,7 +218,7 @@ class NoTattleCache:
         # vLLM never uses its block 0, so our block n is its block n + 1.
         self.total = kv_cache_config.num_blocks - 1
         self.watermark = int(watermark * kv_cache_config.num_blocks)
-        self.manager = Manager(self.total, self.size)
+        self.manager = Manager(self.total, self.size, self.public)
         self.held: dict[str, _Held] = {}
         # The blocks that the engine was told to use, for each request.
         self.sent: dict[str, list[int]] = {}
@@ -204,11 +235,6 @@ class NoTattleCache:
     @staticmethod
     def _user(request) -> bytes:
         return request.cache_salt.encode()
-
-    @staticmethod
-    def _public(request) -> int:
-        extra = request.sampling_params.extra_args or {}
-        return int(extra.get("public_tokens", 0))
 
     def _most(self, request, limit=None) -> int:
         if not self.enable_caching or request.prefix_cache_hit_limit == 0:
@@ -259,7 +285,7 @@ class NoTattleCache:
         if new:
             tokens = list(request.all_token_ids)
             ticket, blocks, given = self.manager.start(
-                self._user(request), self._public(request), tokens, reused, need, reserve
+                self._user(request), tokens, reused, need, reserve
             )
             if len(blocks) != reused:
                 raise RuntimeError("the manager reused another number of blocks than it promised")
@@ -334,7 +360,10 @@ class NoTattleScheduler(vllm_scheduler.Scheduler):
     """vLLM's scheduler, with NoTattle's manager in the place of vLLM's own."""
 
     def __init__(self, vllm_config, *args, **kwargs) -> None:
-        self._refuse(vllm_config)
+        refuse_arguments(vllm_config)
+        if not notattle_vllm.loaded:
+            raise ValueError("vLLM did not load the plugin notattle. If VLLM_PLUGINS is set, add notattle to it.")
+        NoTattleCache.public = public_tokens(vllm_config.model_config)
         # The scheduler makes its cache manager itself, so for this one call the name means ours.
         original = vllm_scheduler.KVCacheManager
         vllm_scheduler.KVCacheManager = NoTattleCache
@@ -343,34 +372,16 @@ class NoTattleScheduler(vllm_scheduler.Scheduler):
         finally:
             vllm_scheduler.KVCacheManager = original
         self._running_steps: deque[list[int]] = deque()
-
-    @staticmethod
-    def _refuse(config) -> None:
-        parallel = config.parallel_config
-        found = [
-            name
-            for name, used in {
-                "a KV connector": config.kv_transfer_config is not None,
-                "speculative decoding": config.speculative_config is not None,
-                "LoRA": config.lora_config is not None,
-                "async scheduling": config.scheduler_config.async_scheduling,
-                "pipeline parallelism": parallel.pipeline_parallel_size > 1,
-                "data parallelism": parallel.data_parallel_size > 1,
-                "KV cache events": config.kv_events_config is not None
-                and config.kv_events_config.enable_kv_cache_events,
-            }.items()
-            if used
-        ]
-        if found:
-            raise ValueError("NoTattle does not support " + ", ".join(found))
+        cache = self.kv_cache_manager
+        notattle_vllm.logger.info(
+            "NoTattle %s is on: %d blocks of %d tokens. Users share the first %d tokens of a chat with the public text.",
+            notattle_vllm.__version__, cache.total, cache.size, len(cache.public) // cache.size * cache.size,
+        )
 
     def add_request(self, request) -> None:
-        if not request.cache_salt:
-            raise ValueError("NoTattle needs to know the user: set cache_salt")
-        if request.mm_features or request.prompt_embeds is not None or request.lora_request is not None:
-            raise ValueError("NoTattle supports only text")
-        if request.sampling_params is None:
-            raise ValueError("NoTattle supports only text generation")
+        # vLLM cancels such a request at once, before a step. It only tells other parts that a request was refused.
+        if not request.abort_immediately:
+            refuse_request(request)
         super().add_request(request)
 
     def schedule(self, *args, **kwargs):

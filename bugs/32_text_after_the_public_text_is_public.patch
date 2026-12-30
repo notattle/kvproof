@@ -1,0 +1,12 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -321,6 +321,9 @@
+             since = 0;
+         }
+     }
++    if since > 0 {
++        return count + 1;
++    }
+     count
+ }
+ 

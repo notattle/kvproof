@@ -10,6 +10,8 @@
 #
 #     docker build -t notattle-proofs --target proofs .
 #     docker run --rm notattle-proofs bash verify.sh proofs
+#
+# The target "wheel" makes only the package for vLLM, and copies it to a folder of yours. See docs/vllm.md.
 FROM python:3.12-slim-trixie AS tools
 
 RUN apt-get update && \
@@ -30,6 +32,7 @@ RUN set -eu; \
     get 5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c /opt/smol/model.safetensors "$smol/model.safetensors" & c=$!; \
     get 9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c /opt/smol/tokenizer.json "$smol/tokenizer.json"; \
     get 8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a /opt/smol/config.json "$smol/config.json"; \
+    get 4ec77d44f62efeb38d7e044a1db318f6a939438425312dfa333b8382dbad98df /opt/smol/tokenizer_config.json "$smol/tokenizer_config.json"; \
     get b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696 /opt/model/stories260K.bin "$llama/stories260K.bin"; \
     get 037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312 /opt/model/tok512.bin "$llama/tok512.bin"; \
     wait $a; wait $b; wait $c; \
@@ -41,6 +44,10 @@ FROM tools AS proofs
 COPY . /work/notattle
 WORKDIR /work/notattle
 CMD ["bash", "verify.sh", "proofs"]
+
+FROM proofs AS wheel
+RUN bash verify.sh wheel /wheel
+CMD ["cp", "-r", "/wheel/.", "/out"]
 
 FROM tools
 COPY vllm_plugin/packages.txt /opt/packages.txt

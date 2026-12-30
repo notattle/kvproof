@@ -21,9 +21,13 @@ An operator with many customers can share one engine and rely on its tests, turn
 - In our cache, deleted data is overwritten before its memory is used again.
 - A prompt that is refused never reaches the model, and changes nothing.
 - A response is made only from its own request.
-- While many requests run at once, the block manager never gives away memory that a request or running work still uses. Failed work never counts as finished. A new request only waits for a running one of the same user, or for public text. The engine does not use the block manager yet, but it works [inside vLLM](docs/vllm.md).
+- While many requests run at once, the block manager never gives away memory that a request or running work still uses. Failed work never counts as finished. A new request only waits for a running one of the same user, or for public text. Only the text that the operator names is public. The engine does not use the block manager yet, but it works [inside vLLM](docs/vllm.md).
 
-The code and its proofs are written in [Rattle](https://github.com/anthropics/rattle), a language like Rust that refuses to build a program until its promises are proved. To see whether this works, we planted 31 bugs, and the build refused each of them. Eight are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs).
+The code and its proofs are written in [Rattle](https://github.com/anthropics/rattle), a language like Rust that refuses to build a program until its promises are proved. To see whether this works, we planted 33 bugs, and the build refused each of them. Eight are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs).
+
+## Use it with vLLM
+
+The proved block manager also comes as a package for [vLLM](https://github.com/vllm-project/vllm), a widely used engine. You add two arguments to `vllm serve`, and your backend sends the user's ID with each request. vLLM itself is not proved. [The setup](docs/vllm.md) takes a few steps, and we tested it on a CPU only.
 
 ## Try it
 
@@ -42,7 +46,7 @@ To chat with the model or start the server, see [the server](docs/server.md).
 |---|---|
 | [What is proved, and what is not](docs/proofs.md) | The threats, every rule and where it is in the code, and the limits of the proofs |
 | [The planted bugs](docs/planted-bugs.md) | Each bug, the rule that it breaks, and whether the tests catch it |
-| [Inside vLLM](docs/vllm.md) | The block manager in a widely used engine, with speeds |
+| [NoTattle for vLLM](docs/vllm.md) | How to set it up with `vllm serve`, its limits, tests and speeds |
 | [Roadmap](docs/roadmap.md) | What is done and what comes next |
 | [Development guide](docs/development.md) | How to build, test and change the code |
 | [Structure and names](docs/structure.md) | Where things go and what they are called |

@@ -1,16 +1,16 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -26,7 +26,7 @@ from Rattle.blocks.crate.proofs.Lemmas use
-     all_kept, all_marked, asked_ok, at_or, begin_ok, broken_ok, chosen_next, done_ok, ended_ok, ends_grow, fill_next,
+@@ -28,7 +28,7 @@
+     all_kept, all_marked, asked_ok, at_or, begin_ok, broken_ok, chosen_next, done_ok, either, ended_ok, ends_grow, fill_next,
      forget_next, forget_ok, handed_next, handed_ok, idle_is_unmarked, job_ok, jobs_next, less_or, made_is, mark_next,
      next_end, now_filled, one_writer_holds, or_assoc, or_false, place_inside, places_apart, pushed_at, requests_next,
 -    same_at, same_user_holds, set_at, start_ok, stop_ok, text_ok
 +    same_at, same_user_holds, set_ok, set_at, start_ok, stop_ok, text_ok
- from Rattle.blocks.specs use
-     Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
-     with_done, with_tokens
-@@ -674,12 +674,18 @@ impl-Manager-end-invariant_of-self-3 known =
-               (subst (λ all2. Ok size way.borrow-fill.new all2 jobs2 old.next) (sym requests2) ok3)
+ from Rattle.blocks.crate.proofs.Public use
+     PublicBlocks, PublicRequests, count_longest, count_right, public_filled, public_handed, public_left, public_longer,
+     public_pushed, public_set
+@@ -789,15 +789,21 @@
+                 (public_set size old.public old.requests i (with_done request job.to) was.only_operator.1 public))
            ]
          | inr way ↦
 -          let requests2 : known.if-whole.self-requests ≡ set old.requests i (as_broken request) =
@@ -22,15 +22,19 @@
 +            set_at old.requests i (with_done request job.to) here in
 +          let filled_before : RequestOk size old.blocks (with_done request job.to) =
 +            grind_qf only (ok1.requests_ok i request here) in
-           subst (λ all2. Ok size all2 known.if-whole.self-requests jobs2 old.next) (sym way.self-blocks-is)
+           (subst (λ all2. Ok size all2 known.if-whole.self-requests jobs2 old.next) (sym way.self-blocks-is)
              (subst (λ all2. Ok size old.blocks all2 jobs2 old.next) (sym requests2)
--              (broken_ok size old.blocks old.requests jobs2 old.next ok1 i request here))
+-              (broken_ok size old.blocks old.requests jobs2 old.next ok1 i request here)),
 +              (set_ok size old.blocks old.blocks old.requests jobs2 old.next i request (with_done request job.to) ok1 here refl
-+                filled_before (λ j other _ at2. ok1.requests_ok j other at2) ok1.jobs_ok))
++                filled_before (λ j other _ at2. ok1.requests_ok j other at2) ok1.jobs_ok)),
+             subst (PublicBlocks old.public) (sym way.self-blocks-is) was.only_operator.0,
+             subst (PublicRequests size old.public) (sym requests2)
+-              (public_set size old.public old.requests i (as_broken request) was.only_operator.1 public))
++              (public_set size old.public old.requests i (with_done request job.to) was.only_operator.1 public))
        ] in
+     let ok2 = both.0 in
      record {
-       sized = was.sized; ok = ok2;
-@@ -703,11 +709,11 @@ impl-Manager-end-returns-clause-kept known =
+@@ -823,11 +829,11 @@
          subst (KeptRequests old.requests) (sym (new ∙ is))
            (all_kept old.requests i request (with_done request known.remove-job.result.to) here (refl, refl, refl, refl))
        | inr way ↦
@@ -46,7 +50,7 @@
  -- Failed work never takes the way that fills blocks, so its request becomes broken.
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -733,7 +733,7 @@ impl Manager {
+@@ -771,7 +771,7 @@
              fill(&mut self.blocks, &self.requests[of], job.to, self.size, self.clock);
              self.requests[of].done = job.to;
          } else {

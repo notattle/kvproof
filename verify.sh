@@ -5,11 +5,14 @@
 #     verify.sh          runs everything
 #     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, bugs-cache, bugs-engine, bugs-server or bugs-blocks
 #     verify.sh docs     checks only the documents. It changes nothing and needs no container.
+#     verify.sh wheel FOLDER   runs steps 1 and 2, and puts the package for vLLM in the folder
+#     verify.sh page     runs the commands of docs/vllm.md on a computer without a GPU. It needs no container, only the
+#                        package in dist/. It makes a Python environment in the home folder.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 PART=${1:-all}
-case $PART in all | docs | proofs | vllm | bugs-cache | bugs-engine | bugs-server | bugs-blocks) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
+case $PART in all | docs | proofs | vllm | bugs-cache | bugs-engine | bugs-server | bugs-blocks | wheel | page) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
 part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
@@ -20,6 +23,10 @@ CHAT=/opt/smol
 CRATE=//cache:kvproof
 step() { printf '\n=== %s\n' "$*"; }
 stop() { printf 'verify: FAILED: %s\n' "$*" >&2; exit 1; }
+# The package for vLLM has the program from the proved build.
+pack() { # FOLDER
+  bazel build "${BAZEL_FLAGS[@]}" //plug && [ -x bazel-bin/plug/plug.verdict ] && python3 vllm_plugin/wheel.py bazel-bin/plug/plug "$1"
+}
 # Leaves out Bazel's progress lines.
 quiet() { grep -vE '^(Analyzing|Loading|Computing|Starting|$)' "$1" || true; }
 
@@ -72,6 +79,37 @@ PYTHON
 fi
 if [ "$PART" = docs ]; then echo "verify: the part docs gave the expected result"; exit; fi
 
+if [ "$PART" = page ]; then
+step "The commands of docs/vllm.md"
+# A block of code on the page has a name after its language, such as: ```sh install
+block() { awk -v name="$1" '$1 ~ /^```/ { if (on) exit; on = ($2 == name); next } on { sub(/^   /, ""); print }' docs/vllm.md; }
+for name in environment cpu install text serve check result; do [ -n "$(block "$name")" ] || stop "the page has no block $name"; done
+running() { pgrep -f '/notattle_vllm/plug [0-9]' >/dev/null; }
+{ block environment; block cpu; block install; block text; } >"$LOG.setup"
+set +u; . "$LOG.setup" || stop "the setup"; set -u
+block check >check.py
+block serve >"$LOG.serve"
+setsid bash "$LOG.serve" >"$LOG" 2>&1 &
+server=$!
+trap 'kill -9 -- -$server 2>/dev/null || true' EXIT
+for _ in $(seq 600); do
+  if grep -q 'Application startup complete' "$LOG" || ! kill -0 $server 2>/dev/null; then break; fi
+  sleep 1
+done
+grep -o 'NoTattle .* is on.*' "$LOG" || { tail -60 "$LOG"; stop "the server did not start with NoTattle"; }
+python check.py | tee "$LOG.result" || { tail -60 "$LOG"; stop "check.py"; }
+block result | diff - "$LOG.result" || stop "the page shows another result"
+running || stop "the block manager does not run"
+kill -INT -- -$server
+for _ in $(seq 60); do kill -0 $server 2>/dev/null || break; sleep 1; done
+if kill -0 $server 2>/dev/null; then stop "vLLM did not stop"; fi
+for _ in $(seq 10); do running || break; sleep 1; done
+if running; then stop "the block manager still runs"; fi
+rm -r check.py system.txt
+echo "verify: the page works"
+exit
+fi
+
 step "1. The compiler is the pinned one"
 echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  /opt/rattle/rattle/build/rattle" |
   sha256sum -c -
@@ -95,6 +133,12 @@ echo "no unsafe code, foreign code, axiom or unproved part"
 if text | grep -E '(^|[^-[:alnum:]_])requires($|[^[:alnum:]_])'; then stop "a function has a precondition"; fi
 echo "no function has a requires clause, so no input is ruled out"
 echo "crates that ours depend on: $(grep -ohE '"(//|@rattle//library)[^"]*"' "${BUILDS[@]}" | grep -v visibility | sort -u | xargs)"
+
+if [ "$PART" = wheel ]; then
+step "The package for vLLM"
+PYTHONDONTWRITEBYTECODE=1 pack "${2:?a folder}"
+exit
+fi
 
 if part proofs; then
 step "3. A clean build, with every proof"
@@ -152,18 +196,20 @@ refused() { # NAME PATTERN [REASONS]
 }
 
 if part vllm; then
-step "9. The block manager inside vLLM 0.36.0, compared with vLLM's own"
+step "9. The package for vLLM 0.36.0: compared with vLLM's own block manager, and with a real web server"
 RUNS=$(mktemp -d)
-bazel build "${BAZEL_FLAGS[@]}" //plug >"$LOG" 2>&1 || { cat "$LOG"; stop "the proved build of plug"; }
 # Modal adds its own Python packages to a machine through this variable. vLLM runs without them.
 unset PYTHONPATH
-export NOTATTLE_PLUG="$PWD/bazel-bin/plug/plug" PYTHONDONTWRITEBYTECODE=1
+export PYTHONDONTWRITEBYTECODE=1
 # Two lines name a file instead of a version: vLLM, and triton, whose address is in vLLM's own list.
 for sha256 in e1e801079127b367afb9404728bc55ad78134ad55d0e1b0c463f64e72e08f083 693f657501e6d791e889d5fd880d3b84a9bf4d8f3087dbb685534bb8533361fa; do
   pip freeze 2>/dev/null | grep -q " @ .*#sha256=$sha256$" || stop "another file of vLLM or triton"
 done
 pip freeze 2>/dev/null | grep -v ' @ ' | diff - vllm_plugin/packages.txt || stop "another version of a Python package"
 echo "vLLM $(python3 -c 'import importlib.metadata as m; print(m.version("vllm"))') and $(wc -l <vllm_plugin/packages.txt) packages, each with the version in vllm_plugin/packages.txt"
+pack "$RUNS/wheel" >"$LOG" 2>&1 || { cat "$LOG"; stop "the package"; }
+pip install --root-user-action=ignore --no-index --no-deps --quiet "$RUNS"/wheel/*.whl || stop "the installation of the package"
+sha256sum "$RUNS"/wheel/*.whl | sed "s@$RUNS/wheel/@@"
 for program in cancel compare; do
   for which in own notattle; do
     LD_PRELOAD=/usr/local/lib/libiomp5.so python3 "vllm_plugin/$program.py" "$which" "$RUNS/$program-$which.json" >"$LOG" 2>&1 ||
@@ -172,6 +218,7 @@ for program in cancel compare; do
   done
   python3 "vllm_plugin/$program.py" check "$RUNS/$program-own.json" "$RUNS/$program-notattle.json" || stop "$program.py: the runs differ"
 done
+LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/web.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "web.py"; }
 fi
 
 if part proofs; then
@@ -192,7 +239,8 @@ SOURCE=cache/src/lib.rt
 # A bug is refused at a goal that nothing proves, or at a step of a proof that we wrote by hand.
 # For the second kind, STEP names the step (a `let` in cache/proofs/Lib.antt) that the bug makes false.
 # CLAUSE is a clause of an ensures, or with a step it can be the name of another goal, such as a loop's.
-# A bug that breaks two rules with proofs by hand names the second CLAUSE and STEP too, and both have to fail.
+# A bug that breaks two rules names the second CLAUSE and STEP too, and both have to fail. The second STEP is
+# "goal" if nobody wrote a proof for that rule by hand.
 plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
   local tests=${CRATE}_test
   printf '\n--- %s (breaks: %s)\n' "$1" "$4"
@@ -200,20 +248,24 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
   # The lines of code that change.
   sed -n "\\@^+++ b/$SOURCE\$@,\$p" "bugs/$1.patch" | grep -E '^[-+] '
   if [ -z "${5:-}" ]; then
-    refused "$1" "goal returns(-[A-Za-z_-]+)?-clause-$3,"
+    refused "$1" "goal returns(-[A-Za-z0-9_-]+)?-clause-$3,"
     grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
   else
     local proofs=${SOURCE%src/lib.rt}proofs/Lib.antt line place at=0
-    local wanted=("$3 $5") lines
-    if [ -n "${6:-}" ]; then wanted+=("$6 $7"); fi
-    refused "$1" "^ *--> $proofs:[0-9]+:" "${#wanted[@]}"
+    local wanted=("$3 $5") lines goals=0
+    if [ "${7:-}" = goal ]; then goals=1; elif [ -n "${6:-}" ]; then wanted+=("$6 $7"); fi
+    refused "$1" "^ *--> $proofs:[0-9]+:" "$((${#wanted[@]} + goals))"
+    if [ "$goals" = 1 ]; then
+      grep -qE "^error: \`$2\` has goals" "$LOG" && grep -qE "goal returns(-[A-Za-z0-9_-]+)?-clause-$6," "$LOG" ||
+        { cat "$LOG"; stop "$1 did not break the clause $6"; }
+    fi
     # In the order of the file.
     mapfile -t lines < <(grep -oE -- "--> $proofs:[0-9]+" "$LOG" | grep -oE '[0-9]+$' | sort -nu)
     [ "${#lines[@]}" = "${#wanted[@]}" ] || { cat "$LOG"; stop "$1 was refused at another number of steps"; }
     for line in "${lines[@]}"; do
       place=$(head -n "$line" "$proofs" | awk '/^pub / { theorem = $2 } $1 == "let" { step = $2 } END { print theorem, step }')
       echo "The proof fails at: $place"
-      [[ $place =~ ^$2-(returns(-[A-Za-z_-]+)?-clause-)?${wanted[$at]}$ ]] || { cat "$LOG"; stop "$1 was refused at another step"; }
+      [[ $place =~ ^$2-(returns(-[A-Za-z0-9_-]+)?-clause-)?${wanted[$at]}$ ]] || { cat "$LOG"; stop "$1 was refused at another step"; }
       at=$((at + 1))
     done
   fi
@@ -273,6 +325,8 @@ plant 28_lookup_drops_the_user                     find               right     
 plant 29_request_waits_for_another_user            will_fill          exact               "right wait"
 plant 30_request_waits_for_a_cancelled_one         impl-Manager-wait  right               "right wait"
 plant 31_unfilled_block_is_given_out               impl-Manager-look  right               "right content"
+plant 32_text_after_the_public_text_is_public      public_blocks     right               "only the operator's text"
+plant 33_request_makes_its_own_text_public         impl-Manager-start invariant_of-self  "only the operator's text" operator honest goal
 fi
 
 step "Result"

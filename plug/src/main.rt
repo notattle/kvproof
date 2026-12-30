@@ -1,6 +1,7 @@
 //! Runs the block manager beside another program: `plug BLOCKS TOKENS_PER_BLOCK`.
 //!
-//! Each package on standard input and output is a length (4 bytes, little-endian) and then messages.
+//! Each package on standard input and output is a length (4 bytes, little-endian) and then messages. The first
+//! package is the operator's public text, and it has no answer.
 
 #![targets("x86_64-linux")]
 
