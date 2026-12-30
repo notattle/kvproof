@@ -109,7 +109,7 @@ Two requests cannot wait for each other. A request that waits did not start yet,
 
 ### Facts about Ana and Ben
 
-The two demo programs prove four more facts from these contracts alone.
+The program [`demo`](../demo/src/main.rt) proves four more facts from these contracts alone.
 
 - For every prompt that only Ana saved, Ben finds nothing.
 - In a cache with one block, Ana saves a secret and deletes it, and then Ben saves his own bytes. Ben reads exactly his own bytes, for every secret and for all bytes of his that fit in the block.
@@ -126,21 +126,7 @@ The two demo programs prove four more facts from these contracts alone.
 - The option `--share-system-text`. We ran it once by hand: Ana and Ben each reused the 21 public tokens in their first request. `verify.sh` does not test it.
 - Reading the key file, the JSON format of the responses, and the time limit.
 - That the server survives damaged requests. The tests give 120,000 damaged or random ones to `respond`, and the demo sends 20,000 more over the network.
-- The small model's math. With no prompt, the model writes the sample text in [its own readme](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K), byte for byte. That is one text.
-- That the real model writes the same tokens with and without the cache. We ran six prompts with 24 new tokens each:
-
-| User | Tokens in the prompt | From the cache | Read by the model | Same new tokens |
-|---|---|---|---|---|
-| Ana | 27 | 16 | 11 | Yes |
-| Ana | 37 | 27 | 10 | Yes |
-| Ana | 37 | 37 | 0 | Yes |
-| Ben | 27 | 16 | 11 | Yes |
-| Ben | 35 | 27 | 8 | Yes |
-| Ben | 16 | 16 | 0 | Yes |
-
-The cache saved 139 of the 179 prompt tokens from being read again. The first 16 tokens are a public entry.
-
-- The small model's tokenizer.
+- That the real model writes the same tokens with and without the cache. [`compare`](../compare/src/check.rt) asks two engines the same, one with a cache and one without, with up to 16 new tokens each. For one user, six requests gave the same tokens at five settings of the temperature, top-p and seed, and reused 34 tokens in five of them. Another user reused only the 20 tokens that were public, and also got the same text.
 
 ## What we trust
 
@@ -152,9 +138,9 @@ The proof is only as good as the parts below. If one of them is wrong, a promise
 - For the block manager, that the engine tells it the truth. With vLLM, this means that a step that is reported as ended has really ended, that a block that is reported as filled was really written from these tokens, and that the user and the tokens of a request are right, and that the public text at the start is the operator's. It also means that the model reads and writes only the blocks that the request was given. The proof is about the manager's decisions. vLLM itself is not proved, and neither is our adapter.
 - Rattle's proof checker, its front end (the part that reads the source), and its models of the processor and of Linux. Rattle is a research preview. Its authors say that they know of bugs in the front end and expect more. Its [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) has the list.
 - The prebuilt compiler. It is an unofficial build from [rattle-school](https://github.com/rattle-school/rattle-toolchain), and Anthropic did not make it. The checksum shows that the file is the one that we chose. It does not show that the file matches Anthropic's source, and we did not rebuild it to find out.
-- Bazel (the build tool), Modal, and the hardware.
+- Bazel (the build tool) and the hardware.
 
-Bazel's strictest isolation does not work inside a Modal container, so `.bazelrc` selects a weaker one, `processwrapper-sandbox`. This changes how build steps are kept apart. It does not skip a proof.
+Bazel's strictest isolation does not work in every container, so `.bazelrc` selects a weaker one, `processwrapper-sandbox`. This changes how build steps are kept apart. It does not skip a proof.
 
 ## What is not covered
 

@@ -16,7 +16,7 @@ Each crate is one folder at the top:
 | Proved | `cache`, `blocks`, `engine`, `server` |
 | Only memory safe | `model` |
 | Programs | `serve`, `chat`, `plug` |
-| Demos and comparisons | `demo`, `story`, `compare` |
+| Demos and comparisons | `demo`, `compare` |
 
 Dependencies go in one direction: `cache` and `model`, then `engine`, then `server`, then the programs. `blocks` depends on none of them.
 

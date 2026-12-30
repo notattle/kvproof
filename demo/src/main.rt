@@ -2,6 +2,7 @@
 
 #![targets("x86_64-linux")]
 
+use engine::{Engine, LIKELIEST, Network};
 use kvproof::{Cache, Inserted};
 
 const ANA: u64 = 1;
@@ -60,6 +61,16 @@ fn anas_save_changes_nothing(mut cache: Cache, prompt: Vec<u32>, secret: &[u8], 
     cache.insert(ANA, prompt, secret);
     let after = copy(cache.lookup(BEN, asked));
     (before, after)
+}
+
+/// How many tokens Ben reuses after Ana asked anything in a new engine. The build proves that the
+/// answer is 0 for every network and all prompts, and it uses only the engine's contracts.
+pub fn ben_reuses_anas<M: Network + Drop>(network: M, hers: &[u32], his: &[u32], limit: usize) -> usize
+    ensures { result ≡ 0 }
+{
+    let mut engine = Engine::new(network, 8, 1_000_000);
+    engine.answer(1, hers, limit, LIKELIEST);
+    engine.answer(2, his, limit, LIKELIEST).reused
 }
 
 #[unconfined]

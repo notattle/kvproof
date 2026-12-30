@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proves, tests and attacks the cache, the engine and the block manager, and runs the model and vLLM. Run it only in a container, because it edits the files here while it plants bugs. The Dockerfile and modal_build.py do that.
+# Proves, tests and attacks the cache, the engine and the block manager, and runs the model and vLLM. Run it only in a container, because it edits the files here while it plants bugs. The Dockerfile does that.
 # It exits with 0 only if every step below gives the expected result.
 #
 #     verify.sh          runs everything
@@ -22,8 +22,7 @@ BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
 # Bazel uses a saved result only if the program, its options and all its input files are exactly the same.
 if [ -d /library ] && [ "$PART" != proofs ] && [ "$PART" != all ]; then BAZEL_FLAGS+=(--disk_cache=/library); fi
 LOG=$(mktemp)
-# The image has the files of the two models here.
-MODEL=/opt/model
+# The image has the files of the chat model here.
 CHAT=/opt/smol
 CRATE=//cache:kvproof
 step() { printf '\n=== %s\n' "$*"; }
@@ -164,7 +163,7 @@ quiet "$LOG"
 echo "bazel build //... exited with $status after $(($(date +%s) - start)) seconds"
 [ "$status" = 0 ] || stop "the proved build"
 [ -x bazel-bin/demo/demo.verdict ] || stop "the cache's demo has no verdict"
-for name in story compare chat serve plug; do
+for name in compare chat serve plug; do
   [ -x "bazel-bin/$name/$name.verdict" ] || stop "the program $name has no verdict"
 done
 
@@ -179,11 +178,8 @@ step "5. The ordinary tests"
 bazel test "${BAZEL_FLAGS[@]}" --test_output=all //cache:kvproof_test //engine:engine_test //server:server_test //blocks:blocks_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
 grep -E '^(ok|FAILED|failed|100000)|passed' "$LOG"
 
-step "6. The demos: the cache alone, then the engine with the real model"
+step "6. The demo of the cache"
 bazel-bin/demo/demo
-(cd "$MODEL" && echo "b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696  stories260K.bin
-037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312  tok512.bin" | sha256sum -c -)
-bazel-bin/story/story "$MODEL/stories260K.bin" "$MODEL/tok512.bin" story/sample.txt || stop "the program with the model"
 fi
 
 if part models; then
@@ -216,8 +212,6 @@ refused() { # NAME PATTERN [REASONS]
 if part vllm || part web; then
 step "9. The package for vLLM 0.36.0"
 RUNS=$(mktemp -d)
-# Modal adds its own Python packages to a machine through this variable. vLLM runs without them.
-unset PYTHONPATH
 export PYTHONDONTWRITEBYTECODE=1
 # Two lines name a file instead of a version: vLLM, and triton, whose address is in vLLM's own list.
 for sha256 in e1e801079127b367afb9404728bc55ad78134ad55d0e1b0c463f64e72e08f083 693f657501e6d791e889d5fd880d3b84a9bf4d8f3087dbb685534bb8533361fa; do

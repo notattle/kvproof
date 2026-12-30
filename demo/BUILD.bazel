@@ -4,6 +4,7 @@ rattle_binary(
     name = "demo",
     deps = [
         "//cache:kvproof",
+        "//engine",
         "@rattle//library/std",
     ],
 )

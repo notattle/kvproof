@@ -72,8 +72,6 @@ To run one part, name it. The parts are `proofs`, `models`, `vllm`, `web`, `bugs
 docker run --rm --shm-size 2g notattle bash verify.sh bugs-engine
 ```
 
-With a [Modal](https://modal.com) account, `modal run --env ENVIRONMENT modal_build.py` does the same on a machine with 12 cores and 32 GB of memory.
-
 ## What to test before a pull request
 
 Test on your computer first. Choose the row that fits your change:
@@ -151,8 +149,7 @@ The image downloads these, each with a pinned checksum. None of them is in this 
 | Download | License |
 |---|---|
 | Rattle, in an unofficial build from [rattle-school](https://github.com/rattle-school/rattle-toolchain), and Bazel | See each project |
-| [`stories260K`](https://huggingface.co/karpathy/tinyllamas) by Andrej Karpathy | MIT |
 | [`SmolLM2-135M-Instruct`](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) by Hugging Face | Apache 2.0 |
 | [vLLM](https://github.com/vllm-project/vllm), only for the test of our package, with 151 Python packages in the versions of [`packages.txt`](../vllm_plugin/packages.txt) | Apache 2.0 for vLLM |
 
-The code in `model/` follows the file format and the steps of [llama2.c](https://github.com/karpathy/llama2.c) by Andrej Karpathy.
+The code in `model/` follows the steps of [llama2.c](https://github.com/karpathy/llama2.c) by Andrej Karpathy.

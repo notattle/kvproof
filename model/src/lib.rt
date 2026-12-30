@@ -9,8 +9,6 @@ mod chat;
 mod json;
 mod letters;
 mod llama;
-mod words;
 
 pub use chat::*;
 pub use llama::*;
-pub use words::*;

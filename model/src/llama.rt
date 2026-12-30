@@ -8,9 +8,6 @@
 
 use crate::json::Json;
 
-/// In llama2.c's models, it starts a text, and the model gives it to end one.
-pub const START: u32 = 1;
-
 pub struct Model {
     dim: usize,
     hidden: usize,
@@ -24,9 +21,6 @@ pub struct Model {
     /// How slowly the angles of far positions change.
     theta: f32,
     epsilon: f32,
-    /// Whether a number turns with the one half a head later, as in Hugging Face's files, and not
-    /// with its neighbor.
-    is_split: bool,
     embedding: Vec<f32>,
     attention_norm: Vec<f32>,
     query: Vec<f32>,
@@ -46,16 +40,6 @@ fn word(bytes: &[u8], at: usize) -> [u8; 4] {
 
 fn float(bytes: &[u8], at: usize) -> f32 {
     f32::from_le_bytes(word(bytes, at))
-}
-
-/// Takes `count` floats off the file.
-fn floats(file: &[u8], at: &mut usize, count: usize) -> Vec<f32> {
-    let mut all = Vec::with_capacity(count);
-    for i in 0..count {
-        all.push(float(file, *at + 4 * i));
-    }
-    *at += 4 * count;
-    all
 }
 
 /// `matrix` times `x`, where the matrix has `rows` rows.
@@ -201,7 +185,6 @@ impl Model {
             end: config.get("eos_token_id")?.number()? as u32,
             theta: config.get("rope_theta")?.number()? as f32,
             epsilon: config.get("rms_norm_eps")?.number()? as f32,
-            is_split: true,
             embedding: tensor(&header, data, "model.embed_tokens.weight", vocab * dim)?,
             attention_norm: every("input_layernorm", dim)?,
             query: every("self_attn.q_proj", dim * dim)?,
@@ -214,78 +197,6 @@ impl Model {
             up: every("mlp.up_proj", dim * hidden)?,
             final_norm: tensor(&header, data, "model.norm.weight", dim)?,
         })
-    }
-
-    /// Reads a checkpoint in the format of llama2.c's version 0.
-    pub fn load(file: &[u8]) -> Option<Model> {
-        if file.len() < 28 {
-            return None;
-        }
-        let mut header = [0usize; 7];
-        for i in 0..7 {
-            let n = u32::from_le_bytes(word(file, 4 * i));
-            // A larger number, or a negative one, would mean another format.
-            if n == 0 || n > 100_000 {
-                return None;
-            }
-            header[i] = n as usize;
-        }
-        let [dim, hidden, layers, heads, kv_heads, vocab, longest] = header;
-        if dim % heads != 0 || heads % kv_heads != 0 {
-            return None;
-        }
-        let head = dim / heads;
-        let kv = head * kv_heads;
-        let count = vocab * dim + layers * dim * (2 + 2 * dim + 2 * kv + 3 * hidden) + dim + longest * (head / 2) * 2;
-        if file.len() != 28 + 4 * count {
-            return None;
-        }
-        let mut at = 28;
-        let embedding = floats(file, &mut at, vocab * dim);
-        let attention_norm = floats(file, &mut at, layers * dim);
-        let query = floats(file, &mut at, layers * dim * dim);
-        let key = floats(file, &mut at, layers * dim * kv);
-        let value = floats(file, &mut at, layers * dim * kv);
-        let output = floats(file, &mut at, layers * dim * dim);
-        let feed_norm = floats(file, &mut at, layers * dim);
-        let gate = floats(file, &mut at, layers * dim * hidden);
-        let down = floats(file, &mut at, layers * hidden * dim);
-        let up = floats(file, &mut at, layers * dim * hidden);
-        let final_norm = floats(file, &mut at, dim);
-        Some(Model {
-            dim,
-            hidden,
-            layers,
-            heads,
-            kv_heads,
-            vocab,
-            longest,
-            end: START,
-            theta: 10000.0,
-            epsilon: 1e-5,
-            is_split: false,
-            embedding,
-            attention_norm,
-            query,
-            key,
-            value,
-            output,
-            feed_norm,
-            gate,
-            down,
-            up,
-            final_norm,
-        })
-    }
-
-    /// How many tokens the model knows.
-    pub fn vocab(&self) -> usize {
-        self.vocab
-    }
-
-    /// How many tokens a context can have.
-    pub fn longest(&self) -> usize {
-        self.longest
     }
 
     fn kv(&self) -> usize {
@@ -315,11 +226,8 @@ impl Model {
         let head = self.dim / self.heads;
         for i in 0..x.len() / 2 {
             let (turn, pair) = (i / (head / 2) * head, i % (head / 2));
-            let (one, other) = if self.is_split {
-                (turn + pair, turn + pair + head / 2)
-            } else {
-                (turn + 2 * pair, turn + 2 * pair + 1)
-            };
+            // A number turns with the one half a head later, as in Hugging Face's files.
+            let (one, other) = (turn + pair, turn + pair + head / 2);
             let angle = position as f32 / self.theta.powf((2 * pair) as f32 / head as f32);
             let (cos, sin) = (angle.cos(), angle.sin());
             let (a, b) = (x[one], x[other]);
