@@ -1,6 +1,8 @@
 """32 requests of 4 users at once, some cancelled while the model computes: `cancel.py own|notattle OUT`.
 
-`cancel.py check OWN NOTATTLE` compares the two runs.
+`cancel.py check OWN NOTATTLE` compares the two runs. On a CPU, all answers have to be equal. A GPU adds numbers in
+another order when other requests run beside a request, so there vLLM can differ from itself. An answer may then
+differ only where vLLM itself found two tokens almost equally likely.
 """
 
 import json
@@ -64,6 +66,7 @@ class Ledger:
 
 
 def run(which, out):
+    import torch
     from vllm import LLM, SamplingParams
     from vllm.inputs import TokensPrompt
 
@@ -82,13 +85,13 @@ def run(which, out):
     core = engine.engine_core.engine_core
     manager = getattr(core.scheduler.kv_cache_manager, "manager", None)
     ledger = Ledger(manager) if manager else None
-    params = SamplingParams(temperature=0, max_tokens=64, ignore_eos=True)
+    params = SamplingParams(temperature=0, max_tokens=64, ignore_eos=True, logprobs=5)
     every = requests()
     # Two users send the same long beginning, which takes several steps, because a step reads at most 128 tokens of it.
     long = [(user, (every[0][1] * 9)[:900] + [1000 + 10 * i]) for i in range(4) for user in ("ana", "ben")]
 
     def part(every, numbers, cancels):
-        names, texts, reused, late = {}, {}, {}, []
+        names, texts, likely, reused, late = {}, {}, {}, {}, []
         for number in numbers:
             user, tokens = every[number]
             names[f"{user}-{number}"] = number
@@ -115,11 +118,12 @@ def run(which, out):
             for answer in engine.step():
                 number = names[answer.request_id]
                 texts[number] = list(answer.outputs[0].token_ids)
+                likely[number] = [{token: one.logprob for token, one in top.items()} for top in answer.outputs[0].logprobs]
                 reused[number] = answer.num_cached_tokens
             engine.abort_request([name for name, number in names.items() if number in late[before:]])
         core.model_executor.execute_model = execute
         assert sorted(late) == sorted(cancels), f"cancelled {late}"
-        return {"texts": texts, "reused": reused}
+        return {"texts": texts, "likely": likely, "reused": reused, "gpu": torch.cuda.is_available()}
 
     parts = [
         part(every, [i for i in range(32) if every[i][0] == "ana"], {}), part(every, range(32), CANCELS),
@@ -145,13 +149,40 @@ WHOLE = {
 }
 
 
+# How far apart two tokens can be (the difference of their log probabilities) and still count as almost equal.
+CLOSE = 0.01
+
+
+def close(a, b, n):
+    """At the first different token of request `n`, both runs found both tokens almost equally likely."""
+    at = next(i for i, (one, other) in enumerate(zip(a["texts"][n], b["texts"][n], strict=True)) if one != other)
+    tokens = str(a["texts"][n][at]), str(b["texts"][n][at])
+    tops = a["likely"][n][at], b["likely"][n][at]
+    return all(token in top for top in tops for token in tokens) and all(abs(top[tokens[0]] - top[tokens[1]]) <= CLOSE for top in tops)
+
+
+def itself(own):
+    """How often vLLM differs from itself: the same requests with a filled cache, and with an empty one."""
+    a, b = own[2], own[3]
+    whole = [n for n in b["texts"] if len(b["texts"][n]) == 64]
+    different = [n for n in whole if a["texts"][n] != b["texts"][n]]
+    print(f"vLLM's own manager, compared with itself: {len(different)} of {len(whole)} answers differ, "
+          f"{sum(close(a, b, n) for n in different)} of them between two almost equal tokens")
+
+
 def check(own, ours):
     own, ours = json.load(open(own)), json.load(open(ours))
+    itself(own)
     for name, a, b in zip(WHOLE, own, ours, strict=True):
         whole = [n for n in b["texts"] if len(b["texts"][n]) == 64]
         same = [n for n in whole if a["texts"][n] == b["texts"][n]]
         print(f"{name}: {len(whole)} whole answers, {len(same)} with the same tokens as with vLLM's own manager")
-        assert whole == same and len(whole) == WHOLE[name]
+        assert len(whole) == WHOLE[name]
+        if b["gpu"]:
+            different = [n for n in whole if n not in same]
+            assert all(close(a, b, n) for n in different), f"other answers: {[n for n in different if not close(a, b, n)]}"
+        else:
+            assert whole == same
     first = ours[1]["reused"]
     ana, ben = ([first[str(n)] for n in range(user, 32, 4) if str(n) in first] for user in (0, 1))
     print(f"after only Ana's requests, tokens reused by Ana: {ana}, by Ben, who sends the same beginning: {ben}")

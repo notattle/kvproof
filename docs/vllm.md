@@ -2,7 +2,7 @@
 
 vLLM saves what the model remembers of a prompt, and reuses it for the next prompt that starts with the same text. With this package, a proved program decides who may reuse what: a user gets only their own saved context, and the public text that you name. You keep `vllm serve`, and you do not need another server, a list of keys or a list of users.
 
-It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.36.0. We tested it with Python 3.12 on a CPU, and not on a GPU yet.
+It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.36.0. We tested it on CPUs and on one NVIDIA Tesla T4, [a small GPU](#tests-on-a-gpu). On a GPU, vLLM 0.36.0 needs a driver for CUDA 13.
 
 ## Set it up
 
@@ -37,7 +37,7 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
    pip install dist/notattle_vllm-*.whl
    ```
 
-4. Write the system prompt that all users share into a file. This example is long, because vLLM only saves whole blocks of tokens (pieces of words). A block has 128 tokens on a CPU.
+4. Write the system prompt that all users share into a file. This example is long, because vLLM only saves whole blocks of tokens (pieces of words). A block usually has 128 tokens on a CPU and 64 on a GPU.
 
    ```sh text
    for i in $(seq 1 40); do echo "Rule $i: be polite and give a short answer."; done > system.txt
@@ -72,7 +72,7 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
        print(user, "reused", answer.usage.prompt_tokens_details.cached_tokens, "tokens")
    ```
 
-7. In a second terminal, run it in the same environment and folder: `python check.py`. On a CPU it prints this:
+7. In a second terminal, run it in the same environment and folder: `python check.py`. It prints this:
 
    ```text result
    user-1 reused 0 tokens
@@ -80,7 +80,7 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
    user-2 reused 512 tokens
    ```
 
-   The second request of `user-1` reuses almost everything. `user-2` sends the same text, and reuses only the system prompt. On a GPU the blocks are smaller, so the numbers differ.
+   The second request of `user-1` reuses almost everything. `user-2` sends the same text, and reuses only the system prompt. The numbers are the same with blocks of 64 tokens. With another block size they can differ.
 
 ## What you have to do
 
@@ -101,7 +101,7 @@ Other users can still notice some things from the time that an answer takes. [Wh
 
 ## Limits
 
-The package refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, async scheduling, pipeline or data parallelism, cache events, images or other media, prompt embeddings, prompts that come in parts, and models with anything but one kind of full attention.
+The package refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, async scheduling, pipeline or data parallelism, cache events, images or other media, prompt embeddings, prompts that come in parts, models with anything but one kind of full attention, and models whose blocks vLLM has to wipe before their use, because the cache has more than one number format.
 
 The public text works for chats with a system prompt. It uses the model's own chat template (the rule that turns messages into one text). If you give vLLM another one with `--chat-template`, or if the request has tools, the tokens can differ early, and then less or nothing is shared.
 
@@ -126,6 +126,29 @@ vLLM cannot use a block that our manager did not give it, for two reasons. vLLM'
 
 GitHub also runs the commands of this page on a clean machine.
 
+## Tests of the real memory
+
+[`memory.py`](../vllm_plugin/memory.py) looks at the memory of vLLM's cache itself while vLLM runs. The cache has only 79 blocks for requests in this test, so vLLM has to reuse blocks and to stop and restart some requests. This is the result on a CPU, and [a GPU](#tests-on-a-gpu) gave the same picture.
+
+- 32 requests ran at once, some with a cancel. In 193 steps, vLLM changed 3,927 blocks. Each of them was a block that the manager gave to a request for the new tokens of that step.
+- Nothing changed after the end of a step.
+- Before each step of a single request, the test filled every block that the request did not have with NaN ("not a number"). All 11 answers stayed the same, so the model did not read those blocks.
+
+The test also makes a wrong write and a wrong read itself, and notices both.
+
+On a GPU, the end of a step is a harder question, because the GPU works on its own queue. In the source of vLLM 0.36.0, a step ends when an event on the GPU says that the new tokens arrived in normal memory. That event comes after all writes of the step to the cache, as long as async scheduling and speculative decoding are off. The package refuses both.
+
+## Tests on a GPU
+
+We ran the commands of this page and the tests of the sections around this one on one NVIDIA Tesla T4 with 16 GB, with driver 580.178.04 and vLLM 0.36.0 from PyPI, on 2026-12-30. The model was SmolLM2-135M-Instruct with 32-bit numbers. All of them passed.
+
+- The commands of this page gave the result that the page shows.
+- Real memory: 193 steps changed 3,939 blocks, and all of them were blocks for the new tokens of that step. Nothing changed after the end of a step. The test read the memory through a second queue of the GPU, which does not wait for the first one, and it noticed a late write that we made on purpose. With all blocks of others hidden, 11 of 11 answers stayed the same.
+- Web server: the same results as on a CPU, also for 1,000 new IDs. A start without `--no-async-scheduling` stops with an error that names the argument. A CPU cannot show that, because vLLM turns async scheduling off there.
+- Same answers: all 100 whole answers had the same tokens as with vLLM's own manager, also with cancels. On a GPU, vLLM can give another answer to the same request when other requests run beside it. In this test it did not: 28 requests with a filled and with an empty cache gave the same tokens.
+
+These are tests of one model on one kind of GPU, and no proof. The GPU and vLLM stay trusted. [How to run them](development.md#test-on-a-gpu) is in the development guide.
+
 ## Compared with vLLM's own manager
 
 We ran vLLM 0.36.0 on a CPU with SmolLM2-135M-Instruct, once with vLLM's own block manager and once with ours.
@@ -136,7 +159,54 @@ We ran vLLM 0.36.0 on a CPU with SmolLM2-135M-Instruct, once with vLLM's own blo
 - We sent 8 requests with a beginning of 900 tokens, and vLLM read at most 128 tokens of a request in each step. The later requests of each user waited over several steps, and then reused 896 tokens.
 - A separate record in the test noted who wrote each block last. Each reused block was written for the same user, no block of a running step was given away, and at the end all blocks were free again.
 
-## Speed
+## Speed on a GPU
+
+NoTattle needs `--no-async-scheduling`. With async scheduling, vLLM plans the next step while the GPU still computes the last one, and that is how vLLM starts by default. So there are two costs: turning that off, and our manager.
+
+We measured both with [`speed.py`](../vllm_plugin/speed.py) on one Tesla T4, on a machine with 4 processor cores. Each request has 500 tokens and gets an answer of 128 tokens, and requests of the same user share 400 tokens. Each number is the median of three runs, with five rounds each for the small model and two for the larger one. Both models use 16-bit numbers. The tables show tokens per second.
+
+SmolLM2-1.7B-Instruct:
+
+| Requests at once, cache | vLLM as it comes | vLLM without async scheduling | NoTattle | NoTattle to vLLM as it comes |
+|---|---|---|---|---|
+| 1, empty | 51 | 49 | 48 | -5.2% |
+| 1, filled | 53 | 50 | 50 | -5.0% |
+| 16, empty | 226 | 221 | 222 | -2.0% |
+| 16, filled | 250 | 244 | 245 | -2.2% |
+| 64, empty | 299 | 296 | 298 | -0.6% |
+| 64, filled | 326 | 322 | 322 | -1.1% |
+
+SmolLM2-135M-Instruct, a very small model:
+
+| Requests at once, cache | vLLM as it comes | vLLM without async scheduling | NoTattle | NoTattle to vLLM as it comes |
+|---|---|---|---|---|
+| 1, empty | 339 | 239 | 230 | -32.3% |
+| 1, filled | 350 | 247 | 235 | -32.8% |
+| 16, empty | 1,607 | 1,410 | 1,356 | -15.6% |
+| 16, filled | 1,840 | 1,576 | 1,540 | -16.3% |
+| 64, empty | 2,265 | 2,087 | 2,010 | -11.3% |
+| 64, filled | 2,504 | 2,289 | 2,207 | -11.9% |
+
+Most of the cost comes from turning async scheduling off. The larger model loses less, probably because the GPU needs longer for each step, and the work between two steps stays about the same. Our manager takes 2% to 5% more with the small model, and at most 0.2% with the larger one.
+
+This is the median time to the first token:
+
+| Requests at once, cache | Model | vLLM as it comes | vLLM without async scheduling | NoTattle |
+|---|---|---|---|---|
+| 1, empty | 1.7B | 114 ms | 115 ms | 116 ms |
+| 16, empty | 1.7B | 1,203 ms | 1,217 ms | 966 ms |
+| 16, filled | 1.7B | 294 ms | 298 ms | 296 ms |
+| 64, empty | 1.7B | 2,529 ms | 2,548 ms | 2,969 ms |
+| 64, filled | 1.7B | 1,011 ms | 1,028 ms | 1,042 ms |
+| 1, empty | 135M | 33 ms | 31 ms | 33 ms |
+| 16, empty | 135M | 241 ms | 242 ms | 200 ms |
+| 16, filled | 135M | 80 ms | 80 ms | 90 ms |
+| 64, empty | 135M | 497 ms | 499 ms | 649 ms |
+| 64, filled | 135M | 264 ms | 265 ms | 295 ms |
+
+With 64 requests and an empty cache, the first token comes 17% and 31% later. We did not measure why. A likely reason is that [requests with the same beginning wait](#requests-that-wait) for the first one, and that the adapter asks the manager about each one. With 16 requests it comes earlier. All three settings reused the same number of tokens.
+
+## Speed on a CPU
 
 We ran the speed comparison three times on GitHub's machines, with five rounds each. This is the difference to vLLM's own manager:
 

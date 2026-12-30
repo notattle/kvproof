@@ -6,7 +6,7 @@
 #     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, bugs-cache, bugs-engine, bugs-server or bugs-blocks
 #     verify.sh docs     checks only the documents. It changes nothing and needs no container.
 #     verify.sh wheel FOLDER   runs steps 1 and 2, and puts the package for vLLM in the folder
-#     verify.sh page     runs the commands of docs/vllm.md on a computer without a GPU. It needs no container, only the
+#     verify.sh page     runs the commands of docs/vllm.md, on a GPU if there is one. It needs no container, only the
 #                        package in dist/. It makes a Python environment in the home folder.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -85,7 +85,7 @@ step "The commands of docs/vllm.md"
 block() { awk -v name="$1" '$1 ~ /^```/ { if (on) exit; on = ($2 == name); next } on { sub(/^   /, ""); print }' docs/vllm.md; }
 for name in environment cpu install text serve check result; do [ -n "$(block "$name")" ] || stop "the page has no block $name"; done
 running() { pgrep -f '/notattle_vllm/plug [0-9]' >/dev/null; }
-{ block environment; block cpu; block install; block text; } >"$LOG.setup"
+{ block environment; nvidia-smi -L >/dev/null 2>&1 || block cpu; block install; block text; } >"$LOG.setup"
 set +u; . "$LOG.setup" || stop "the setup"; set -u
 block check >check.py
 block serve >"$LOG.serve"
@@ -222,6 +222,8 @@ for program in cancel compare; do
   done
   python3 "vllm_plugin/$program.py" check "$RUNS/$program-own.json" "$RUNS/$program-notattle.json" || stop "$program.py: the runs differ"
 done
+LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/memory.py "$CHAT" >"$LOG" 2>&1 || { tail -40 "$LOG"; stop "memory.py"; }
+grep '^memory' "$LOG"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/web.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "web.py"; }
 fi
 

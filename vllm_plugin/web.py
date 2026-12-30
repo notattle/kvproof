@@ -21,12 +21,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import torch
+
 import notattle_vllm
 from notattle_vllm.checks import refuse_arguments
 
 MODEL = sys.argv[1]
 PORT = 8011
 BLOCK = 32
+GPU = torch.cuda.is_available()
 OURS = ["--scheduler-cls", "notattle_vllm.NoTattleScheduler"]
 SYNC = ["--no-async-scheduling"]
 SYSTEM = "You are the helper of a food delivery service. " + " ".join(
@@ -60,6 +63,15 @@ def stop(process: subprocess.Popen) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
     process.wait()
+    if GPU:
+        # The memory of a stopped server is not free at once, and the next server needs it.
+        wait_for(lambda: used() <= USED + 200, 60, "the GPU memory of a stopped server did not become free")
+
+
+def used() -> int:
+    """The used memory of the GPU, in MB."""
+    query = ["nvidia-smi", "--id=0", "--query-gpu=memory.used", "--format=csv,noheader,nounits"]
+    return int(subprocess.run(query, check=True, capture_output=True, text=True).stdout)
 
 
 def wait_for(what, seconds: int, why: str):
@@ -133,7 +145,7 @@ def leave(user: str, message: str) -> None:
 
 def wrong_starts(folder: str) -> None:
     """Each wrong start says what is missing."""
-    # On a CPU, vLLM turns async scheduling off by itself, so no server can show this message here.
+    # On a CPU, vLLM turns async scheduling off by itself, so there no server can show this message.
     config = SimpleNamespace(scheduler_config=SimpleNamespace(async_scheduling=True))
     try:
         refuse_arguments(config)
@@ -153,6 +165,14 @@ def wrong_starts(folder: str) -> None:
         "without our scheduler": ([], {}, "is installed but off. The missing argument is: --scheduler-cls", False),
         "without the public file": (OURS + SYNC, {"NOTATTLE_PUBLIC": "/nothing"}, "cannot read the file in NOTATTLE_PUBLIC", True),
     }
+    if GPU:
+        cases["without --no-async-scheduling"] = (OURS, {}, "NoTattle needs one more argument: --no-async-scheduling", True)
+    # Each server takes most of a GPU's memory, so there they start one after the other.
+    for some in ([{name: case} for name, case in cases.items()] if GPU else [cases]):
+        wrong_start(folder, some)
+
+
+def wrong_start(folder: str, cases: dict) -> None:
     running = {name: start(folder, name, PORT + 1 + i, case[0], **case[1]) for i, (name, case) in enumerate(cases.items())}
     try:
         for name, (process, log) in running.items():
@@ -243,6 +263,9 @@ def lost_manager(process: subprocess.Popen, log: Path) -> None:
     assert process.wait(60) is not None
     assert "NoTattle's block manager stopped (exit status -9)" in log.read_text(errors="replace")
     print(f"after we stopped the manager, a request got the status {status}, and vLLM stopped with a clear error")
+
+
+USED = used() if GPU else 0
 
 
 def main() -> None:

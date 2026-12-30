@@ -116,7 +116,7 @@ The two demo programs prove four more facts from these contracts alone.
 
 ## What is only tested
 
-- The package for vLLM. The adapter is Python and has no proof. It also turns the operator's text into tokens with the model's chat template. [NoTattle for vLLM](vllm.md) has the tests, which use a real web server.
+- The package for vLLM. The adapter is Python and has no proof. It also turns the operator's text into tokens with the model's chat template. [NoTattle for vLLM](vllm.md) has the tests, which use a real web server and look at the real cache memory, on CPUs and on one kind of GPU.
 - How the reader of the messages turns bytes into calls, and the program `plug`. In the tests, 100,000 random sequences with about 5 million messages go through the reader. They have cancels, failures, late messages and requests that have to wait. After each message, the answer has to be the one that a second, slow version of the rules gives. That version is in [`blocks/src/slow.rt`](../blocks/src/slow.rt), and shares no code with the manager. The tests also give 100,000 packages of random bytes to the reader.
 - The chat model's math. We compared it with the Python library transformers 5.27.1 on one machine, and the answers of that library are in `reference/`. In 10 prompts with 64 steps each, the likeliest token was the same in all 640 steps, and the largest difference between two scores was 0.00009.
 - The chat model's tokenizer. For 400 texts, our tokens are the same as the reference's. Its table of letters is from Unicode 13, so newer letters can get other tokens.
