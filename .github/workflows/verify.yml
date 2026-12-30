@@ -1,6 +1,7 @@
 # Checks every proof, runs the tests and plants the bugs. Each part of verify.sh gets its own machine.
 #
 # It runs on each push to main, and on a pull request when a maintainer writes the comment /verify.
+# If a pull request changes only documents, it skips the parts and only sets the status, which main requires.
 name: Verify
 
 on:
@@ -35,6 +36,7 @@ jobs:
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
       library: ${{ steps.library.outputs.key }}
+      documents: ${{ steps.documents.outputs.only }}
     steps:
       - name: Find the commit and mark it as pending
         id: commit
@@ -51,6 +53,16 @@ jobs:
         with:
           ref: ${{ steps.commit.outputs.commit }}
           persist-credentials: false
+          fetch-depth: 0
+      # A file that moved counts at both places. The verification runs the commands of docs/vllm.md, so it is no mere document.
+      - name: Look whether a pull request changes only documents
+        id: documents
+        if: github.event_name == 'issue_comment'
+        run: |
+          git diff --name-only --no-renames origin/main...HEAD >"$RUNNER_TEMP/changed"
+          cat "$RUNNER_TEMP/changed"
+          if [ -s "$RUNNER_TEMP/changed" ] && ! grep -qvE '\.md$' "$RUNNER_TEMP/changed" &&
+            ! grep -qx 'docs/vllm.md' "$RUNNER_TEMP/changed"; then echo "only=true" >>"$GITHUB_OUTPUT"; fi
       # Another compiler, Bazel or Bazel option gets other results.
       - name: Name the saved results for Rattle's library
         id: library
@@ -94,6 +106,7 @@ jobs:
 
   verify:
     needs: start
+    if: needs.start.outputs.documents != 'true'
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -136,6 +149,7 @@ jobs:
   # Somebody who follows docs/vllm.md. Docker only makes the package here. The commands of the page run on the machine itself.
   page:
     needs: start
+    if: needs.start.outputs.documents != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -166,6 +180,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f context=verify -f state="$state" -f target_url="$RUN" --silent
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ needs.verify.result == 'success' && needs.page.result || needs.verify.result }}
+          RESULT: >-
+            ${{ needs.start.outputs.documents == 'true' && 'success' ||
+            needs.verify.result == 'success' && needs.page.result || needs.verify.result }}
           COMMIT: ${{ needs.start.outputs.commit }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

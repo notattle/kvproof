@@ -105,9 +105,9 @@ On your own machine with an NVIDIA GPU, `bash vllm_plugin/gpu.sh FOLDER` runs th
 1. Make a branch, and keep one topic in it. For a large change, open an issue first.
 2. Run the tests from the table above.
 3. Open the pull request. Say what changed, why, what you ran and what you did not run. Say it clearly if a contract changed.
-4. GitHub checks the documents on every push. It does not run the full verification by itself, because that needs nine machines.
+4. GitHub checks the documents on every push. If you are no maintainer, one has to allow each of these runs. It does not run the full verification by itself, because that needs nine machines.
 5. A maintainer reads the change and writes the comment `/verify`. The comment must have only this word. The result shows as the status `verify` on the commit.
-6. After a new push, the status is gone, and a maintainer has to write `/verify` again. Merge only if the last commit has a green `verify`. A change that touches only documents does not need it.
+6. After a new push, the status is gone, and a maintainer has to write `/verify` again. GitHub allows a merge into `main` only if the last commit has a green `docs` and a green `verify`, and nobody can push to `main` directly. If a pull request changes only documents, `/verify` skips the proofs and is done in seconds. The exception is `docs/vllm.md`, because the verification runs its commands.
 
 Most of the time goes to the proofs of Rattle's own library, which only change with the compiler. So a run on `main` saves these results in GitHub's cache, and most jobs reuse them. The jobs `proofs` and `page` never do, and check everything from zero. A run for a pull request cannot save results, so it cannot put in a wrong one.
 
