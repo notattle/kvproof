@@ -27,7 +27,7 @@ The code and its proofs are written in [Rattle](https://github.com/anthropics/ra
 
 ## Use it with vLLM
 
-The proved block manager also comes as a package for [vLLM](https://github.com/vllm-project/vllm), a widely used engine. You add two arguments to `vllm serve`, and your backend sends the user's ID with each request. vLLM itself is not proved. [The setup](docs/vllm.md) takes a few steps, and we tested it on a CPU only.
+The proved block manager also comes as a package for [vLLM](https://github.com/vllm-project/vllm), a widely used engine. You add two arguments to `vllm serve`, and your backend sends the user's ID with each request. vLLM itself is not proved. [The setup](docs/vllm.md) takes a few steps, and we tested it on CPUs and on one kind of GPU.
 
 ## Try it
 
