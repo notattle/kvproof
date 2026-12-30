@@ -6,6 +6,9 @@ get a block from. `schedule` also compares the blocks in each step with the mana
 
 This file has no proof. It has to tell the manager the truth: which user and tokens a request has,
 and when a step really ended.
+
+With async scheduling, vLLM plans a step before the one before it ended. So a request can have two steps at
+once, and the manager knows both. The tokens of a step are known only when it ends.
 """
 
 import struct
@@ -16,6 +19,7 @@ from pathlib import Path
 from vllm.v1.core.kv_cache_manager import KVCacheBlocks
 from vllm.v1.core.kv_cache_utils import KVCacheBlock
 from vllm.v1.core.sched import scheduler as vllm_scheduler
+from vllm.v1.core.sched.async_scheduler import AsyncScheduler
 from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from vllm.v1.metrics.stats import PrefixCacheStats
 
@@ -141,6 +145,9 @@ class Manager:
         self.next += len(jobs)
         return jobs
 
+    def text(self, ticket: int, tokens: list[int]) -> None:
+        self.later.append(struct.pack("<BQ", 4, ticket) + self._text(tokens))
+
     def end(self, jobs: list[int], well: bool) -> None:
         self.later += [struct.pack("<BQB", 6, job, well) for job in jobs]
 
@@ -227,6 +234,7 @@ class NoTattleCache:
         self.empty_kv_cache_blocks = KVCacheBlocks(((),))
         # vLLM asks `defers_hit` about these blocks, and then lets the request wait for one step.
         self.unfilled = self._blocks([-1])
+        self.waits = False
         self.coordinator = _Coordinator(self)
         self.stats = PrefixCacheStats() if collect_stats else None
 
@@ -247,6 +255,7 @@ class NoTattleCache:
         most = self._most(request, max_cache_hit_length)
         count, wait = self.manager.look(self._user(request), list(request.all_token_ids), most) if most else (0, False)
         if wait:
+            self.waits = True
             return self.unfilled, (count + 1) * self.size, 0
         # Only the number counts here. `allocate_slots` asks for the real blocks and holds them.
         blocks = self._blocks([-1] * count) if count else self.empty_kv_cache_blocks
@@ -303,6 +312,13 @@ class NoTattleCache:
         self.held[request.request_id] = held
         return self._blocks(given)
 
+    def tell(self, request) -> None:
+        """Gives the manager the tokens that it does not know yet. It fills no block whose tokens it does not know."""
+        held = self.held.get(request.request_id)
+        if held is not None and held.told < request.num_tokens:
+            self.manager.text(held.ticket, list(request.all_token_ids[held.told :]))
+            held.told = request.num_tokens
+
     def free(self, request) -> None:
         held = self.held.pop(request.request_id, None)
         self.sent.pop(request.request_id, None)
@@ -358,8 +374,8 @@ class NoTattleCache:
         return [], []
 
 
-class NoTattleScheduler(vllm_scheduler.Scheduler):
-    """vLLM's scheduler, with NoTattle's manager in the place of vLLM's own."""
+class NoTattleScheduler(AsyncScheduler):
+    """vLLM's scheduler, with NoTattle's manager in the place of vLLM's own. It works with and without async scheduling."""
 
     def __init__(self, vllm_config, *args, **kwargs) -> None:
         refuse_arguments(vllm_config)
@@ -373,7 +389,9 @@ class NoTattleScheduler(vllm_scheduler.Scheduler):
             super().__init__(vllm_config, *args, **kwargs)
         finally:
             vllm_scheduler.KVCacheManager = original
-        self._running_steps: deque[list[int]] = deque()
+        self._async = vllm_config.scheduler_config.async_scheduling
+        # The steps that did not end yet, the oldest first, each with the manager's numbers for its work.
+        self._running_steps: deque[tuple[object, list[int]]] = deque()
         cache = self.kv_cache_manager
         notattle_vllm.logger.info(
             "NoTattle %s is on: %d blocks of %d tokens. Users share the first %d tokens of a chat with the public text.",
@@ -386,8 +404,22 @@ class NoTattleScheduler(vllm_scheduler.Scheduler):
             refuse_request(request)
         super().add_request(request)
 
+    def _plan(self, *args, **kwargs):
+        """vLLM's own plan for a step, which is smaller after a step in which requests had to wait.
+
+        They all start together, and in one large step each of them would get its first token only at the end of it.
+        """
+        cache, most = self.kv_cache_manager, self.max_num_scheduled_tokens
+        waited, cache.waits = cache.waits, False
+        if waited:
+            self.max_num_scheduled_tokens = min(most, max(most // 2, self.max_num_running_reqs))
+        try:
+            return super().schedule(*args, **kwargs)
+        finally:
+            self.max_num_scheduled_tokens = most
+
     def schedule(self, *args, **kwargs):
-        output = super().schedule(*args, **kwargs)
+        output = self._plan(*args, **kwargs)
         cache = self.kv_cache_manager
         for new in output.scheduled_new_reqs:
             cache.sent[new.req_id] = list(new.block_ids[0])
@@ -402,13 +434,33 @@ class NoTattleScheduler(vllm_scheduler.Scheduler):
                 raise RuntimeError("vLLM wants to use a block that the manager did not give to this request")
             steps.append((held.ticket, list(request.all_token_ids[held.told :]), request.num_computed_tokens))
             held.told = request.num_tokens
-        self._running_steps.append(cache.manager.begin(steps) if steps else [])
+        self._running_steps.append((output, cache.manager.begin(steps) if steps else []))
         return output
 
+    def _update_after_schedule(self, scheduler_output) -> None:
+        # Only this method differs between vLLM's two schedulers.
+        kind = AsyncScheduler if self._async else vllm_scheduler.Scheduler
+        kind._update_after_schedule(self, scheduler_output)
+
+    def _request_blocks_can_be_freed(self, request) -> bool:
+        # vLLM stops a running request if it needs the blocks at once. The manager keeps them until no step writes to
+        # them, so vLLM would stop more and more requests and still get none. It has to wait for the step first.
+        return request.num_in_flight_tokens == 0
+
+    def _free_request_blocks(self, request) -> None:
+        # The manager itself waits for the steps that still run.
+        self.kv_cache_manager.free(request)
+
     def update_from_output(self, scheduler_output, model_runner_output):
-        jobs = self._running_steps.popleft()
+        output, jobs = self._running_steps.popleft()
+        if output is not scheduler_output:
+            raise RuntimeError("vLLM ended another step than the oldest one")
         if jobs:
-            self.kv_cache_manager.manager.end(jobs, True)
+            cache = self.kv_cache_manager
+            for request_id in scheduler_output.num_scheduled_tokens:
+                if request_id in self.requests:
+                    cache.tell(self.requests[request_id])
+            cache.manager.end(jobs, True)
         return super().update_from_output(scheduler_output, model_runner_output)
 
     def shutdown(self) -> None:

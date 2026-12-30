@@ -184,6 +184,15 @@ fn manager_for(count: usize, size: usize, public: &[u32]) -> Manager {
     read::manager(count, size, &message).unwrap()
 }
 
+/// Gives a running request more tokens.
+#[partial]
+#[unconfined]
+fn text(manager: &mut Manager, request: u64, tokens: &[u32]) {
+    let mut message = ticket_message(4, request);
+    words(&mut message, tokens);
+    assert!(read::answer(manager, &message) == vec![DONE]);
+}
+
 /// A request that fills blocks for this whole text, and then stops.
 #[partial]
 #[unconfined]
@@ -314,6 +323,55 @@ fn blocks_stay_reserved_until_the_work_ends() {
     assert!(grow(&mut manager, other, 1) == None);
     end(&mut manager, work, false);
     assert!(grow(&mut manager, other, 2).is_some());
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn blocks_stay_reserved_until_the_last_of_two_steps_ends() {
+    let mut manager = manager(2);
+    let (request, _) = start(&mut manager, ANA, &[1, 2]);
+    grow(&mut manager, request, 2);
+    let one = begin(&mut manager, request, 2);
+    let two = begin(&mut manager, request, 3);
+    stop(&mut manager, request);
+    assert!(end(&mut manager, one, true) == DONE);
+    assert!(idle(&mut manager) == 0);
+    assert!(end(&mut manager, two, true) == DONE);
+    assert!(idle(&mut manager) == 2);
+    assert!(found(&mut manager, ANA, &[1, 2]) == 0);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn two_steps_at_once_fill_their_blocks_in_order() {
+    let mut manager = manager(4);
+    let (request, _) = start(&mut manager, ANA, &[1, 2]);
+    grow(&mut manager, request, 2);
+    // The second step starts before the tokens 3 and 4 are known.
+    let one = begin(&mut manager, request, 2);
+    let two = begin(&mut manager, request, 4);
+    end(&mut manager, one, true);
+    text(&mut manager, request, &[3, 4]);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 1);
+    end(&mut manager, two, true);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 2);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_step_that_ends_before_the_one_ahead_of_it_fills_nothing() {
+    let mut manager = manager(4);
+    let (request, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    grow(&mut manager, request, 2);
+    let one = begin(&mut manager, request, 2);
+    let two = begin(&mut manager, request, 4);
+    end(&mut manager, two, true);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
+    end(&mut manager, one, true);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
 }
 
 #[test]

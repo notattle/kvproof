@@ -17,6 +17,8 @@ os.environ.setdefault("VLLM_NO_USAGE_STATS", "1")
 from vllm import LLM, SamplingParams
 from vllm.inputs import TokensPrompt
 
+from overlap import ASYNC
+
 USERS = ("ana", "ben", "cat", "dan")
 ROUNDS = 5
 
@@ -72,7 +74,7 @@ def run(which, out):
         extra["scheduler_cls"] = NoTattleScheduler
     llm = LLM(
         model="/opt/smol", dtype="float32", max_model_len=1024, block_size=32, max_num_seqs=32, seed=0,
-        enable_prefix_caching=True, disable_log_stats=False, async_scheduling=False, **extra,
+        enable_prefix_caching=True, disable_log_stats=False, async_scheduling=ASYNC, **extra,
     )
     scheduler = llm.llm_engine.engine_core.engine_core.scheduler
     # The time that the scheduler needs for one step, with everything that it asks a block manager.

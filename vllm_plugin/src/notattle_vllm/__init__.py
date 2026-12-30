@@ -1,6 +1,6 @@
 """NoTattle for vLLM: saved context that cannot leak between users.
 
-    vllm serve MODEL --scheduler-cls notattle_vllm.NoTattleScheduler --no-async-scheduling
+    vllm serve MODEL --scheduler-cls notattle_vllm.NoTattleScheduler
 
 vLLM calls `load` in each of its processes, before it does anything else.
 """
