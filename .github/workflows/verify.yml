@@ -34,6 +34,7 @@ jobs:
       statuses: write
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
+      library: ${{ steps.library.outputs.key }}
     steps:
       - name: Find the commit and mark it as pending
         id: commit
@@ -46,6 +47,50 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ github.event.issue.number }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.commit.outputs.commit }}
+          persist-credentials: false
+      # Another compiler, Bazel or Bazel option gets other results.
+      - name: Name the saved results for Rattle's library
+        id: library
+        run: echo "key=library-$( (grep -E 'bazel|rattle' Dockerfile; cat .bazelrc MODULE.bazel) | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
+
+  # Checks Rattle's library once, and saves the results for the next runs. A pull request never does this, so it
+  # cannot save a wrong result. The other jobs do not wait: without saved results they check the library themselves.
+  library:
+    needs: start
+    if: github.event_name != 'issue_comment'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.start.outputs.commit }}
+          persist-credentials: false
+      - name: Look for saved results
+        id: saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: library
+          key: ${{ needs.start.outputs.library }}
+          lookup-only: true
+      - name: Check the library
+        if: steps.saved.outputs.cache-hit != 'true'
+        run: |
+          docker build -t notattle --target proofs .
+          mkdir -p library
+          docker run --rm -v "$PWD/library":/out notattle bash verify.sh library /out
+          sudo chown -R "$USER" library
+          du -sh library
+      - name: Save the results
+        if: steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: library
+          key: ${{ needs.start.outputs.library }}
 
   verify:
     needs: start
@@ -58,10 +103,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [proofs, bugs-cache, bugs-engine, bugs-server, bugs-blocks]
+        part: [proofs, models, bugs-cache, bugs-engine, bugs-server, bugs-blocks]
         target: [proofs]
         include:
           - part: vllm
+            target: ""
+          - part: web
             target: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,8 +119,17 @@ jobs:
         run: docker build -t notattle ${TARGET:+--target "$TARGET"} .
         env:
           TARGET: ${{ matrix.target }}
+      # The part "proofs" never uses these results. It checks everything from zero.
+      - name: Load the saved results for Rattle's library
+        if: matrix.part != 'proofs'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: library
+          key: ${{ needs.start.outputs.library }}
       - name: Run this part
-        run: docker run --rm --shm-size 2g notattle bash verify.sh "$PART"
+        run: |
+          mkdir -p library
+          docker run --rm --shm-size 2g -v "$PWD/library":/library notattle bash verify.sh "$PART"
         env:
           PART: ${{ matrix.part }}
 

@@ -66,7 +66,7 @@ If every step gives the expected result, the exit status is 0. Otherwise it is n
 
 The titles of the steps in `verify.sh` say what it checks.
 
-To run one part, name it. The parts are `proofs`, `vllm`, `bugs-cache`, `bugs-engine`, `bugs-server` and `bugs-blocks`. The start of the script also names a few small ones that are not in the full run. For example:
+To run one part, name it. The parts are `proofs`, `models`, `vllm`, `web`, `bugs-cache`, `bugs-engine`, `bugs-server` and `bugs-blocks`. The start of the script also names a few small ones that are not in the full run. For example:
 
 ```sh
 docker run --rm --shm-size 2g notattle bash verify.sh bugs-engine
@@ -83,7 +83,7 @@ Test on your computer first. Choose the row that fits your change:
 | Only documents | `bash verify.sh docs`, which needs no container |
 | One crate | Build and test that crate and each crate that uses it, then `verify.sh bugs-NAME` for it in the image |
 | A contract, an invariant or a file in `specs/` | The same, and also `verify.sh proofs` in the image |
-| `blocks`, `plug` or `vllm_plugin` | The same as for a crate, and also `verify.sh vllm` in the image. For a change that a GPU can notice, also [the notebook](#test-on-a-gpu) |
+| `blocks`, `plug` or `vllm_plugin` | The same as for a crate, and also `verify.sh vllm` and `verify.sh web` in the image. For a change that a GPU can notice, also [the notebook](#test-on-a-gpu) |
 | The commands in `docs/vllm.md` | `bash verify.sh page` on a Linux machine without a GPU, after you made the package. GitHub also runs it. |
 | `verify.sh`, `Dockerfile` or `.bazelrc` | Everything |
 
@@ -105,9 +105,11 @@ On your own machine with an NVIDIA GPU, `bash vllm_plugin/gpu.sh FOLDER` runs th
 1. Make a branch, and keep one topic in it. For a large change, open an issue first.
 2. Run the tests from the table above.
 3. Open the pull request. Say what changed, why, what you ran and what you did not run. Say it clearly if a contract changed.
-4. GitHub checks the documents on every push. It does not run the full verification by itself, because that needs seven machines.
+4. GitHub checks the documents on every push. It does not run the full verification by itself, because that needs nine machines.
 5. A maintainer reads the change and writes the comment `/verify`. The comment must have only this word. The result shows as the status `verify` on the commit.
 6. After a new push, the status is gone, and a maintainer has to write `/verify` again. Merge only if the last commit has a green `verify`. A change that touches only documents does not need it.
+
+Most of the time goes to the proofs of Rattle's own library, which only change with the compiler. So a run on `main` saves these results in GitHub's cache, and most jobs reuse them. The jobs `proofs` and `page` never do, and check everything from zero. A run for a pull request cannot save results, so it cannot put in a wrong one.
 
 Each push to `main` runs the full verification again, unless only documents changed. The workflows are in [`.github/workflows/`](../.github/workflows).
 

@@ -6,7 +6,7 @@
 # It needs an x86-64 processor. modal_build.py has the same downloads with the same checksums.
 # The exit status is 0 only if every step of verify.sh gives the expected result.
 #
-# The target "proofs" leaves out vLLM and is smaller. It can run every part except "all" and "vllm":
+# The target "proofs" leaves out vLLM and is smaller. It can run every part except "all", "vllm" and "web":
 #
 #     docker build -t notattle-proofs --target proofs .
 #     docker run --rm notattle-proofs bash verify.sh proofs
