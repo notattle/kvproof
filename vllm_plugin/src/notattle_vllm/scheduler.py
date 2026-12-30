@@ -210,6 +210,8 @@ class NoTattleCache:
         groups = kv_cache_config.kv_cache_groups
         if len(groups) != 1 or groups[0].manager_cls is not FullAttentionManager:
             raise ValueError("NoTattle supports only models with one kind of full attention")
+        if kv_cache_config.needs_kv_cache_zeroing:
+            raise ValueError("NoTattle does not support models whose blocks vLLM has to wipe before their use")
         if hash_block_size != scheduler_block_size:
             raise ValueError("NoTattle needs hash blocks as large as cache blocks")
         self.size = scheduler_block_size

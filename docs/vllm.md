@@ -80,7 +80,13 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
    user-2 reused 512 tokens
    ```
 
-   The second request of `user-1` reuses almost everything. `user-2` sends the same text, and reuses only the system prompt. On a GPU the blocks are smaller, so the numbers differ.
+   The second request of `user-1` reuses almost everything. `user-2` sends the same text, and reuses only the system prompt. On a GPU a block has 16 tokens, so it prints this:
+
+   ```text result-gpu
+   user-1 reused 0 tokens
+   user-1 reused 912 tokens
+   user-2 reused 544 tokens
+   ```
 
 ## What you have to do
 
@@ -101,7 +107,7 @@ Other users can still notice some things from the time that an answer takes. [Wh
 
 ## Limits
 
-The package refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, async scheduling, pipeline or data parallelism, cache events, images or other media, prompt embeddings, prompts that come in parts, and models with anything but one kind of full attention.
+The package refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, async scheduling, pipeline or data parallelism, cache events, images or other media, prompt embeddings, prompts that come in parts, models with anything but one kind of full attention, and models whose blocks vLLM has to wipe before their use, because the cache has more than one number format.
 
 The public text works for chats with a system prompt. It uses the model's own chat template (the rule that turns messages into one text). If you give vLLM another one with `--chat-template`, or if the request has tools, the tokens can differ early, and then less or nothing is shared.
 
@@ -125,6 +131,18 @@ vLLM cannot use a block that our manager did not give it, for two reasons. vLLM'
 - We stopped the manager while the server ran. The next request got the status 500, and vLLM stopped with an error that names the reason.
 
 GitHub also runs the commands of this page on a clean machine.
+
+## Tests of the real memory
+
+[`memory.py`](../vllm_plugin/memory.py) looks at the memory of vLLM's cache itself while vLLM runs. The cache has only 79 blocks for requests in this test, so vLLM has to reuse blocks and to stop and restart some requests. This is the result on a CPU.
+
+- 32 requests ran at once, some with a cancel. In 193 steps, vLLM changed 3,927 blocks. Each of them was a block that the manager gave to a request for the new tokens of that step.
+- Nothing changed after the end of a step.
+- Before each step of a single request, the test filled every block that the request did not have with NaN ("not a number"). All 11 answers stayed the same, so the model did not read those blocks.
+
+The test also makes a wrong write and a wrong read itself, and notices both.
+
+On a GPU, the end of a step is a harder question, because the GPU works on its own queue. In the source of vLLM 0.36.0, a step ends when an event on the GPU says that the new tokens arrived in normal memory. That event comes after all writes of the step to the cache, as long as async scheduling and speculative decoding are off. The package refuses both.
 
 ## Compared with vLLM's own manager
 

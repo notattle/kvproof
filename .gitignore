@@ -2,3 +2,6 @@ bazel-*
 __pycache__/
 MODULE.bazel.lock
 dist/
+
+# The notebook with the package in it.
+*.ipynb

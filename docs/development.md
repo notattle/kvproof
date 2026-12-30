@@ -83,11 +83,22 @@ Test on your computer first. Choose the row that fits your change:
 | Only documents | `bash verify.sh docs`, which needs no container |
 | One crate | Build and test that crate and each crate that uses it, then `verify.sh bugs-NAME` for it in the image |
 | A contract, an invariant or a file in `specs/` | The same, and also `verify.sh proofs` in the image |
-| `blocks`, `plug` or `vllm_plugin` | The same as for a crate, and also `verify.sh vllm` in the image |
+| `blocks`, `plug` or `vllm_plugin` | The same as for a crate, and also `verify.sh vllm` in the image. For a change that a GPU can notice, also [the notebook](#test-on-a-gpu) |
 | The commands in `docs/vllm.md` | `bash verify.sh page` on a Linux machine without a GPU, after you made the package. GitHub also runs it. |
 | `verify.sh`, `Dockerfile` or `.bazelrc` | Everything |
 
 Build the image again before you run a part in it, because it has a copy of your files.
+
+## Test on a GPU
+
+GitHub's free machines have no GPU, so a person has to start this test. One notebook has the package and all its GPU tests, and it runs on a free GPU of Kaggle or Google Colab. Commit first, because the report names the commit.
+
+1. Make the package, as in the first step of [NoTattle for vLLM](vllm.md#set-it-up).
+2. Make the notebook: `python3 vllm_plugin/notebook.py dist/notattle_vllm-*.whl notattle-gpu.ipynb`. Do not commit it.
+3. Import the file on Kaggle, turn on the GPU and the internet, and run everything.
+4. Read `report.txt`. Its last line has to say `FAILED PARTS: 0`.
+
+On your own machine with an NVIDIA GPU, `bash vllm_plugin/gpu.sh FOLDER` runs the same without a notebook. It writes the model to `/opt/smol`. vLLM 0.36.0 needs a driver for CUDA 13.
 
 ## Pull requests
 
