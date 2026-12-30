@@ -1,9 +1,9 @@
 #!/bin/bash
-# Proves, tests and attacks the cache, the engine and the block manager, and runs the model and vLLM. Run it only in a container, because it edits the files here while it plants bugs. The Dockerfile does that.
+# Proves, tests and attacks the block manager, and runs it inside vLLM. Run it only in a container, because it edits the files here while it plants bugs. The Dockerfile does that.
 # It exits with 0 only if every step below gives the expected result.
 #
 #     verify.sh          runs everything
-#     verify.sh PART     runs steps 1 and 2 and one part: proofs, models, vllm, web, bugs-cache, bugs-engine, bugs-server or bugs-blocks
+#     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, web or bugs
 #     verify.sh docs     checks only the documents. It changes nothing and needs no container.
 #     verify.sh wheel FOLDER   runs steps 1 and 2, and puts the package for vLLM in the folder
 #     verify.sh library FOLDER   runs steps 1 and 2, checks Rattle's own library, and saves these results in the folder.
@@ -15,16 +15,15 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PART=${1:-all}
-case $PART in all | docs | proofs | models | vllm | web | bugs-cache | bugs-engine | bugs-server | bugs-blocks | wheel | library | page) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
+case $PART in all | docs | proofs | vllm | web | bugs | wheel | library | page) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
 part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
 # Bazel uses a saved result only if the program, its options and all its input files are exactly the same.
 if [ -d /library ] && [ "$PART" != proofs ] && [ "$PART" != all ]; then BAZEL_FLAGS+=(--disk_cache=/library); fi
 LOG=$(mktemp)
-# The image has the files of the chat model here.
+# The image has the files of a small chat model here.
 CHAT=/opt/smol
-CRATE=//cache:kvproof
 step() { printf '\n=== %s\n' "$*"; }
 stop() { printf 'verify: FAILED: %s\n' "$*" >&2; exit 1; }
 # The package for vLLM has the program from the proved build.
@@ -162,10 +161,7 @@ status=0; bazel build "${BAZEL_FLAGS[@]}" //... >"$LOG" 2>&1 || status=$?
 quiet "$LOG"
 echo "bazel build //... exited with $status after $(($(date +%s) - start)) seconds"
 [ "$status" = 0 ] || stop "the proved build"
-[ -x bazel-bin/demo/demo.verdict ] || stop "the cache's demo has no verdict"
-for name in compare chat serve plug; do
-  [ -x "bazel-bin/$name/$name.verdict" ] || stop "the program $name has no verdict"
-done
+[ -x bazel-bin/plug/plug.verdict ] || stop "the program plug has no verdict"
 
 step "4. The verdicts used no axiom"
 # A verdict prints each axiom that it rests on, and writes the list to NAME.verdict.axioms.
@@ -175,30 +171,14 @@ fi
 echo "no axiom was printed, and no list of axioms was written"
 
 step "5. The ordinary tests"
-bazel test "${BAZEL_FLAGS[@]}" --test_output=all //cache:kvproof_test //engine:engine_test //server:server_test //blocks:blocks_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
+bazel test "${BAZEL_FLAGS[@]}" --test_output=all //blocks:blocks_test >"$LOG" 2>&1 || { cat "$LOG"; stop "the tests"; }
 grep -E '^(ok|FAILED|failed|100000)|passed' "$LOG"
-
-step "6. The demo of the cache"
-bazel-bin/demo/demo
-fi
-
-if part models; then
-step "7. The chat model: its files, our tokens and scores against the reference, and the cache"
-(cd "$CHAT" && echo "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c  model.safetensors
-9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c  tokenizer.json
-8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a  config.json" | sha256sum -c -)
-bazel build "${BAZEL_FLAGS[@]}" //compare //chat //serve >"$LOG" 2>&1 || { cat "$LOG"; stop "the programs with the chat model"; }
-bazel-bin/compare/compare "$CHAT" reference || stop "the comparison with the reference"
-printf 'What is the capital of France?\nAnd of Italy?\n' | bazel-bin/chat/chat "$CHAT" || stop "the chat"
-
-step "8. The server, over real connections"
-serve/demo.sh bazel-bin/serve/serve "$CHAT" 2>&1 || stop "the server"
 fi
 
 # Builds an edited copy of our text, which has to be refused for the stated reasons, usually one.
 refused() { # NAME PATTERN [REASONS]
   local status=0
-  bazel build "${BAZEL_FLAGS[@]}" "$CRATE" >"$LOG" 2>&1 || status=$?
+  bazel build "${BAZEL_FLAGS[@]}" //blocks >"$LOG" 2>&1 || status=$?
   [ "$status" != 0 ] || stop "the build accepted $1"
   grep -E '^error|^ +goal |^found ' "$LOG"
   # The build checks a crate with and without its tests at the same time, so it can report one error twice.
@@ -210,7 +190,7 @@ refused() { # NAME PATTERN [REASONS]
 }
 
 if part vllm || part web; then
-step "9. The package for vLLM 0.36.0"
+step "6. The package for vLLM 0.36.0"
 RUNS=$(mktemp -d)
 export PYTHONDONTWRITEBYTECODE=1
 # Two lines name a file instead of a version: vLLM, and triton, whose address is in vLLM's own list.
@@ -224,7 +204,7 @@ pip install --root-user-action=ignore --no-index --no-deps --quiet "$RUNS"/wheel
 sha256sum "$RUNS"/wheel/*.whl | sed "s@$RUNS/wheel/@@"
 fi
 if part vllm; then
-step "9a. The package, compared with vLLM's own block manager"
+step "6a. The package, compared with vLLM's own block manager"
 for program in cancel compare; do
   for which in own notattle; do
     LD_PRELOAD=/usr/local/lib/libiomp5.so python3 "vllm_plugin/$program.py" "$which" "$RUNS/$program-$which.json" >"$LOG" 2>&1 ||
@@ -240,7 +220,7 @@ grep -E '^(notattle|  )' "$LOG" || true
 python3 vllm_plugin/cancel.py check "$RUNS/cancel-own.json" "$RUNS/cancel-sync.json" || stop "cancel.py: the runs differ"
 fi
 if part web; then
-step "9b. The package with the real cache memory, and with a real web server"
+step "6b. The package with the real cache memory, and with a real web server"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/memory.py "$CHAT" >"$LOG" 2>&1 || { tail -40 "$LOG"; stop "memory.py"; }
 grep '^memory' "$LOG"
 echo "The same with --no-async-scheduling:"
@@ -250,36 +230,32 @@ LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/web.py "$CHAT" 2>"$LOG
 fi
 
 if part proofs; then
-step "10. The prover refuses a hole and a new axiom"
-cp cache/proofs/Lib.antt "$LOG.lib"
-printf '\nunfinished : (n m : ℕ) → n ≡ m\nunfinished n m = ?\n' >>cache/proofs/Lib.antt
+step "7. The prover refuses a hole and a new axiom"
+cp blocks/proofs/Lib.antt "$LOG.lib"
+printf '\nunfinished : (n m : ℕ) → n ≡ m\nunfinished n m = ?\n' >>blocks/proofs/Lib.antt
 refused "a hole" 'hole|goal'
-cp "$LOG.lib" cache/proofs/Lib.antt
-printf '\naxiom cheat : (n m : ℕ) → n ≡ m\n' >>cache/proofs/Lib.antt
+cp "$LOG.lib" blocks/proofs/Lib.antt
+printf '\naxiom cheat : (n m : ℕ) → n ≡ m\n' >>blocks/proofs/Lib.antt
 refused "an axiom" 'axiom'
-cp "$LOG.lib" cache/proofs/Lib.antt
+cp "$LOG.lib" blocks/proofs/Lib.antt
 fi
 
-if [ "$PART" = all ] || [[ $PART = bugs-* ]]; then step "11. The planted bugs, one at a time"; fi
 TABLE=$(mktemp)
-# SOURCE and CRATE say which crate the next bugs are in.
-SOURCE=cache/src/lib.rt
 # A bug is refused at a goal that nothing proves, or at a step of a proof that we wrote by hand.
-# For the second kind, STEP names the step (a `let` in cache/proofs/Lib.antt) that the bug makes false.
+# For the second kind, STEP names the step (a `let` in blocks/proofs/Lib.antt) that the bug makes false.
 # CLAUSE is a clause of an ensures, or with a step it can be the name of another goal, such as a loop's.
 # A bug that breaks two rules names the second CLAUSE and STEP too, and both have to fail. The second STEP is
 # "goal" if nobody wrote a proof for that rule by hand.
 plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
-  local tests=${CRATE}_test
   printf '\n--- %s (breaks: %s)\n' "$1" "$4"
   git apply -p1 "bugs/$1.patch" || stop "bugs/$1.patch does not apply"
   # The lines of code that change.
-  sed -n "\\@^+++ b/$SOURCE\$@,\$p" "bugs/$1.patch" | grep -E '^[-+] '
+  sed -n '\@^+++ b/blocks/src/lib.rt$@,$p' "bugs/$1.patch" | grep -E '^[-+] '
   if [ -z "${5:-}" ]; then
     refused "$1" "goal returns(-[A-Za-z0-9_-]+)?-clause-$3,"
     grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
   else
-    local proofs=${SOURCE%src/lib.rt}proofs/Lib.antt line place at=0
+    local proofs=blocks/proofs/Lib.antt line place at=0
     local wanted=("$3 $5") lines goals=0
     if [ "${7:-}" = goal ]; then goals=1; elif [ -n "${6:-}" ]; then wanted+=("$6 $7"); fi
     refused "$1" "^ *--> $proofs:[0-9]+:" "$((${#wanted[@]} + goals))"
@@ -300,64 +276,36 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
 
   # A buggy crate has no proof, so only an unproved build can run the tests on it.
   # That build is evidence about the tests alone.
-  tar -cf "$LOG.builds" "${BUILDS[@]}"
-  sed -i -E 's/^(    name = "(kvproof|engine|model|server|blocks)(_test)?",)$/\1\n    proved = False,/' "${BUILDS[@]}"
+  cp blocks/BUILD.bazel "$LOG.build"
+  sed -i -E 's/^(    name = "blocks(_test)?",)$/\1\n    proved = False,/' blocks/BUILD.bazel
   local status=0 caught
-  bazel test "${BAZEL_FLAGS[@]}" --test_output=all "$tests" >"$LOG" 2>&1 || status=$?
+  bazel test "${BAZEL_FLAGS[@]}" --test_output=all //blocks:blocks_test >"$LOG" 2>&1 || status=$?
   grep -qE '[0-9]+ passed, [0-9]+ failed' "$LOG" || { cat "$LOG"; stop "the tests did not run on $1"; }
   grep -E '^FAILED|^failed|passed,' "$LOG" | sort -u
   caught=$(grep -oE '[0-9]+ failed' "$LOG" | head -1)
-  if [ "$status" = 0 ]; then caught="none: missed"; else caught="${caught% failed} of $(grep -c '^#\[test\]' "${SOURCE%lib.rt}tests.rt")"; fi
-  tar -xf "$LOG.builds"
+  if [ "$status" = 0 ]; then caught="none: missed"; else caught="${caught% failed} of $(grep -c '^#\[test\]' blocks/src/tests.rt)"; fi
+  cp "$LOG.build" blocks/BUILD.bazel
   git apply -R -p1 "bugs/$1.patch"
   printf '| %-55s | refused: %-19s | %-15s |\n' "$1" "$3" "$caught" >>"$TABLE"
 }
-if part bugs-cache; then
-plant 1_no_owner_check             impl-Cache-find       isolation        "isolation"
-plant 2_hash_only_match            impl-Cache-find       exact            "exact match"
-plant 3_lookup_always_empty        impl-Cache-find       useful           "usefulness"
-plant 4_insert_saves_wrong_owner   impl-Cache-insert     honest           "honest inserts"
-plant 5_no_scrub_on_delete         release               scrubbed         "scrubbing"
-plant 6_lookup_returns_whole_block impl-Cache-read       exact_data       "exact data"
-plant 7_delete_ignores_owner       is_for                owner_and_tokens "honest delete"
-plant 8_delete_leaves_a_copy       impl-Cache-remove_all honest           "honest delete"
-plant 9_insert_picks_used_block    impl-Cache-pick       unused           "no sharing"
-plant 10_lookup_prefers_the_last_entry   impl-Cache-find first            "no influence"
-fi
-if part bugs-engine; then
-CRATE=//engine:engine SOURCE=engine/src/lib.rt
-plant 11_engine_looks_up_as_wrong_user   start           right_context    "right context"
-plant 12_engine_saves_private_as_public  keep            honest           "honest saving"
-plant 13_engine_loads_a_non_prefix       start           right_context    "right context"
-plant 14_engine_keeps_working_memory     load            clean            "clean start"
-fi
-if part bugs-server; then
-CRATE=//server:server SOURCE=server/src/lib.rt
-plant 15_server_takes_no_key_as_user_0     admit   right_user   "right user"
-plant 16_server_matches_the_start_of_a_key user_of exact        "exact key"    is
-plant 17_server_keeps_the_last_user        admit   right_user   "right user"   who
-plant 18_server_cuts_a_long_prompt         impl-Server-M-respond right_answer "right answer" prompted
-plant 19_server_repeats_the_last_response  impl-Server-M-respond right_answer "right answer" sent
-plant 20_server_saves_for_everybody        impl-Server-M-respond right_answer "right answer" saved
-fi
-if part bugs-blocks; then
-CRATE=//blocks:blocks SOURCE=blocks/src/lib.rt
-plant 21_removing_one_holder_frees_a_shared_block  mark               each-preserved      "no early reuse"         next
-plant 22_cancel_leaves_unfilled_blocks_findable    impl-Manager-begin honest              "failure is not success"
-plant 23_cancel_frees_blocks_during_a_transfer     impl-Manager-used  jobs-preserved      "no early reuse"         holds_none
-plant 24_transfer_starts_from_released_blocks      impl-Manager-begin honest              "late messages"
-plant 25_late_done_ends_newer_work                 impl-Manager-job   found               "late messages"
-plant 26_rejected_work_counts_as_filled            impl-Manager-end   invariant_of-self-3 "failure is not success" filled_before gives_up is
-plant 27_same_hash_counts_as_same_text             find               right               "right content"
-plant 28_lookup_drops_the_user                     find               right               "same user"
-plant 29_request_waits_for_another_user            will_fill          exact               "right wait"
-plant 30_request_waits_for_a_cancelled_one         impl-Manager-wait  right               "right wait"
-plant 31_unfilled_block_is_given_out               impl-Manager-look  right               "right content"
-plant 32_text_after_the_public_text_is_public      public_blocks     right               "only the operator's text"
-plant 33_request_makes_its_own_text_public         impl-Manager-start invariant_of-self  "only the operator's text" operator honest goal
-plant 34_next_step_starts_where_the_last_finished_one_stopped impl-Manager-begin honest "one writer"
-plant 35_end_of_a_later_step_counts_for_the_earlier_ones      impl-Manager-end invariant_of-self-3 "one writer" later
-plant 36_step_counts_as_done_before_its_tokens_are_known      impl-Manager-end invariant_of-self-3 "right content" known_ only_right known_
+if part bugs; then
+step "8. The planted bugs, one at a time"
+plant 1_removing_one_holder_frees_a_shared_block  mark               each-preserved      "no early reuse"         next
+plant 2_cancel_leaves_unfilled_blocks_findable    impl-Manager-begin honest              "failure is not success"
+plant 3_cancel_frees_blocks_during_a_transfer     impl-Manager-used  jobs-preserved      "no early reuse"         holds_none
+plant 4_transfer_starts_from_released_blocks      impl-Manager-begin honest              "late messages"
+plant 5_late_done_ends_newer_work                 impl-Manager-job   found               "late messages"
+plant 6_rejected_work_counts_as_filled            impl-Manager-end   invariant_of-self-3 "failure is not success" filled_before gives_up is
+plant 7_same_hash_counts_as_same_text             find               right               "right content"
+plant 8_lookup_drops_the_user                     find               right               "same user"
+plant 9_request_waits_for_another_user            will_fill          exact               "right wait"
+plant 10_request_waits_for_a_cancelled_one         impl-Manager-wait  right               "right wait"
+plant 11_unfilled_block_is_given_out               impl-Manager-look  right               "right content"
+plant 12_text_after_the_public_text_is_public      public_blocks     right               "only the operator's text"
+plant 13_request_makes_its_own_text_public         impl-Manager-start invariant_of-self  "only the operator's text" operator honest goal
+plant 14_next_step_starts_where_the_last_finished_one_stopped impl-Manager-begin honest "one writer"
+plant 15_end_of_a_later_step_counts_for_the_earlier_ones      impl-Manager-end invariant_of-self-3 "one writer" later
+plant 16_step_counts_as_done_before_its_tokens_are_known      impl-Manager-end invariant_of-self-3 "right content" known_ only_right known_
 fi
 
 step "Result"

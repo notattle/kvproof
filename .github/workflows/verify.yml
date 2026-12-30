@@ -116,7 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [proofs, models, bugs-cache, bugs-engine, bugs-server, bugs-blocks]
+        part: [proofs, bugs]
         target: [proofs]
         include:
           - part: vllm
