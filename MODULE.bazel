@@ -1,4 +1,4 @@
-"""NoTattle: an LLM engine with proofs that its saved context cannot leak between users."""
+"""NoTattle: a plugin for vLLM, with proofs that the saved context of its users stays apart."""
 
 bazel_dep(name = "rattle")
 

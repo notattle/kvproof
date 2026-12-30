@@ -11,20 +11,16 @@ Proved code and code that is only tested never share a crate (a package of code)
 
 Each crate is one folder at the top:
 
-| Kind | Crates |
+| Kind | Crate |
 |---|---|
-| Proved | `cache`, `blocks`, `engine`, `server` |
-| Only memory safe | `model` |
-| Programs | `serve`, `chat`, `plug` |
-| Demos and comparisons | `demo`, `compare` |
-
-Dependencies go in one direction: `cache` and `model`, then `engine`, then `server`, then the programs. `blocks` depends on none of them.
+| Proved | `blocks`, the block manager |
+| Program | `plug`, which connects `blocks` to vLLM |
 
 `vllm_plugin` is no crate. It has the Python package for vLLM in `src/`, and its tests next to that. Nothing in it is proved, so it makes no decisions about users.
 
 Do not add folders such as `utils`, `common`, `helpers` or `scripts`. They have no topic, so everything ends up in them. If two crates need the same function, put it in the lower one.
 
-Make a new crate only if it has promises that somebody can state without the rest, or if proved and unproved code would mix. Otherwise add a file. A new proved crate also needs its tests, its name in `plant` and a part `bugs-NAME` in `verify.sh`, the same part in the GitHub workflow, its rules in [the claims](proofs.md), and planted bugs.
+Make a new crate only if it has promises that somebody can state without the rest, or if proved and unproved code would mix. Otherwise add a file. A new proved crate also needs its tests, a place for its bugs in `plant` in `verify.sh`, its rules in [the claims](proofs.md), and planted bugs.
 
 ## Files
 
@@ -39,20 +35,19 @@ Split a file by topic, and not by length. If a file has more than about 500 line
 
 | Thing | Rule | Example |
 |---|---|---|
-| Test | A whole sentence that is true | `another_user_finds_nothing` |
+| Test | A whole sentence that is true | `another_user_gets_none_of_them` |
 | Clause of a contract | One or two words for the promise | `no_influence` |
-| Planted bug | The next number, then what goes wrong | `25_late_done_ends_newer_work.patch` |
-| Source file | One lowercase word for the topic | `keys.rt` |
+| Planted bug | The next number, then what goes wrong | `5_late_done_ends_newer_work.patch` |
+| Source file | One lowercase word for the topic | `read.rt` |
 | Skill | Verb and object | `write-a-proof` |
 
 - Use whole ordinary words: `request` and not `req`.
 - One thing has one name everywhere. A `user` is never also a `tenant`, and a `block` is never also a `page`.
-- The users in examples are Ana and Ben. Keys in examples start with `fake-key-`.
-- The crate in `cache/` has the name `kvproof`, because it was a project of its own first. It is the only exception.
+- The users in examples are Ana and Ben.
 
 ## Dependencies and data
 
-Prefer no dependency. Ask in an issue before you add one, and pin its version and its checksum. Do not commit files that a command can make again. `reference/` is the exception, because it is evidence from another program.
+Prefer no dependency. Ask in an issue before you add one, and pin its version and its checksum. Do not commit files that a command can make again.
 
 There is one script for the verification, `verify.sh`. Add a step to it instead of a second script.
 

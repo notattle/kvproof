@@ -2,7 +2,7 @@
 
 ## Set up a new laptop
 
-You need Git, Docker, 12 GB of memory for Docker, about 20 GB of free disk, and an x86-64 processor (Intel or AMD). The image has everything else: the compiler, Bazel, the models and vLLM. You do not need a cloud account or a key.
+You need Git, Docker, 12 GB of memory for Docker, about 20 GB of free disk, and an x86-64 processor (Intel or AMD). The image has everything else: the compiler, Bazel, a small model and vLLM. You do not need a cloud account or a key.
 
 1. Install Git and Docker.
    - On a Mac with an Intel processor and [Homebrew](https://brew.sh): `brew install git colima docker`, and then `colima start --cpu 8 --memory 12 --disk 60`. After a restart of the Mac, run `colima start` again.
@@ -15,13 +15,13 @@ You need Git, Docker, 12 GB of memory for Docker, about 20 GB of free disk, and 
    docker build -t notattle .
    ```
 
-3. Make sure that it works. This plants four bugs in the engine, one at a time, and makes sure that the proved build refuses each one:
+3. Make sure that it works. This plants the bugs in the block manager, one at a time, and makes sure that the proved build refuses each one:
 
    ```sh
-   docker run --rm --shm-size 2g notattle bash verify.sh bugs-engine
+   docker run --rm --shm-size 2g notattle bash verify.sh bugs
    ```
 
-   The last line has to be `verify: the part bugs-engine gave the expected result`.
+   The last line has to be `verify: the part bugs gave the expected result`.
 
 If you use Claude Code, start it in this folder. It reads `AGENTS.md` and the skills in `.claude/skills/`. You do not need it to work on the project.
 
@@ -38,19 +38,12 @@ Start a container that sees your files. The second volume keeps finished builds 
 docker run --rm --shm-size 2g -it -v "$PWD":/work/notattle -v notattle-build:/root/.cache notattle bash
 ```
 
-In the container, build and test only the crate that you change:
+In the container, build and test the block manager:
 
 ```sh
 bazel build //blocks
 bazel test --test_output=all //blocks:blocks_test
 ```
-
-| Crate | Build | Tests |
-|---|---|---|
-| Cache | `//cache:kvproof` | `//cache:kvproof_test` |
-| Engine | `//engine` | `//engine:engine_test` |
-| Server | `//server` | `//server:server_test` |
-| Block manager | `//blocks` | `//blocks:blocks_test` |
 
 `bazel build` checks every proof of the crate. If it exits with 0, each contract holds. Targets that end in `.dev` only check the proofs again, so build the program itself before you run it.
 
@@ -66,10 +59,10 @@ If every step gives the expected result, the exit status is 0. Otherwise it is n
 
 The titles of the steps in `verify.sh` say what it checks.
 
-To run one part, name it. The parts are `proofs`, `models`, `vllm`, `web`, `bugs-cache`, `bugs-engine`, `bugs-server` and `bugs-blocks`. The start of the script also names a few small ones that are not in the full run. For example:
+To run one part, name it. The parts are `proofs`, `vllm`, `web` and `bugs`. The start of the script also names a few small ones that are not in the full run. For example:
 
 ```sh
-docker run --rm --shm-size 2g notattle bash verify.sh bugs-engine
+docker run --rm --shm-size 2g notattle bash verify.sh proofs
 ```
 
 ## What to test before a pull request
@@ -79,9 +72,9 @@ Test on your computer first. Choose the row that fits your change:
 | You changed | Run |
 |---|---|
 | Only documents | `bash verify.sh docs`, which needs no container |
-| One crate | Build and test that crate and each crate that uses it, then `verify.sh bugs-NAME` for it in the image |
-| A contract, an invariant or a file in `specs/` | The same, and also `verify.sh proofs` in the image |
-| `blocks`, `plug` or `vllm_plugin` | The same as for a crate, and also `verify.sh vllm` and `verify.sh web` in the image. For a change that a GPU can notice, also [the notebook](#test-on-a-gpu) |
+| `blocks` or `plug` | Build and test the crate, then `verify.sh bugs`, `verify.sh vllm` and `verify.sh web` in the image |
+| `vllm_plugin` | `verify.sh vllm` and `verify.sh web` in the image. For a change that a GPU can notice, also [the notebook](#test-on-a-gpu) |
+| A contract, an invariant or a file in `specs/` | The same as for `blocks`, and also `verify.sh proofs` in the image |
 | The commands in `docs/vllm.md` | `bash verify.sh page` on a Linux machine without a GPU, after you made the package. GitHub also runs it. |
 | `verify.sh`, `Dockerfile` or `.bazelrc` | Everything |
 
@@ -103,7 +96,7 @@ On your own machine with an NVIDIA GPU, `bash vllm_plugin/gpu.sh FOLDER` runs th
 1. Make a branch, and keep one topic in it. For a large change, open an issue first.
 2. Run the tests from the table above.
 3. Open the pull request. Say what changed, why, what you ran and what you did not run. Say it clearly if a contract changed.
-4. GitHub checks the documents on every push. If you are no maintainer, one has to allow each of these runs. It does not run the full verification by itself, because that needs nine machines.
+4. GitHub checks the documents on every push. If you are no maintainer, one has to allow each of these runs. It does not run the full verification by itself, because that needs several machines.
 5. A maintainer reads the change and writes the comment `/verify`. The comment must have only this word. The result shows as the status `verify` on the commit.
 6. After a new push, the status is gone, and a maintainer has to write `/verify` again. GitHub allows a merge into `main` only if the last commit has a green `docs` and a green `verify`, and nobody can push to `main` directly. If a pull request changes only documents, `/verify` skips the proofs and is done in seconds. The exception is `docs/vllm.md`, because the verification runs its commands.
 
@@ -120,7 +113,6 @@ A pull request that makes a page wrong has to fix that page. Do not leave it for
 | You changed | Update |
 |---|---|
 | A contract, or what is only tested or trusted | [proofs.md](proofs.md). Update the README too if its short list changes. |
-| An option, a limit or an answer of the server | [server.md](server.md) |
 | A planted bug, or a test that now catches one | [planted-bugs.md](planted-bugs.md), and each count of the bugs |
 | The adapter, or a new measurement | [vllm.md](vllm.md), with the machine and the number of runs |
 | A command, a tool or a version | This page |
@@ -151,5 +143,3 @@ The image downloads these, each with a pinned checksum. None of them is in this 
 | Rattle, in an unofficial build from [rattle-school](https://github.com/rattle-school/rattle-toolchain), and Bazel | See each project |
 | [`SmolLM2-135M-Instruct`](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) by Hugging Face | Apache 2.0 |
 | [vLLM](https://github.com/vllm-project/vllm), only for the test of our package, with 151 Python packages in the versions of [`packages.txt`](../vllm_plugin/packages.txt) | Apache 2.0 for vLLM |
-
-The code in `model/` follows the steps of [llama2.c](https://github.com/karpathy/llama2.c) by Andrej Karpathy.

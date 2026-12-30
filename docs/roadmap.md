@@ -1,13 +1,8 @@
 # Roadmap
 
-The block manager inside vLLM leads, because people can use it with the engine that they already run. Our own engine shows that the whole path from a key to a response can be proved, and it follows.
-
 ## Done
 
-- A cache in which only the owner finds a private entry, with deletion and wiping before memory is used again
-- An engine that reuses saved context, and a Llama model that runs on the CPU
-- An HTTP server with keys and streaming, with a real chat model
-- A proved block manager for many requests at once, with cancelled and late ones, which also works inside vLLM
+- A proved block manager for many requests at once, with cancelled and late ones, which works inside vLLM
 - Requests with the same beginning that arrive together wait for the first one, so an empty cache does not make vLLM slower
 - A package for vLLM: one install, one argument for `vllm serve`, no extra server, and no setup for a new user. The operator names a shared system prompt once, and all users can reuse it
 - Tests of that package on one NVIDIA GPU, with [the speed](vllm.md#speed-on-a-gpu) and a look at the real cache memory
@@ -20,7 +15,10 @@ The block manager inside vLLM leads, because people can use it with the engine t
 
 ## Later
 
-- In our own engine: a benchmark against vLLM, faster math, small shared pages, many requests in one step, smaller number formats and a GPU
 - Development on Macs with an Apple processor
+
+## Our own engine
+
+This project began with a small engine of its own, in which the proofs reached from a user's key to the response, except for the model's math and the network loop. It ran a small model on a CPU, one request at a time. We took it out to work only on the plugin. The tag [`own-engine`](https://github.com/notattle/notattle/tree/own-engine) has the last version, with its proofs and documents.
 
 If you run vLLM or SGLang for many customers, please [open an issue](https://github.com/notattle/notattle/issues) and tell us what would stop you from using this.

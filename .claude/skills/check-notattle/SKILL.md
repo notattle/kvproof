@@ -7,7 +7,7 @@ description: Build, test or fully verify NoTattle in Docker. Use after a change 
 
 1. Make sure that Docker runs: `docker info`. It needs about 12 GB of memory and an x86-64 processor.
 2. If there is no image with the name `notattle`, build it: `docker build -t notattle .`
-3. After a small change, check only the crates that changed and the crates that use them. `cache` is used by `engine`, `engine` by `server`, and `blocks` by `plug`.
+3. After a small change, build both crates and run the tests:
 
    ```sh
    docker run --rm --shm-size 2g -v "$PWD":/work/notattle -v notattle-build:/root/.cache notattle \
