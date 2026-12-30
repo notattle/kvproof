@@ -83,11 +83,9 @@ if [ "$PART" = page ]; then
 step "The commands of docs/vllm.md"
 # A block of code on the page has a name after its language, such as: ```sh install
 block() { awk -v name="$1" '$1 ~ /^```/ { if (on) exit; on = ($2 == name); next } on { sub(/^   /, ""); print }' docs/vllm.md; }
-for name in environment cpu install text serve check result result-gpu; do [ -n "$(block "$name")" ] || stop "the page has no block $name"; done
+for name in environment cpu install text serve check result; do [ -n "$(block "$name")" ] || stop "the page has no block $name"; done
 running() { pgrep -f '/notattle_vllm/plug [0-9]' >/dev/null; }
-RESULT=result
-if nvidia-smi -L >/dev/null 2>&1; then RESULT=result-gpu; fi
-{ block environment; [ $RESULT = result-gpu ] || block cpu; block install; block text; } >"$LOG.setup"
+{ block environment; nvidia-smi -L >/dev/null 2>&1 || block cpu; block install; block text; } >"$LOG.setup"
 set +u; . "$LOG.setup" || stop "the setup"; set -u
 block check >check.py
 block serve >"$LOG.serve"
@@ -100,7 +98,7 @@ for _ in $(seq 600); do
 done
 grep -o 'NoTattle .* is on.*' "$LOG" || { tail -60 "$LOG"; stop "the server did not start with NoTattle"; }
 python check.py | tee "$LOG.result" || { tail -60 "$LOG"; stop "check.py"; }
-block "$RESULT" | diff - "$LOG.result" || stop "the page shows another result"
+block result | diff - "$LOG.result" || stop "the page shows another result"
 running || stop "the block manager does not run"
 kill -INT -- -$server
 for _ in $(seq 60); do kill -0 $server 2>/dev/null || break; sleep 1; done

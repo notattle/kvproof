@@ -37,7 +37,7 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
    pip install dist/notattle_vllm-*.whl
    ```
 
-4. Write the system prompt that all users share into a file. This example is long, because vLLM only saves whole blocks of tokens (pieces of words). A block has 128 tokens on a CPU.
+4. Write the system prompt that all users share into a file. This example is long, because vLLM only saves whole blocks of tokens (pieces of words). A block usually has 128 tokens on a CPU and 64 on a GPU.
 
    ```sh text
    for i in $(seq 1 40); do echo "Rule $i: be polite and give a short answer."; done > system.txt
@@ -72,7 +72,7 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
        print(user, "reused", answer.usage.prompt_tokens_details.cached_tokens, "tokens")
    ```
 
-7. In a second terminal, run it in the same environment and folder: `python check.py`. On a CPU it prints this:
+7. In a second terminal, run it in the same environment and folder: `python check.py`. It prints this:
 
    ```text result
    user-1 reused 0 tokens
@@ -80,13 +80,7 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
    user-2 reused 512 tokens
    ```
 
-   The second request of `user-1` reuses almost everything. `user-2` sends the same text, and reuses only the system prompt. On a GPU a block has 16 tokens, so it prints this:
-
-   ```text result-gpu
-   user-1 reused 0 tokens
-   user-1 reused 912 tokens
-   user-2 reused 544 tokens
-   ```
+   The second request of `user-1` reuses almost everything. `user-2` sends the same text, and reuses only the system prompt. The numbers are the same with blocks of 64 tokens. With another block size they can differ.
 
 ## What you have to do
 

@@ -16,7 +16,7 @@ os.environ.setdefault("VLLM_NO_USAGE_STATS", "1")
 
 # A quick run only shows that this file works. Its numbers mean nothing.
 QUICK = "NOTATTLE_QUICK" in os.environ
-ROUNDS = 1 if QUICK else 5
+ROUNDS = 1 if QUICK else int(os.environ.get("NOTATTLE_ROUNDS", 5))
 # How many requests run at once.
 SIZES = (1, 4) if QUICK else (1, 16, 64)
 ANSWER = 8 if QUICK else 128
@@ -38,30 +38,31 @@ def run(model: str, setting: str, out: str) -> None:
         model=model, max_model_len=2048, max_num_seqs=64, seed=0, enable_prefix_caching=True, disable_log_stats=False,
         async_scheduling=setting == "async", dtype="float32" if QUICK else "auto", **extra,
     )
-    params = SamplingParams(temperature=0, max_tokens=ANSWER, ignore_eos=True)
     rounds = []
-    # Round 0 warms up and does not count.
+    # Round 0 warms up with short answers, and does not count.
     for turn in range(ROUNDS + 1):
+        length = ANSWER if turn else 8
+        params = SamplingParams(temperature=0, max_tokens=length, ignore_eos=True)
         for count in SIZES:
             prompts = [TokensPrompt(prompt_token_ids=tokens, cache_salt=user) for user, tokens in requests(count, turn)]
             for cache in ("empty", "filled"):
                 start = time.perf_counter()
                 answers = llm.generate(prompts, params, use_tqdm=False)
                 seconds = time.perf_counter() - start
-                assert all(len(answer.outputs[0].token_ids) == ANSWER for answer in answers)
+                assert all(len(answer.outputs[0].token_ids) == length for answer in answers)
                 rounds.append({
-                    "turn": turn, "count": count, "cache": cache, "speed": count * ANSWER / seconds,
+                    "turn": turn, "count": count, "cache": cache, "speed": count * length / seconds,
                     "first": statistics.median(answer.metrics.first_token_latency for answer in answers) * 1000,
                     "reused": sum(answer.num_cached_tokens for answer in answers),
                 })
-    json.dump({"setting": setting, "rounds": [one for one in rounds if one["turn"]]}, open(out, "w"))
+    json.dump({"setting": setting, "each": ROUNDS, "rounds": [one for one in rounds if one["turn"]]}, open(out, "w"))
 
 
 def check(files: list[str]) -> None:
     runs = [json.load(open(file)) for file in files]
     settings = ("async", "sync", "notattle")
     count_of = {setting: sum(one["setting"] == setting for one in runs) for setting in settings}
-    print(f"Runs: {count_of}, with {ROUNDS} rounds each. The range is from the slowest to the fastest run.")
+    print(f"Runs: {count_of}, with {runs[0]['each']} rounds each. The range is from the slowest to the fastest run.")
     print("| Requests at once, cache | Value | vLLM as it comes | vLLM without async | NoTattle | NoTattle to vLLM without async | NoTattle to vLLM as it comes |")
     print("|---|---|---|---|---|---|---|")
     for count in SIZES:

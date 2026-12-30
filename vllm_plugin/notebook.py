@@ -1,4 +1,6 @@
-"""Packs the package and its GPU tests into one notebook for Kaggle or Google Colab: `notebook.py WHEEL OUT.ipynb`.
+"""Packs the package and its GPU tests into one notebook for Kaggle or Google Colab: `notebook.py WHEEL WHAT OUT.ipynb`.
+
+WHAT says which tests to run, as in gpu.sh.
 
 The notebook unpacks the files and runs gpu.sh. It has no key and no data of a person.
 """
@@ -34,7 +36,7 @@ base = next((p for p in map(pathlib.Path, ("/kaggle/working", "/content")) if p.
 work, out = pathlib.Path("/tmp/notattle"), base / "notattle"
 with tarfile.open(fileobj=io.BytesIO(base64.b64decode(FILES))) as tar:
     tar.extractall(work, filter="data")
-run = subprocess.Popen(["bash", str(work / "vllm_plugin/gpu.sh"), str(out)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+run = subprocess.Popen(["bash", str(work / "vllm_plugin/gpu.sh"), str(out), "{what}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
 for line in run.stdout:
     print(line, end="", flush=True)
 run.wait()
@@ -47,7 +49,7 @@ def git(*arguments: str) -> str:
     return subprocess.run(["git", "-C", ROOT, *arguments], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def main(wheel: str, out: str) -> None:
+def main(wheel: str, what: str, out: str) -> None:
     commit = git("rev-parse", "HEAD") + (" with changes" if git("status", "--porcelain") else "")
     files = {name: (ROOT / name).read_bytes() for name in FILES}
     files |= {f"dist/{Path(wheel).name}": Path(wheel).read_bytes(), "COMMIT": commit.encode()}
@@ -57,7 +59,7 @@ def main(wheel: str, out: str) -> None:
             entry = tarfile.TarInfo(name)
             entry.size, entry.mode = len(data), 0o644
             tar.addfile(entry, io.BytesIO(data))
-    code = [CODE.replace("{files}", base64.encodebytes(packed.getvalue()).decode().strip()), REPORT]
+    code = [CODE.replace("{files}", base64.encodebytes(packed.getvalue()).decode().strip()).replace("{what}", what), REPORT]
     cells = [{"cell_type": "markdown", "metadata": {}, "source": INTRO}] + [
         {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": source} for source in code
     ]

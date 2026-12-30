@@ -91,10 +91,10 @@ Build the image again before you run a part in it, because it has a copy of your
 
 ## Test on a GPU
 
-GitHub's free machines have no GPU, so a person has to start this test. One notebook has the package and all its GPU tests, and it runs on a free GPU of Kaggle or Google Colab. Commit first, because the report names the commit.
+GitHub's free machines have no GPU, so a person has to start this test. A notebook has the package and its GPU tests, and it runs on a free GPU of Kaggle or Google Colab. Commit first, because the report names the commit.
 
 1. Make the package, as in the first step of [NoTattle for vLLM](vllm.md#set-it-up).
-2. Make the notebook: `python3 vllm_plugin/notebook.py dist/notattle_vllm-*.whl notattle-gpu.ipynb`. Do not commit it.
+2. Make the notebook: `python3 vllm_plugin/notebook.py dist/notattle_vllm-*.whl tests notattle-gpu.ipynb`. Do not commit it. For the speed, make two more with `speed` and `speed-large` in the place of `tests`. A free session can be too short for all three together.
 3. Import the file on Kaggle, turn on the GPU and the internet, and run everything.
 4. Read `report.txt`. Its last line has to say `FAILED PARTS: 0`.
 
