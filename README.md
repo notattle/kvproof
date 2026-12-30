@@ -35,7 +35,7 @@ You need Docker on Linux or on a Mac, and an x86-64 processor (Intel or AMD). Ma
 
 ```sh
 docker build -t notattle .
-docker run --rm notattle
+docker run --rm --shm-size 2g notattle
 ```
 
 To chat with the model or start the server, see [the server](docs/server.md).

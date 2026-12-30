@@ -105,7 +105,7 @@ The package refuses to start with, or refuses a request that has: a KV connector
 
 The public text works for chats with a system prompt. It uses the model's own chat template (the rule that turns messages into one text). If you give vLLM another one with `--chat-template`, or if the request has tools, the tokens can differ early, and then less or nothing is shared.
 
-If `VLLM_PLUGINS` is set, add `notattle` to it.
+If `VLLM_PLUGINS` is set, add `notattle` to it. If you run vLLM in Docker, start the container with `--shm-size 2g`, because vLLM needs more shared memory than Docker gives by itself.
 
 ## How it works
 

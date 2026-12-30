@@ -73,7 +73,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
       - name: Run this part
-        run: docker run --rm notattle bash verify.sh "$PART"
+        run: docker run --rm --shm-size 2g notattle bash verify.sh "$PART"
         env:
           PART: ${{ matrix.part }}
 

@@ -163,7 +163,9 @@ def wrong_starts(folder: str) -> None:
             print(f"a start {name}: {'vLLM stops and ' if ends else ''}says \"{message}\"")
     except BaseException:
         for name, (_, log) in running.items():
-            print(name, log.read_text(errors="replace")[-3000:], sep="\n", file=sys.stderr)
+            # The cause is one line, and hundreds of lines about its consequences follow it.
+            errors = [line for line in log.read_text(errors="replace").splitlines() if "Error: " in line]
+            print(name, *dict.fromkeys(errors), sep="\n", file=sys.stderr)
         raise
     finally:
         for process, _ in running.values():

@@ -18,7 +18,7 @@ You need Git, Docker, 12 GB of memory for Docker, about 20 GB of free disk, and 
 3. Make sure that it works. This plants four bugs in the engine, one at a time, and makes sure that the proved build refuses each one:
 
    ```sh
-   docker run --rm notattle bash verify.sh bugs-engine
+   docker run --rm --shm-size 2g notattle bash verify.sh bugs-engine
    ```
 
    The last line has to be `verify: the part bugs-engine gave the expected result`.
@@ -35,7 +35,7 @@ If you use Claude Code, start it in this folder. It reads `AGENTS.md` and the sk
 Start a container that sees your files. The second volume keeps finished builds between containers.
 
 ```sh
-docker run --rm -it -v "$PWD":/work/notattle -v notattle-build:/root/.cache notattle bash
+docker run --rm --shm-size 2g -it -v "$PWD":/work/notattle -v notattle-build:/root/.cache notattle bash
 ```
 
 In the container, build and test only the crate that you change:
@@ -59,7 +59,7 @@ bazel test --test_output=all //blocks:blocks_test
 Do not run `verify.sh` in a container that sees your files, because it edits them while it plants bugs. Use the copy in the image:
 
 ```sh
-docker build -t notattle . && docker run --rm notattle
+docker build -t notattle . && docker run --rm --shm-size 2g notattle
 ```
 
 If every step gives the expected result, the exit status is 0. Otherwise it is not 0.
@@ -69,7 +69,7 @@ The titles of the steps in `verify.sh` say what it checks.
 To run one part, name it. The parts are `proofs`, `vllm`, `bugs-cache`, `bugs-engine`, `bugs-server` and `bugs-blocks`. The start of the script also names a few small ones that are not in the full run. For example:
 
 ```sh
-docker run --rm notattle bash verify.sh bugs-engine
+docker run --rm --shm-size 2g notattle bash verify.sh bugs-engine
 ```
 
 With a [Modal](https://modal.com) account, `modal run --env ENVIRONMENT modal_build.py` does the same on a machine with 12 cores and 32 GB of memory.

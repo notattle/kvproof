@@ -1,7 +1,7 @@
 # Proves, tests and attacks NoTattle on your own machine, without Modal:
 #
 #     docker build -t notattle .
-#     docker run --rm notattle
+#     docker run --rm --shm-size 2g notattle
 #
 # It needs an x86-64 processor. modal_build.py has the same downloads with the same checksums.
 # The exit status is 0 only if every step of verify.sh gives the expected result.

@@ -110,6 +110,10 @@ echo "verify: the page works"
 exit
 fi
 
+if part vllm && [ "$(df --output=size -m /dev/shm | tail -1)" -lt 1000 ]; then
+  stop "vLLM needs more shared memory than Docker gives by itself: docker run --shm-size 2g"
+fi
+
 step "1. The compiler is the pinned one"
 echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  /opt/rattle/rattle/build/rattle" |
   sha256sum -c -

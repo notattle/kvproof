@@ -8,7 +8,7 @@ Everything runs in the container of the `Dockerfile`. The development guide has 
 
 - Build one crate and check its proofs: `bazel build //blocks`
 - Run its tests: `bazel test --test_output=all //blocks:blocks_test`
-- Verify everything: `docker build -t notattle . && docker run --rm notattle`
+- Verify everything: `docker build -t notattle . && docker run --rm --shm-size 2g notattle`
 
 Never run another part of `verify.sh` on the working folder than `docs`. It edits files in place while it plants bugs.
 
