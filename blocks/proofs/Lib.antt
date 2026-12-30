@@ -6,7 +6,7 @@ pub mod Lemmas
 from Prim.Native.Nat use suc, zero
 from Rattle.blocks.crate.needs use
     choose-each-preserved-goal, choose-returns-in-None-clause-none-goal, fill-each-preserved-goal,
-    impl-Manager-end-returns-clause-useful-goal,
+    impl-Manager-end-returns-clause-gives_up-goal, impl-Manager-end-returns-clause-useful-goal,
     fill-returns-clause-filled-goal, find-returns-clause-useful-goal, forget-each-preserved-goal,
     forget-returns-clause-forgotten-goal, hand_out-give-preserved-goal, impl-Manager-begin-invariant_of-self-goal,
     impl-Manager-clear-invariant_of-self-goal, impl-Manager-clear-returns-clause-kept-goal,
@@ -20,20 +20,21 @@ from Rattle.blocks.crate.needs use
     impl-Manager-stop-invariant_of-self-goal, impl-Manager-text-invariant_of-self-goal,
     impl-Manager-used-jobs-init-goal, impl-Manager-used-jobs-preserved-goal,
     impl-Manager-used-requests-preserved-goal, impl-Manager-used-returns-clause-exact-goal, mark-each-preserved-goal,
-    mark-returns-clause-marked-goal
+    impl-Manager-wait-returns-clause-no_influence-goal, impl-Manager-wait-returns-clause-useful-goal,
+    impl-Manager-wait-returns-then-will_fill-clause-right-goal, mark-returns-clause-marked-goal
 from Rattle.blocks.crate.proofs.Lemmas use
     all_kept, all_marked, asked_ok, at_or, begin_ok, broken_ok, chosen_next, done_ok, ended_ok, ends_grow, fill_next,
     forget_next, forget_ok, handed_next, handed_ok, idle_is_unmarked, job_ok, jobs_next, less_or, made_is, mark_next,
     next_end, now_filled, one_writer_holds, or_assoc, or_false, place_inside, places_apart, pushed_at, requests_next,
     same_at, same_user_holds, set_at, start_ok, stop_ok, text_ok
 from Rattle.blocks.specs use
-    Ok, RequestOk, Right, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
+    Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
     with_done, with_tokens
 from Rattle.blocks.types use Block, Job, Request
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use AreClones, Equal
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, has_some, same_or_not
 from RattleGenerated.Prelude use
     Bool, List, None, Some, [], drop, false, inl, inr, length, refl, take, true, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌,
     ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
@@ -228,6 +229,32 @@ pub find-returns-clause-useful {𝓁} : find-returns-clause-useful-goal {𝓁}
 find-returns-clause-useful known b block at full may same nothing =
     let bound = at_bound known.args.blocks.now b at in
     known.scan.invariant b block (let a = known.scan-test.is in let is = known.len.ensures.value in omega) at full may same
+
+pub impl-Manager-wait-returns-then-will_fill-clause-right {𝓁} : impl-Manager-wait-returns-then-will_fill-clause-right-goal {𝓁}
+impl-Manager-wait-returns-then-will_fill-clause-right known _ =
+    let manager = known.args.self.now in
+    let place = known.args.place in
+    let request = known.element-value.value in
+    let here : get_elem? manager.requests known.scan.at ≡ Some request =
+      grind_qf only (known.element-value.is, known.deref.ensures.value) in
+    let fills : WillFill manager.size known.args.user.now known.args.tokens.now place request =
+      known.will_fill.ensures.exact.0 known.if-will_fill.is in
+    let held = has_some request.blocks place fills.2 in
+    let it = (known.ranges.self-invariant.ok.requests_ok known.scan.at request here).3 place held.0 held.1 in
+    (known.scan.at, held.0, request, it.0, here, fills, held.1, it.1, it.3 fills.3)
+
+pub impl-Manager-wait-returns-clause-useful {𝓁} : impl-Manager-wait-returns-clause-useful-goal {𝓁}
+impl-Manager-wait-returns-clause-useful known _ (i, request, at, fills) =
+    let bound = at_bound known.args.self.now.requests i at in
+    known.scan.invariant i request (let a = known.scan-test.is in let is = known.len.ensures.value in omega) at fills
+
+pub impl-Manager-wait-returns-clause-no_influence {𝓁} : impl-Manager-wait-returns-clause-no_influence-goal {𝓁}
+impl-Manager-wait-returns-clause-no_influence known others same =
+    (λ yes_. absurd grind_qf,
+      λ _ (i, request, at, fills).
+        let (j, there) = same.1 i request at fills.0 in
+        let bound = at_bound known.args.self.now.requests j there in
+        known.scan.invariant j request (let a = known.scan-test.is in let is = known.len.ensures.value in omega) there fills)
 
 pub impl-Manager-request-returns-clause-none {𝓁} : impl-Manager-request-returns-clause-none-goal {𝓁}
 impl-Manager-request-returns-clause-none known _ i request at =
@@ -682,6 +709,47 @@ impl-Manager-end-returns-clause-kept known =
         subst (KeptRequests old.requests) (sym (new ∙ is))
           (all_kept old.requests i request (as_broken request) here (refl, refl, refl, refl))
     ]
+
+-- Failed work never takes the way that fills blocks, so its request becomes broken.
+pub impl-Manager-end-returns-clause-gives_up {𝓁} : impl-Manager-end-returns-clause-gives_up-goal {𝓁}
+impl-Manager-end-returns-clause-gives_up known _ failed =
+    let old = known.args.self.old in
+    let job = known.remove-job.result in
+    let at = known.in-Some.field-0 in
+    let i = known.in-Some-request.field-0 in
+    let request = known.element-value.value in
+    let here : get_elem? old.requests i ≡ Some request =
+      grind_qf only (known.element-value.is, known.deref-request.ensures.value) in
+    let theirs = known.request-of.ensures.found i known.in-Some-request.is in
+    let ticket : request.ticket ≡ job.request =
+      ap (λ (it : Request). it.ticket) (same_at old.requests i here theirs.1) ∙ theirs.2 in
+    let found = known.job-at.ensures.found at known.in-Some.is in
+    let gone : get_elem? old.jobs at ≡ Some job = known.remove-job.ensures.value in
+    (at, job, gone, ap (λ (it : Job). it.ticket) (same_at old.jobs at gone found.1) ∙ found.2,
+      λ _ j mine at2 of.
+        elim known.if-whole.branch [
+          | inl way ↦ absurd (elim known.after-if-well.branch [
+              | inl all ↦ let a = all.if-well.is in grind_qf only (a, failed)
+              | inr not_ ↦ let a = way.if-whole.is in let c = not_.whole-is in grind_qf only (a, c)
+            ])
+          | inr way ↦
+            let is : known.if-whole.self-requests ≡ set old.requests i (as_broken request) =
+              grind_qf only (way.self-requests-is, way.deref_mut-else-whole.ensures.before,
+                way.deref_mut-else-whole.ensures.after, way.end-value, way.element-value-2.is, here) in
+            let there : get_elem? (set old.requests i (as_broken request)) j ≡ Some mine =
+              ap (λ all. get_elem? all j) (sym is) ∙ ap (λ it. get_elem? it.requests j) (sym known.end-self) ∙ at2 in
+            elim (same_or_not i j) [
+              | inl same ↦
+                let which : as_broken request ≡ mine =
+                  same_at (set old.requests i (as_broken request)) i (set_at old.requests i (as_broken request) here)
+                    (ap (get_elem? (set old.requests i (as_broken request))) same ∙ there) in
+                sym (ap (λ (it : Request). it.broken) which)
+              | inr apart ↦
+                let before : get_elem? old.requests j ≡ Some mine =
+                  sym (at_set_other old.requests i j (as_broken request) (λ is2. apart (sym is2))) ∙ there in
+                absurd (apart (known.ranges.self-invariant.ok.one_ticket i j request mine here before (ticket ∙ sym of)))
+            ]
+        ])
 
 pub impl-Manager-end-returns-clause-only_right {𝓁} : impl-Manager-end-returns-clause-only_right-goal {𝓁}
 impl-Manager-end-returns-clause-only_right known b block there full =

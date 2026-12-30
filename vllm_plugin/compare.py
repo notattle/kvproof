@@ -44,6 +44,16 @@ def check(own, ours):
         rows.append([statistics.median(steps), steps[int(len(steps) * 0.99)], statistics.fmean(steps)] + [
             2048 / statistics.median(one["seconds"] for one in rounds if one["cache"] == part) for part in ("empty", "filled")
         ])
+    for part in ("empty", "filled"):
+        for name, rounds in (("vLLM's own", own), ("NoTattle", ours)):
+            chosen = [one for one in rounds if one["cache"] == part]
+            # The first request of each user comes first, and the others can wait for it.
+            first = [t * 1000 for one in chosen for t in one["first"][:4]]
+            rest = [t * 1000 for one in chosen for t in one["first"][4:]]
+            print(f"{part} cache, {name}: {statistics.median(sum(one['reused']) for one in chosen):.0f} tokens reused, "
+                  f"first token after {statistics.median(first):.0f} ms (first request of a user), "
+                  f"{statistics.median(rest):.0f} ms (the others, slowest {max(rest):.0f} ms), "
+                  f"seconds {[round(one['seconds'], 2) for one in chosen]}")
     names = ("scheduler time per step, median (ms)", "scheduler time, slowest 1% from (ms)", "scheduler time per step, mean (ms)",
              "tokens per second, empty cache", "tokens per second, filled cache")
     print(f"| {'':36} | vLLM's own | NoTattle | difference |")
@@ -97,6 +107,7 @@ def run(which, out):
                 "seconds": time.perf_counter() - start,
                 "tokens": [list(answer.outputs[0].token_ids) for answer in answers],
                 "reused": [answer.num_cached_tokens for answer in answers],
+                "first": [answer.metrics.first_token_latency for answer in answers],
                 "steps": list(steps),
             })
     print(which, "scheduler:", type(scheduler).__name__, "manager:", type(scheduler.kv_cache_manager).__name__)

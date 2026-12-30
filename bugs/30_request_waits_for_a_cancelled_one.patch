@@ -1,0 +1,29 @@
+--- a/blocks/proofs/Invariants.antt
++++ b/blocks/proofs/Invariants.antt
+@@ -17,6 +17,8 @@ impl-Manager-wait = record {
+       (i : ℕ) (request : _) → i < now.at → get_elem? now.self.now.requests i ≡ Some request
+       → WillFill now.self.now.size now.user.now now.tokens.now now.place request → ⊥;
+   scan-measure = λ now. length now.self.requests - now.at;
++  late = λ _. ⊤;
++  late-measure = λ now. length now.self.jobs - now.other;
+ }
+ 
+ -- The first `at` blocks of the list are marked.
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -401,6 +401,15 @@ impl Manager {
+             }
+             at += 1;
+         }
++        // Work of a request that was cancelled can still run.
++        let mut other = 0;
++        'late: while other < self.jobs.len() {
++            let job = &self.jobs[other];
++            if job.user.as_slice() == user && job.from < job.to && place < job.blocks.len() {
++                return true;
++            }
++            other += 1;
++        }
+         false
+     }
+ 

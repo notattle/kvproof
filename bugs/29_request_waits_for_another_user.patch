@@ -1,0 +1,12 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -300,8 +300,7 @@ fn find(blocks: &[Block], user: &[u8], tokens: &[u32]) -> Option<usize>
+ fn will_fill(request: &Request, size: usize, user: &[u8], tokens: &[u32], place: usize) -> bool
+     ensures exact { result ≡ true ↔ specs.WillFill size user.now tokens.now place request.now }
+ {
+-    let shared = place < request.public || request.user.as_slice() == user;
+-    if size == 0 || !shared || request.broken || place >= request.blocks.len() || place >= tokens.len() / size {
++    if size == 0 || request.broken || place >= request.blocks.len() || place >= tokens.len() / size {
+         return false;
+     }
+     let end = (place + 1) * size;

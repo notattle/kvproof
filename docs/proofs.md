@@ -24,6 +24,7 @@ Each row is a way in which data can reach the wrong user, and what the code does
 | A user makes a context public | No request can do that. Only the operator can, when the server starts. | No public saves |
 | Memory goes to a new request while an old one still uses it | The block manager gives a block away only if no request and no running work holds it. A cancel does not free a block that work still writes. | No early reuse |
 | A late message about old work changes new work | Each request and each piece of work gets a number that is never used again. A message with an old number changes nothing. | Late messages |
+| A request reuses a block that is not filled yet, or waits because of another user | A request with the same beginning as a running one waits for it. It only waits for a request of its own user or for public text, and no longer than that request runs and is not broken. | Right wait |
 | The reuse count tells a user what others wrote | How much is reused depends only on the prompt and on entries that this user may read. | No influence |
 
 ## What is proved
@@ -92,11 +93,16 @@ These rules hold after every sequence of messages, of any length, because each m
 | One writer | While work writes a block, nobody can find that block, and only the request of that work holds it. | invariant `one_writer` |
 | Same user | All requests and all work that hold a private block belong to one user. | invariant `same_user` |
 | Failure is not success | If work failed, or its request was cancelled, no block changes. A block that became filled was completed by work that went well. | `failure` and `only_right` on `end` |
+| Right wait | The manager says "wait" only if a running request that isn't broken holds an unfilled block at this place, with exactly the same tokens from the start of the text, and belongs to the same user or has a public block there. If there is such a request, it says "wait". | `right` and `useful` on `wait` |
+| No influence on the wait | For the same place in the text, the private requests of other users can't change whether a request waits. | `no_influence` on `wait` |
+| No wait for lost work | A request that stopped is gone from the list, and one whose work failed is broken. So from the next question on, nobody waits for it. | `honest` on `stop`, `gives_up` on `end`, `right` on `wait` |
 | Late messages | A message with an old, unknown or repeated number changes nothing. No number is used twice. | `late` on `grow`, `text`, `begin`, `end` and `stop`, `new_ticket`, `steady` |
 | Usefulness | "Full" is only said if fewer blocks are idle than the engine asked for. If a matching filled block is there, it is found. Work that goes well, in order, makes its blocks findable. | `full` on `grow`, `longest` on `start` and `look`, `useful` on `find` and `end` |
 | Safe reading | No bytes can make the reader of the messages panic or run forever. | `#![total]` in [`blocks/src/lib.rt`](../blocks/src/lib.rt) |
 
 The build proves for the whole crate that it ends and never panics. How the reader turns bytes into calls of these functions has no contract, and is only tested.
+
+Two requests cannot wait for each other. A request that waits did not start yet, so it holds no blocks and is not in the manager's list, and `wait` only names requests in that list. That vLLM asks again at each step, and that a request which was told to wait really starts later, is only tested.
 
 ### Facts about Ana and Ben
 
@@ -110,7 +116,7 @@ The two demo programs prove four more facts from these contracts alone.
 ## What is only tested
 
 - The block manager inside vLLM. The adapter is Python and has no proof. [The block manager inside vLLM](vllm.md) has the results.
-- How the reader of the messages turns bytes into calls, and the program `plug`. In the tests, 100,000 random sequences with about 5 million messages go through the reader. They have cancels, failures and late messages. After each message, the answer has to be the one that a second, slow version of the rules gives. That version is in [`blocks/src/slow.rt`](../blocks/src/slow.rt), and shares no code with the manager. The tests also give 100,000 packages of random bytes to the reader.
+- How the reader of the messages turns bytes into calls, and the program `plug`. In the tests, 100,000 random sequences with about 5 million messages go through the reader. They have cancels, failures, late messages and requests that have to wait. After each message, the answer has to be the one that a second, slow version of the rules gives. That version is in [`blocks/src/slow.rt`](../blocks/src/slow.rt), and shares no code with the manager. The tests also give 100,000 packages of random bytes to the reader.
 - The chat model's math. We compared it with the Python library transformers 5.27.1 on one machine, and the answers of that library are in `reference/`. In 10 prompts with 64 steps each, the likeliest token was the same in all 640 steps, and the largest difference between two scores was 0.00009.
 - The chat model's tokenizer. For 400 texts, our tokens are the same as the reference's. Its table of letters is from Unicode 13, so newer letters can get other tokens.
 - The loop in [`serve/src/net.rt`](../serve/src/net.rt) that accepts a connection, reads a request and writes the response. It is as small as we could make it, and it has no proof. A real run with `curl` in [`serve/demo.sh`](../serve/demo.sh) tests it.
@@ -161,6 +167,7 @@ Bazel's strictest isolation does not work inside a Modal container, so `.bazelrc
 - Who may call `save_public` and `delete_public` on a bare engine or cache. The server never lets a request do it, but other programs have to take care of that themselves. A secret that the operator makes public is public.
 - Other ways to read memory, such as a debugger, a crash dump, swap space or a flaw in the processor.
 - Running out of memory or stack. The program then stops.
+- Which block of a text a request waits for. That is the first one that it cannot find, and blocks that were forgotten to make room for others can change it.
 - Old blocks that make room in the block manager. When many requests of one user need memory, idle blocks of other users are forgotten. So a user who measures time can learn that others are busy, and can make their next answers slower. No data moves between them.
 - Blocks are not scrubbed by the block manager, because it never touches the memory. A request can only be told to reuse a block that was filled for it, but the old bytes of a block stay there until the engine writes over them.
 - Transfers between machines. The manager has messages for them, and the tests with vLLM have none.
