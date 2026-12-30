@@ -142,11 +142,13 @@ GitHub also runs the commands of this page on a clean machine.
 
 [`memory.py`](../vllm_plugin/memory.py) looks at the memory of vLLM's cache itself while vLLM runs. The cache has only 79 blocks for requests in this test, so vLLM has to reuse blocks and to stop and restart some requests. This is the result on a CPU, and [a GPU](#tests-on-a-gpu) gave the same picture.
 
-- 32 requests ran at once, some with a cancel. In 193 steps, vLLM changed 3,927 blocks. Each of them was a block that the manager gave to a request for the new tokens of that step.
-- Nothing changed after the end of a step.
+- 32 requests ran at once, some with a cancel. In 201 steps, vLLM changed 3,865 blocks, and in 198 of those steps a request had two steps at once. Each block was one that the manager gave to a request for the new tokens of a running step.
+- Nothing changed after the end of a step, and no block went to a new use while a running step still used it.
 - Before each step of a single request, the test filled every block that the request did not have with NaN ("not a number"). All 11 answers stayed the same, so the model did not read those blocks.
 
-The test also makes a wrong write and a wrong read itself, and notices both.
+The test also makes three mistakes itself, and notices all of them: a wrong write, a wrong read, and an adapter that reports running steps as ended when their request stops. With `--no-async-scheduling`, the test passes too.
+
+vLLM turns async scheduling off on a CPU. [`overlap.py`](../vllm_plugin/overlap.py) turns it on again for these tests, so they do not need a GPU to have two steps at once.
 
 On a GPU, the end of a step is a harder question, because the GPU works on its own queue. In the source of vLLM 0.36.0, a step ends when an event on the GPU says that the new tokens arrived in normal memory. That event comes after all writes of the step to the cache, as long as speculative decoding is off, which the package refuses. With two steps at once, the next step can already write at that moment, but only to blocks that the manager keeps reserved for it.
 
@@ -155,15 +157,15 @@ On a GPU, the end of a step is a harder question, because the GPU works on its o
 We ran the commands of this page and the tests of the sections around this one on one NVIDIA Tesla T4 with 16 GB, with driver 580.178.04 and vLLM 0.36.0 from PyPI, on 2026-12-30. The model was SmolLM2-135M-Instruct with 32-bit numbers. All of them passed.
 
 - The commands of this page gave the result that the page shows.
-- Real memory: 193 steps changed 3,939 blocks, and all of them were blocks for the new tokens of that step. Nothing changed after the end of a step. The test read the memory through a second queue of the GPU, which does not wait for the first one, and it noticed a late write that we made on purpose. With all blocks of others hidden, 11 of 11 answers stayed the same.
-- Web server: the same results as on a CPU, also for 1,000 new IDs. A start without `--no-async-scheduling` stops with an error that names the argument. A CPU cannot show that, because vLLM turns async scheduling off there.
+- Real memory: 201 steps changed 3,914 blocks, and all of them were blocks for the new tokens of a running step. In 198 steps, a request had two steps at once. Nothing changed after the end of a step. The test read the memory through a second queue of the GPU, which does not wait for the first one, and it noticed a late write that we made on purpose. With all blocks of others hidden, 11 of 11 answers stayed the same. The same test also passed with `--no-async-scheduling`.
+- Web server: the same results as on a CPU, also for 1,000 new IDs.
 - Same answers: all 100 whole answers had the same tokens as with vLLM's own manager, also with cancels. On a GPU, vLLM can give another answer to the same request when other requests run beside it. In this test it did not: 28 requests with a filled and with an empty cache gave the same tokens.
 
 These are tests of one model on one kind of GPU, and no proof. The GPU and vLLM stay trusted. [How to run them](development.md#test-on-a-gpu) is in the development guide.
 
 ## Compared with vLLM's own manager
 
-We ran vLLM 0.36.0 on a CPU with SmolLM2-135M-Instruct, once with vLLM's own block manager and once with ours.
+We ran vLLM 0.36.0 on a CPU with SmolLM2-135M-Instruct, once with vLLM's own block manager and once with ours. Both had two steps at once. The cancels gave the same results with `--no-async-scheduling`.
 
 - 32 requests of four users ran at once, at temperature 0. In 10 rounds, all answers had the same tokens with both managers.
 - First, only Ana's 8 requests ran. Then all 32 ran, and we cancelled 8 of them, each while the model was computing. The other 24 answers had the same tokens with both managers. Ben sends the same beginning as Ana. Ana's requests reused 96 or 128 tokens each. Ben's first request reused 0, and his later ones waited for it and reused its blocks.
@@ -173,77 +175,76 @@ We ran vLLM 0.36.0 on a CPU with SmolLM2-135M-Instruct, once with vLLM's own blo
 
 ## Speed on a GPU
 
-NoTattle needs `--no-async-scheduling`. With async scheduling, vLLM plans the next step while the GPU still computes the last one, and that is how vLLM starts by default. So there are two costs: turning that off, and our manager.
+We compared vLLM as it comes with NoTattle, using [`speed.py`](../vllm_plugin/speed.py) on one Tesla T4, on a machine with 4 processor cores. Both had async scheduling on, which is how vLLM starts by default. Each request has 500 tokens and gets an answer of 128 tokens, and requests of the same user share 400 tokens. Each number is the median of three runs, with five rounds each for the small model and two for the larger one. Both models use 16-bit numbers.
 
-We measured both with [`speed.py`](../vllm_plugin/speed.py) on one Tesla T4, on a machine with 4 processor cores. Each request has 500 tokens and gets an answer of 128 tokens, and requests of the same user share 400 tokens. Each number is the median of three runs, with five rounds each for the small model and two for the larger one. Both models use 16-bit numbers. The tables show tokens per second.
+This is the number of tokens per second:
 
-SmolLM2-1.7B-Instruct:
-
-| Requests at once, cache | vLLM as it comes | vLLM without async scheduling | NoTattle | NoTattle to vLLM as it comes |
+| Requests at once, cache | Model | vLLM as it comes | NoTattle | Difference |
 |---|---|---|---|---|
-| 1, empty | 51 | 49 | 48 | -5.2% |
-| 1, filled | 53 | 50 | 50 | -5.0% |
-| 16, empty | 226 | 221 | 222 | -2.0% |
-| 16, filled | 250 | 244 | 245 | -2.2% |
-| 64, empty | 299 | 296 | 298 | -0.6% |
-| 64, filled | 326 | 322 | 322 | -1.1% |
+| 1, empty | 1.7B | 47 | 47 | +0.5% |
+| 1, filled | 1.7B | 48 | 47 | -0.5% |
+| 16, empty | 1.7B | 216 | 215 | -0.4% |
+| 16, filled | 1.7B | 242 | 242 | +0.0% |
+| 64, empty | 1.7B | 292 | 291 | -0.3% |
+| 64, filled | 1.7B | 317 | 317 | -0.1% |
+| 1, empty | 135M | 336 | 335 | -0.1% |
+| 1, filled | 135M | 345 | 344 | -0.2% |
+| 16, empty | 135M | 1,568 | 1,553 | -1.0% |
+| 16, filled | 135M | 1,796 | 1,785 | -0.6% |
+| 64, empty | 135M | 2,210 | 2,204 | -0.3% |
+| 64, filled | 135M | 2,431 | 2,414 | -0.7% |
 
-SmolLM2-135M-Instruct, a very small model:
+The models are SmolLM2-1.7B-Instruct and SmolLM2-135M-Instruct. The second one is very small, so the GPU needs little time for each step, and the work of a block manager counts more.
 
-| Requests at once, cache | vLLM as it comes | vLLM without async scheduling | NoTattle | NoTattle to vLLM as it comes |
-|---|---|---|---|---|
-| 1, empty | 339 | 239 | 230 | -32.3% |
-| 1, filled | 350 | 247 | 235 | -32.8% |
-| 16, empty | 1,607 | 1,410 | 1,356 | -15.6% |
-| 16, filled | 1,840 | 1,576 | 1,540 | -16.3% |
-| 64, empty | 2,265 | 2,087 | 2,010 | -11.3% |
-| 64, filled | 2,504 | 2,289 | 2,207 | -11.9% |
-
-Most of the cost comes from turning async scheduling off. The larger model loses less, probably because the GPU needs longer for each step, and the work between two steps stays about the same. Our manager takes 2% to 5% more with the small model, and at most 0.2% with the larger one.
+Keep async scheduling on. In an earlier test on the same kind of GPU, NoTattle with `--no-async-scheduling` was 1% to 5% slower than vLLM as it comes with the larger model, and 11% to 33% slower with the small one. Most of that came from the argument, and not from our manager.
 
 This is the median time to the first token:
 
-| Requests at once, cache | Model | vLLM as it comes | vLLM without async scheduling | NoTattle |
+| Requests at once, cache | Model | vLLM as it comes | NoTattle | Difference |
 |---|---|---|---|---|
-| 1, empty | 1.7B | 114 ms | 115 ms | 116 ms |
-| 16, empty | 1.7B | 1,203 ms | 1,217 ms | 966 ms |
-| 16, filled | 1.7B | 294 ms | 298 ms | 296 ms |
-| 64, empty | 1.7B | 2,529 ms | 2,548 ms | 2,969 ms |
-| 64, filled | 1.7B | 1,011 ms | 1,028 ms | 1,042 ms |
-| 1, empty | 135M | 33 ms | 31 ms | 33 ms |
-| 16, empty | 135M | 241 ms | 242 ms | 200 ms |
-| 16, filled | 135M | 80 ms | 80 ms | 90 ms |
-| 64, empty | 135M | 497 ms | 499 ms | 649 ms |
-| 64, filled | 135M | 264 ms | 265 ms | 295 ms |
+| 1, empty | 1.7B | 120 ms | 120 ms | +0.1% |
+| 1, filled | 1.7B | 42 ms | 42 ms | +0.3% |
+| 16, empty | 1.7B | 1,324 ms | 1,095 ms | -17.3% |
+| 16, filled | 1.7B | 317 ms | 308 ms | -2.8% |
+| 64, empty | 1.7B | 2,602 ms | 2,790 ms | +7.2% |
+| 64, filled | 1.7B | 1,142 ms | 1,152 ms | +0.9% |
+| 1, empty | 135M | 30 ms | 30 ms | +0.3% |
+| 1, filled | 135M | 20 ms | 21 ms | +4.2% |
+| 16, empty | 135M | 243 ms | 202 ms | -16.9% |
+| 16, filled | 135M | 80 ms | 84 ms | +6.0% |
+| 64, empty | 135M | 503 ms | 529 ms | +5.2% |
+| 64, filled | 135M | 267 ms | 289 ms | +8.1% |
 
-With 64 requests and an empty cache, the first token comes 17% and 31% later. We did not measure why. A likely reason is that [requests with the same beginning wait](#requests-that-wait) for the first one, and that the adapter asks the manager about each one. With 16 requests it comes earlier. All three settings reused the same number of tokens.
+With 64 requests and an empty cache, the first token still comes 5% to 7% later, because [requests with the same beginning wait](#requests-that-wait) for the first one. With 16 requests it comes earlier for the same reason: the first step has less to read. Both reused the same number of tokens in every row.
 
 ## Speed on a CPU
 
-We ran the speed comparison three times on GitHub's machines, with five rounds each. This is the difference to vLLM's own manager:
+We ran the speed comparison twice on GitHub's machines, with five rounds each. This is the difference to vLLM's own manager:
 
-| | Smallest | Largest |
+| | First run | Second run |
 |---|---|---|
-| Scheduler time for each step, median | +0.11 ms | +0.16 ms |
-| Scheduler time for each step, mean | +0.12 ms | +0.20 ms |
-| Scheduler time, slowest 1% from | +1.2 ms | +2.4 ms |
-| Tokens per second, empty cache | -1.2% | +2.0% |
-| Tokens per second, filled cache | -0.7% | +2.3% |
+| Scheduler time for each step, median | +0.10 ms | +0.03 ms |
+| Scheduler time for each step, mean | +0.13 ms | +0.09 ms |
+| Scheduler time, slowest 1% from | +1.8 ms | +2.5 ms |
+| Tokens per second, empty cache | -1.1% | -0.1% |
+| Tokens per second, filled cache | -0.0% | -0.9% |
 
 So the speeds are about the same. Our target was at most 1 ms more for each step. The median step meets it, and the slowest 1% do not. Those are the steps in which many requests start at once, because the adapter asks the manager about each one over a pipe. The scheduler time is all the time that vLLM's scheduler takes for a step, with every question to a block manager.
 
 ## Requests that wait
 
-When the 32 requests arrive together and the cache is empty, vLLM's own manager lets a request share a block that another request is still filling. Our manager lets nobody find a block before it is filled. Instead, it tells a request to wait if a running request of the same user, or one with a public block there, will fill the next block of its text. vLLM then asks again at the next step. Both managers reuse 2,688 prompt tokens in this round, and 3,328 in the next one. Before we added the wait, ours reused 0 in the first round, and vLLM was 7% to 37% slower with it.
+When the 32 requests arrive together and the cache is empty, vLLM's own manager lets a request share a block that another request is still filling. Our manager lets nobody find a block before it is filled. Instead, it tells a request to wait if a running request of the same user, or one with a public block there, will fill the next block of its text. vLLM then asks again at the next step. When the wait ends, all these requests start together. In one large step, each of them would get its first token only at the end of that step. So after a step in which a request had to wait, the adapter gives the next step at most half of the usual tokens. On [the GPU](#speed-on-a-gpu), with 64 requests and an empty cache, the first token came 17% and 31% later in an earlier test without this rule and without async scheduling. It now comes 7% and 5% later. We calculated the cause from the number of tokens in each step, and we did not measure the effect of this rule alone.
 
-This is the median time to the first token with an empty cache, in the three runs:
+Both managers reuse 2,688 prompt tokens in this round, and 3,328 in the next one. Before we added the wait, ours reused 0 in the first round, and vLLM was 7% to 37% slower with it.
+
+This is the median time to the first token with an empty cache, in the two runs on a CPU:
 
 | | vLLM's own manager | NoTattle |
 |---|---|---|
-| The first request of each user | 968, 587 and 1,278 ms | 358, 214 and 456 ms |
-| The requests that wait for it | 966, 585 and 1,276 ms | 985, 585 and 1,261 ms |
+| The first request of each user | 1,315 and 1,853 ms | 486 and 655 ms |
+| The requests that wait for it | 1,313 and 1,848 ms | 1,368 and 1,863 ms |
 
-The first requests are faster, because their step has less to read. In one of the three runs, the requests that wait were 19 ms slower.
+The first requests are faster, because their step has less to read. The requests that wait were 55 and 15 ms slower. The first run was before the change to the step after a wait.
 
 ## The users in this test
 
