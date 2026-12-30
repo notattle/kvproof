@@ -43,11 +43,11 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
    for i in $(seq 1 40); do echo "Rule $i: be polite and give a short answer."; done > system.txt
    ```
 
-5. Start vLLM with two more arguments than usual, the ones on the second line. Those on the third line are only for this trial: they show how much a request reused, and they make an older CPU faster.
+5. Start vLLM with one more argument than usual, the one on the second line. Those on the third line are only for this trial: they show how much a request reused, and they make an older CPU faster.
 
    ```sh serve
    NOTATTLE_PUBLIC=system.txt vllm serve HuggingFaceTB/SmolLM2-135M-Instruct \
-     --scheduler-cls notattle_vllm.NoTattleScheduler --no-async-scheduling \
+     --scheduler-cls notattle_vllm.NoTattleScheduler \
      --enable-prompt-tokens-details --dtype float32
    ```
 
@@ -101,7 +101,7 @@ Other users can still notice some things from the time that an answer takes. [Wh
 
 ## Limits
 
-The package refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, async scheduling, pipeline or data parallelism, cache events, images or other media, prompt embeddings, prompts that come in parts, models with anything but one kind of full attention, and models whose blocks vLLM has to wipe before their use, because the cache has more than one number format.
+The package refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, more than two steps at once (`--async-scheduling-depth`), pipeline or data parallelism, cache events, images or other media, prompt embeddings, prompts that come in parts, models with anything but one kind of full attention, and models whose blocks vLLM has to wipe before their use, because the cache has more than one number format.
 
 The public text works for chats with a system prompt. It uses the model's own chat template (the rule that turns messages into one text). If you give vLLM another one with `--chat-template`, or if the request has tools, the tokens can differ early, and then less or nothing is shared.
 
@@ -112,6 +112,18 @@ If `VLLM_PLUGINS` is set, add `notattle` to it. If you run vLLM in Docker, start
 `plug` runs beside vLLM, and vLLM starts it by itself. The adapter in [`vllm_plugin/src/`](../vllm_plugin/src/notattle_vllm) connects the two. It uses vLLM's own option for a different scheduler, so none of vLLM's files change.
 
 vLLM cannot use a block that our manager did not give it, for two reasons. vLLM's own block pool is never created, so there is no other place to get a block from. And before each step, the adapter compares the blocks that vLLM is about to use with the manager's answers, and stops with an error if they differ.
+
+## Two steps at once
+
+By default, vLLM plans the next step while the GPU still computes the last one. vLLM calls this async scheduling. So one request can have two steps at once, and vLLM plans the second one before it knows the tokens of the first one. `--no-async-scheduling` turns that off, and NoTattle works with both.
+
+The proved manager did not have to change for this. These rules of [the claims](proofs.md#the-block-manager) cover it for any number of steps:
+
+- A block stays reserved until every step that uses it ended, also if its request stopped or was cancelled before.
+- A block can be found only after the step that completes it ended well, the steps before it ended, and all its tokens are known.
+- A message about a step of a request that stopped changes nothing for a later request.
+
+The adapter has to do its part, and that is only tested: it reports each step when it really ended, in the right order, and it gives the manager the tokens of a step before it reports the end of the step. It also lets vLLM wait for one step before vLLM stops a running request to get its blocks, because the manager does not give them away earlier.
 
 ## Tests with the web server
 
@@ -136,7 +148,7 @@ GitHub also runs the commands of this page on a clean machine.
 
 The test also makes a wrong write and a wrong read itself, and notices both.
 
-On a GPU, the end of a step is a harder question, because the GPU works on its own queue. In the source of vLLM 0.36.0, a step ends when an event on the GPU says that the new tokens arrived in normal memory. That event comes after all writes of the step to the cache, as long as async scheduling and speculative decoding are off. The package refuses both.
+On a GPU, the end of a step is a harder question, because the GPU works on its own queue. In the source of vLLM 0.36.0, a step ends when an event on the GPU says that the new tokens arrived in normal memory. That event comes after all writes of the step to the cache, as long as speculative decoding is off, which the package refuses. With two steps at once, the next step can already write at that moment, but only to blocks that the manager keeps reserved for it.
 
 ## Tests on a GPU
 

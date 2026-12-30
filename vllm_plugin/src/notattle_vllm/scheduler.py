@@ -234,6 +234,7 @@ class NoTattleCache:
         self.empty_kv_cache_blocks = KVCacheBlocks(((),))
         # vLLM asks `defers_hit` about these blocks, and then lets the request wait for one step.
         self.unfilled = self._blocks([-1])
+        self.waits = False
         self.coordinator = _Coordinator(self)
         self.stats = PrefixCacheStats() if collect_stats else None
 
@@ -254,6 +255,7 @@ class NoTattleCache:
         most = self._most(request, max_cache_hit_length)
         count, wait = self.manager.look(self._user(request), list(request.all_token_ids), most) if most else (0, False)
         if wait:
+            self.waits = True
             return self.unfilled, (count + 1) * self.size, 0
         # Only the number counts here. `allocate_slots` asks for the real blocks and holds them.
         blocks = self._blocks([-1] * count) if count else self.empty_kv_cache_blocks
@@ -402,8 +404,22 @@ class NoTattleScheduler(AsyncScheduler):
             refuse_request(request)
         super().add_request(request)
 
+    def _plan(self, *args, **kwargs):
+        """vLLM's own plan for a step, which is smaller after a step in which requests had to wait.
+
+        They all start together, and in one large step each of them would get its first token only at the end of it.
+        """
+        cache, most = self.kv_cache_manager, self.max_num_scheduled_tokens
+        waited, cache.waits = cache.waits, False
+        if waited:
+            self.max_num_scheduled_tokens = min(most, max(most // 2, self.max_num_running_reqs))
+        try:
+            return super().schedule(*args, **kwargs)
+        finally:
+            self.max_num_scheduled_tokens = most
+
     def schedule(self, *args, **kwargs):
-        output = super().schedule(*args, **kwargs)
+        output = self._plan(*args, **kwargs)
         cache = self.kv_cache_manager
         for new in output.scheduled_new_reqs:
             cache.sent[new.req_id] = list(new.block_ids[0])

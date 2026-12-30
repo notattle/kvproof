@@ -129,10 +129,12 @@ class Reads:
     @torch.inference_mode()
     def show(self, blocks: set[int]) -> None:
         back, away = self._list(blocks - self.shown), self._list(self.shown - blocks)
+        hidden = self._list(set(range(BLOCKS)) - blocks)
         for view, saved in zip(self.memory.views, self.saved, strict=True):
             view[back] = saved[back]
             saved[away] = view[away]
-            view[away] = float("nan")
+            # Before each step again, because a step could have written to them.
+            view[hidden] = float("nan")
         self.shown = set(blocks)
 
     def before(self, own: dict[int, set[int]], new: dict[int, set[int]]) -> None:

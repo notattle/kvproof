@@ -9,14 +9,14 @@ The block manager inside vLLM leads, because people can use it with the engine t
 - An HTTP server with keys and streaming, with a real chat model
 - A proved block manager for many requests at once, with cancelled and late ones, which also works inside vLLM
 - Requests with the same beginning that arrive together wait for the first one, so an empty cache does not make vLLM slower
-- A package for vLLM: one install, two arguments for `vllm serve`, no extra server, and no setup for a new user. The operator names a shared system prompt once, and all users can reuse it
+- A package for vLLM: one install, one argument for `vllm serve`, no extra server, and no setup for a new user. The operator names a shared system prompt once, and all users can reuse it
 - Tests of that package on one NVIDIA GPU, with [the speed](vllm.md#speed-on-a-gpu) and a look at the real cache memory
+- Two steps of a request at once in vLLM ("async scheduling"), which is how vLLM starts by default
 
 ## Next
 
-1. Async scheduling: vLLM plans the next step while the GPU still computes the last one. The package has to turn that off, which costs up to a third of the speed with a very small model. With it, a request can have two steps at the same time, and the proofs have to cover that.
-2. A real transfer of saved context between two vLLM processes, with cancels and late messages.
-3. A memory limit for each user, entries that expire, and a test of what timing still tells about other users.
+1. A real transfer of saved context between two vLLM processes, with cancels and late messages.
+2. A memory limit for each user, entries that expire, and a test of what timing still tells about other users.
 
 ## Later
 

@@ -316,7 +316,7 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
   if [ "$status" = 0 ]; then caught="none: missed"; else caught="${caught% failed} of $(grep -c '^#\[test\]' "${SOURCE%lib.rt}tests.rt")"; fi
   tar -xf "$LOG.builds"
   git apply -R -p1 "bugs/$1.patch"
-  printf '| %-46s | refused: %-19s | %-15s |\n' "$1" "$3" "$caught" >>"$TABLE"
+  printf '| %-55s | refused: %-19s | %-15s |\n' "$1" "$3" "$caught" >>"$TABLE"
 }
 if part bugs-cache; then
 plant 1_no_owner_check             impl-Cache-find       isolation        "isolation"
@@ -368,8 +368,8 @@ fi
 
 step "Result"
 if [ -s "$TABLE" ]; then
-  echo "| Planted bug                                    | Proved build                 | Tests that fail |"
-  echo "|------------------------------------------------|------------------------------|-----------------|"
+  echo "| Planted bug                                             | Proved build                 | Tests that fail |"
+  echo "|---------------------------------------------------------|------------------------------|-----------------|"
   cat "$TABLE"
 fi
 if [ "$PART" = all ]; then echo "verify: all steps gave the expected result"; else echo "verify: the part $PART gave the expected result"; fi
