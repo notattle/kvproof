@@ -1,7 +1,6 @@
-"""Speed of vLLM on a GPU in three settings: `speed.py MODEL SETTING OUT`, and `speed.py check OUT...` for the table.
+"""Speed of vLLM on a GPU, as it comes and with NoTattle: `speed.py MODEL own|notattle OUT`.
 
-The settings: `async` is vLLM as it comes, `sync` is vLLM with --no-async-scheduling, and `notattle` is ours,
-which needs --no-async-scheduling. The engine runs in a process of its own, as in `vllm serve`.
+`speed.py check OUT...` prints the table. The engine runs in a process of its own, as in `vllm serve`.
 """
 
 import json
@@ -36,7 +35,7 @@ def run(model: str, setting: str, out: str) -> None:
     extra = {"scheduler_cls": "notattle_vllm.NoTattleScheduler"} if setting == "notattle" else {}
     llm = LLM(
         model=model, max_model_len=2048, max_num_seqs=64, seed=0, enable_prefix_caching=True, disable_log_stats=False,
-        async_scheduling=setting == "async", dtype="float32" if QUICK else "auto", **extra,
+        dtype="float32" if QUICK else "auto", **extra,
     )
     rounds = []
     # Round 0 warms up with short answers, and does not count.
@@ -60,11 +59,11 @@ def run(model: str, setting: str, out: str) -> None:
 
 def check(files: list[str]) -> None:
     runs = [json.load(open(file)) for file in files]
-    settings = ("async", "sync", "notattle")
+    settings = ("own", "notattle")
     count_of = {setting: sum(one["setting"] == setting for one in runs) for setting in settings}
     print(f"Runs: {count_of}, with {runs[0]['each']} rounds each. The range is from the slowest to the fastest run.")
-    print("| Requests at once, cache | Value | vLLM as it comes | vLLM without async | NoTattle | NoTattle to vLLM without async | NoTattle to vLLM as it comes |")
-    print("|---|---|---|---|---|---|---|")
+    print("| Requests at once, cache | Value | vLLM as it comes | NoTattle | Difference |")
+    print("|---|---|---|---|---|")
     for count in SIZES:
         for cache in ("empty", "filled"):
             for value, name in (("speed", "tokens per second"), ("first", "first token, ms"), ("reused", "tokens reused")):
@@ -76,8 +75,7 @@ def check(files: list[str]) -> None:
                     ]
                     middle[setting] = statistics.median(each)
                     cells.append(f"{middle[setting]:.0f} ({min(each):.0f} to {max(each):.0f})")
-                for other in ("sync", "async"):
-                    cells.append(f"{(middle['notattle'] / middle[other] - 1) * 100:+.1f}%" if middle[other] else "")
+                cells.append(f"{(middle['notattle'] / middle['own'] - 1) * 100:+.1f}%" if middle["own"] else "")
                 print(f"| {count}, {cache} | {name} | " + " | ".join(cells) + " |")
 
 

@@ -1,0 +1,44 @@
+--- a/blocks/proofs/Lib.antt
++++ b/blocks/proofs/Lib.antt
+@@ -33,7 +33,7 @@ from Rattle.blocks.crate.proofs.Public use
+     PublicBlocks, PublicRequests, count_longest, count_right, public_filled, public_handed, public_left, public_longer,
+     public_pushed, public_set
+ from Rattle.blocks.specs use
+-    IsPublic, Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
++    CanUse, IsPublic, JobOk, Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
+     with_done, with_tokens
+ from Rattle.blocks.types use Block, Job, Request
+ from Rattle.core.specs.Lemmas.Auto use with_elements
+@@ -658,8 +658,19 @@ impl-Manager-begin-invariant_of-self known =
+     let fits : to ≤ length request.blocks * size = let a = known.if-to-room.is in omega in
+     let job : Job = record {
+       ticket = old.next; request = known.args.ticket; user = known.to_vec.result; blocks = known.to_vec-2.result;
+-      from = request.asked; to = to } in
+-    let work = job_ok size old.blocks old.requests old.jobs old.next was.ok i request here job (sym ticket) user blocks_ refl in
++      from = request.done; to = to } in
++    -- The blocks after the finished ones are unfilled, so this rule still holds.
++    let mine = was.ok.requests_ok i request here in
++    let work : JobOk size old.blocks job =
++      λ k b at2.
++        let it = mine.3 k b (ap (λ list. get_elem? list k) (sym blocks_) ∙ at2) in
++        let may : CanUse request.user it.0 =
++          elim (less_or ((k + 1) * size) request.done) [
++            | inl past ↦ (it.2 past).1
++            | inr not_yet ↦ inr (it.3 not_yet).4
++          ] in
++        (it.0, it.1, subst (λ who. CanUse who it.0) (sym user) may,
++          λ writes. let new = it.3 writes.1 in (new.0, new.1 ∙ ticket, new.2)) in
+     let older = was.ok.request_tickets i request here in
+     let ok1 = asked_ok size old.blocks old.requests old.jobs old.next was.ok i request here to known.if-to-asked.is fits in
+     let requests2 : known.borrow-deref_mut.new ≡ set old.requests i (with_asked request to) =
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -677,7 +677,7 @@ impl Manager {
+             request: ticket,
+             user: request.user.to_vec(),
+             blocks: request.blocks.to_vec(),
+-            from: request.asked,
++            from: request.done,
+             to,
+         };
+         let begun = self.next;

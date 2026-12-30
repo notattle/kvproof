@@ -8,7 +8,7 @@ differ only where vLLM itself found two tokens almost equally likely.
 import json
 import os
 import sys
-from collections import Counter
+from collections import Counter, deque
 
 os.environ.setdefault("VLLM_CPU_KVCACHE_SPACE", "1")
 os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
@@ -21,11 +21,17 @@ FIRST = {0: 0, 1: 0, 2: 0, 3: 0}
 
 
 class Ledger:
-    """Checks the manager's answers apart from it: who wrote each block last, and which blocks a running step uses."""
+    """Checks the manager's answers apart from it: who wrote each block last, and which blocks a running step uses.
 
-    def __init__(self, manager):
-        self.writer, self.reused, self.running, self.blocks, self.names = {}, Counter(), {}, {}, {}
-        start, grow, begin, end = manager.start, manager.grow, manager.begin, manager.end
+    A step runs from its plan to its results, whatever the adapter told the manager about it.
+    """
+
+    def __init__(self, scheduler):
+        manager = scheduler.kv_cache_manager.manager
+        self.writer, self.reused, self.running, self.blocks, self.names = {}, Counter(), deque(), {}, {}
+        self.overlaps = 0
+        start, grow = manager.start, manager.grow
+        schedule, update = scheduler.schedule, scheduler.update_from_output
 
         def check_start(user, tokens, most, count, reserve):
             ticket, reused, given = start(user, tokens, most, count, reserve)
@@ -44,21 +50,23 @@ class Ledger:
                 self.give(ticket, given)
             return given
 
-        def check_begin(steps):
-            jobs = begin(steps)
-            for job, (ticket, _, _) in zip(jobs, steps, strict=True):
-                self.running[job] = list(self.blocks[ticket])
-            return jobs
+        def check_schedule(*args, **kwargs):
+            output = schedule(*args, **kwargs)
+            names = list(output.num_scheduled_tokens)
+            self.overlaps += any(set(names) & set(step) for step in self.running)
+            held = scheduler.kv_cache_manager.held
+            self.running.append({name: list(self.blocks[held[name].ticket]) for name in names})
+            return output
 
-        def check_end(jobs, well):
-            for job in jobs:
-                del self.running[job]
-            end(jobs, well)
+        def check_update(output, result):
+            self.running.popleft()
+            return update(output, result)
 
-        manager.start, manager.grow, manager.begin, manager.end = check_start, check_grow, check_begin, check_end
+        manager.start, manager.grow = check_start, check_grow
+        scheduler.schedule, scheduler.update_from_output = check_schedule, check_update
 
     def give(self, ticket, given):
-        busy = {block for blocks in self.running.values() for block in blocks}
+        busy = {block for step in self.running for blocks in step.values() for block in blocks}
         assert not busy & set(given), "a block of a running step was given away"
         for block in given:
             self.writer[block] = self.names[ticket]
@@ -71,6 +79,7 @@ def run(which, out):
     from vllm.inputs import TokensPrompt
 
     from compare import requests
+    from overlap import ASYNC
 
     extra = {}
     if which == "notattle":
@@ -79,12 +88,12 @@ def run(which, out):
         extra["scheduler_cls"] = NoTattleScheduler
     llm = LLM(
         model="/opt/smol", dtype="float32", max_model_len=1024, block_size=32, max_num_seqs=32, seed=0,
-        enable_prefix_caching=True, disable_log_stats=False, async_scheduling=False, **extra,
+        enable_prefix_caching=True, disable_log_stats=False, async_scheduling=ASYNC, **extra,
     )
     engine = llm.llm_engine
     core = engine.engine_core.engine_core
     manager = getattr(core.scheduler.kv_cache_manager, "manager", None)
-    ledger = Ledger(manager) if manager else None
+    ledger = Ledger(core.scheduler) if manager else None
     params = SamplingParams(temperature=0, max_tokens=64, ignore_eos=True, logprobs=5)
     every = requests()
     # Two users send the same long beginning, which takes several steps, because a step reads at most 128 tokens of it.
@@ -137,7 +146,8 @@ def run(which, out):
     if ledger:
         cache = core.scheduler.kv_cache_manager
         assert manager.idle() == cache.total and not cache.held, "a block is still reserved"
-        print(f"notattle: blocks reused by each user: {dict(ledger.reused)}")
+        print(f"notattle: blocks reused by each user: {dict(ledger.reused)}. A request had two steps at once in {ledger.overlaps} steps")
+        assert (ledger.overlaps > 100) == ASYNC, ledger.overlaps
         print("notattle: each reused block was written for the same user, no block of a running step was given away,")
         print(f"          and after the last request all {cache.total} blocks are free again")
     json.dump(parts, open(out, "w"))

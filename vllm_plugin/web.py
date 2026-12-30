@@ -18,20 +18,19 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import torch
 
 import notattle_vllm
-from notattle_vllm.checks import refuse_arguments
 
 MODEL = sys.argv[1]
 PORT = 8011
 BLOCK = 32
 GPU = torch.cuda.is_available()
 OURS = ["--scheduler-cls", "notattle_vllm.NoTattleScheduler"]
-SYNC = ["--no-async-scheduling"]
+# On a CPU, vLLM alone does not plan ahead. See overlap.py.
+VLLM = ["vllm"] if GPU else [sys.executable, str(Path(__file__).with_name("overlap.py"))]
 SYSTEM = "You are the helper of a food delivery service. " + " ".join(
     f"Rule {i}: be polite, and answer question {i} in one short sentence." for i in range(1, 13)
 )
@@ -48,7 +47,7 @@ def text(number: int) -> str:
 def start(folder: str, name: str, port: int, arguments: list[str], **environment: str) -> tuple[subprocess.Popen, Path]:
     log = Path(folder) / f"{name}.log"
     command = [
-        "vllm", "serve", MODEL, "--served-model-name", "model", "--port", str(port), "--block-size", str(BLOCK),
+        *VLLM, "serve", MODEL, "--served-model-name", "model", "--port", str(port), "--block-size", str(BLOCK),
         "--max-model-len", "2048", "--max-num-seqs", "32", "--dtype", "float32", "--enable-prompt-tokens-details", *arguments,
     ]
     with log.open("wb") as out:
@@ -145,14 +144,6 @@ def leave(user: str, message: str) -> None:
 
 def wrong_starts(folder: str) -> None:
     """Each wrong start says what is missing."""
-    # On a CPU, vLLM turns async scheduling off by itself, so there no server can show this message.
-    config = SimpleNamespace(scheduler_config=SimpleNamespace(async_scheduling=True))
-    try:
-        refuse_arguments(config)
-        raise AssertionError("async scheduling was accepted")
-    except ValueError as error:
-        assert "--no-async-scheduling" in str(error)
-        print(f"with async scheduling: \"{error}\"")
     with mock.patch("importlib.metadata.version", lambda name: "0.35.1"):
         try:
             notattle_vllm.NoTattleScheduler
@@ -161,12 +152,11 @@ def wrong_starts(folder: str) -> None:
             assert "needs vLLM 0.36.0" in str(error) and "found vLLM 0.35.1" in str(error)
             print(f"with another version of vLLM: \"{error}\"")
     cases = {
-        "without our plugin": (OURS + SYNC, {"VLLM_PLUGINS": "other"}, "add notattle to it", True),
+        "without our plugin": (OURS, {"VLLM_PLUGINS": "other"}, "add notattle to it", True),
         "without our scheduler": ([], {}, "is installed but off. The missing argument is: --scheduler-cls", False),
-        "without the public file": (OURS + SYNC, {"NOTATTLE_PUBLIC": "/nothing"}, "cannot read the file in NOTATTLE_PUBLIC", True),
+        "without the public file": (OURS, {"NOTATTLE_PUBLIC": "/nothing"}, "cannot read the file in NOTATTLE_PUBLIC", True),
+        "with 3 steps at once": (OURS + ["--async-scheduling-depth", "3"], {}, "does not support more than 2 steps at once", True),
     }
-    if GPU:
-        cases["without --no-async-scheduling"] = (OURS, {}, "NoTattle needs one more argument: --no-async-scheduling", True)
     # Each server takes most of a GPU's memory, so there they start one after the other.
     for some in ([{name: case} for name, case in cases.items()] if GPU else [cases]):
         wrong_start(folder, some)
@@ -273,7 +263,7 @@ def main() -> None:
         wrong_starts(folder)
         file = Path(folder) / "system.txt"
         file.write_text(SYSTEM + "\n")
-        process, log = start(folder, "server", PORT, OURS + SYNC, NOTATTLE_PUBLIC=str(file))
+        process, log = start(folder, "server", PORT, OURS, NOTATTLE_PUBLIC=str(file))
         try:
             wait_for(lambda: healthy() or process.poll() is not None, 600, "the server did not start")
             line = re.search(r"NoTattle \S+ is on: .*", log.read_text(errors="replace"))

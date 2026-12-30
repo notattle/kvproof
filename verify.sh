@@ -239,10 +239,18 @@ for program in cancel compare; do
   done
   python3 "vllm_plugin/$program.py" check "$RUNS/$program-own.json" "$RUNS/$program-notattle.json" || stop "$program.py: the runs differ"
 done
+echo "The cancels again, with --no-async-scheduling:"
+NOTATTLE_SYNC=1 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/cancel.py notattle "$RUNS/cancel-sync.json" >"$LOG" 2>&1 ||
+  { tail -40 "$LOG"; stop "cancel.py without async scheduling"; }
+grep -E '^(notattle|  )' "$LOG" || true
+python3 vllm_plugin/cancel.py check "$RUNS/cancel-own.json" "$RUNS/cancel-sync.json" || stop "cancel.py: the runs differ"
 fi
 if part web; then
 step "9b. The package with the real cache memory, and with a real web server"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/memory.py "$CHAT" >"$LOG" 2>&1 || { tail -40 "$LOG"; stop "memory.py"; }
+grep '^memory' "$LOG"
+echo "The same with --no-async-scheduling:"
+NOTATTLE_SYNC=1 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/memory.py "$CHAT" >"$LOG" 2>&1 || { tail -40 "$LOG"; stop "memory.py"; }
 grep '^memory' "$LOG"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/web.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "web.py"; }
 fi
@@ -353,6 +361,9 @@ plant 30_request_waits_for_a_cancelled_one         impl-Manager-wait  right     
 plant 31_unfilled_block_is_given_out               impl-Manager-look  right               "right content"
 plant 32_text_after_the_public_text_is_public      public_blocks     right               "only the operator's text"
 plant 33_request_makes_its_own_text_public         impl-Manager-start invariant_of-self  "only the operator's text" operator honest goal
+plant 34_next_step_starts_where_the_last_finished_one_stopped impl-Manager-begin honest "one writer"
+plant 35_end_of_a_later_step_counts_for_the_earlier_ones      impl-Manager-end invariant_of-self-3 "one writer" later
+plant 36_step_counts_as_done_before_its_tokens_are_known      impl-Manager-end invariant_of-self-3 "right content" known_ only_right known_
 fi
 
 step "Result"

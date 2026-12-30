@@ -9,12 +9,11 @@ from notattle_vllm.public import public_text
 
 
 def refuse_arguments(config) -> None:
-    if config.scheduler_config.async_scheduling:
-        raise ValueError("NoTattle needs one more argument: --no-async-scheduling (in Python: async_scheduling=False)")
-    parallel = config.parallel_config
+    parallel, scheduler = config.parallel_config, config.scheduler_config
     found = [
         name
         for name, used in {
+            "more than 2 steps at once (--async-scheduling-depth)": scheduler.async_scheduling and scheduler.async_scheduling_depth > 2,
             "a KV connector": config.kv_transfer_config is not None,
             "speculative decoding": config.speculative_config is not None,
             "LoRA": config.lora_config is not None,

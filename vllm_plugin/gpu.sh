@@ -67,6 +67,7 @@ export -f fetch
 
 if [ "$WHAT" = tests ] || [ "$WHAT" = all ]; then
 part "real memory" 30 python vllm_plugin/memory.py /opt/smol
+part "real memory, without async scheduling" 30 env NOTATTLE_SYNC=1 python vllm_plugin/memory.py /opt/smol
 part "web server" 40 python vllm_plugin/web.py /opt/smol
 runs=()
 for which in own notattle; do
@@ -80,7 +81,7 @@ speed() { # NAME MODEL ROUNDS
   local files=() turn setting
   # The settings take turns, so a slow phase of the machine does not hit only one of them.
   for turn in $(seq "${QUICK:-3}"); do
-    for setting in async sync notattle; do
+    for setting in own notattle; do
       part "speed, $1, $setting $turn" 30 python vllm_plugin/speed.py "$2" $setting "$OUT/speed-$1-$setting-$turn.json" && files+=("$OUT/speed-$1-$setting-$turn.json")
     done
     # After each turn, because a free session can end at any time.
