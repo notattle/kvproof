@@ -62,6 +62,33 @@ Unfilled request k block =
 abbrev pub Writes : (size : ℕ) → Job → (k : ℕ) → Type 0
 Writes size job k = (job.from < job.to) × (job.from < (k + 1) * size) × (k * size < job.to)
 
+-- ---- When a new request waits
+
+-- The block at `place` of this request is for everybody, or the request is of this user.
+abbrev pub Shares : (user : List ℕ) (place : ℕ) → Request → Type 0
+Shares user place request = (place < request.public) ⊎ (request.user ≡ user)
+
+-- The request holds a block at `place` that it didn't fill yet, and its text up to the end of that block is
+-- the start of `tokens`.
+abbrev pub WillFill : (size : ℕ) (user tokens : List ℕ) (place : ℕ) → Request → Type 0
+WillFill size user tokens place request =
+    Shares user place request × (request.broken ≡ false) × (place < length request.blocks)
+    × (request.done < (place + 1) * size)
+    × ((place + 1) * size ≤ length tokens) × ((place + 1) * size ≤ length request.tokens)
+    × (take ((place + 1) * size) request.tokens ≡ take ((place + 1) * size) tokens)
+
+abbrev pub Waits : (size : ℕ) (user tokens : List ℕ) (place : ℕ) → List Request → Type 0
+Waits size user tokens place requests =
+    (i : ℕ) × (request : Request) × (get_elem? requests i ≡ Some request) × WillFill size user tokens place request
+
+-- The two lists have the same requests of this user, and the same ones with a public block at `place`.
+abbrev pub SameFor : (user : List ℕ) (place : ℕ) (one other : List Request) → Type 0
+SameFor user place one other =
+    ((i : ℕ) (request : Request) → get_elem? one i ≡ Some request → Shares user place request
+      → (j : ℕ) × (get_elem? other j ≡ Some request))
+    × ((i : ℕ) (request : Request) → get_elem? other i ≡ Some request → Shares user place request
+      → (j : ℕ) × (get_elem? one j ≡ Some request))
+
 -- ---- The rules
 
 -- Each block of a request holds the right text if the request passed its end, and is unfilled otherwise.

@@ -137,16 +137,16 @@ step "8. The server, over real connections"
 serve/demo.sh bazel-bin/serve/serve "$CHAT" 2>&1 || stop "the server"
 fi
 
-# Builds an edited copy of our text, which has to be refused for one stated reason.
-refused() { # NAME PATTERN
+# Builds an edited copy of our text, which has to be refused for the stated reasons, usually one.
+refused() { # NAME PATTERN [REASONS]
   local status=0
   bazel build "${BAZEL_FLAGS[@]}" "$CRATE" >"$LOG" 2>&1 || status=$?
   [ "$status" != 0 ] || stop "the build accepted $1"
   grep -E '^error|^ +goal |^found ' "$LOG"
   # The build checks a crate with and without its tests at the same time, so it can report one error twice.
   # The line after an error has its place. The same error at the same place is one reason.
-  [ "$(grep -A1 -E '^error' "$LOG" | grep -v '^--$' | paste - - | sort -u | wc -l)" = 1 ] ||
-    { cat "$LOG"; stop "$1 was refused for more than one reason"; }
+  [ "$(grep -A1 -E '^error' "$LOG" | grep -v '^--$' | paste - - | sort -u | wc -l)" = "${3:-1}" ] ||
+    { cat "$LOG"; stop "$1 was not refused for exactly ${3:-1} reason(s)"; }
   grep -qE "$2" "$LOG" || { cat "$LOG"; stop "$1 was refused for another reason"; }
   echo "bazel build exited with $status: refused, as expected"
 }
@@ -192,7 +192,8 @@ SOURCE=cache/src/lib.rt
 # A bug is refused at a goal that nothing proves, or at a step of a proof that we wrote by hand.
 # For the second kind, STEP names the step (a `let` in cache/proofs/Lib.antt) that the bug makes false.
 # CLAUSE is a clause of an ensures, or with a step it can be the name of another goal, such as a loop's.
-plant() { # PATCH FUNCTION CLAUSE RULE [STEP]
+# A bug that breaks two rules with proofs by hand names the second CLAUSE and STEP too, and both have to fail.
+plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
   local tests=${CRATE}_test
   printf '\n--- %s (breaks: %s)\n' "$1" "$4"
   git apply -p1 "bugs/$1.patch" || stop "bugs/$1.patch does not apply"
@@ -202,12 +203,19 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP]
     refused "$1" "goal returns(-[A-Za-z_-]+)?-clause-$3,"
     grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
   else
-    local proofs=${SOURCE%src/lib.rt}proofs/Lib.antt line place
-    refused "$1" "^ *--> $proofs:[0-9]+:"
-    line=$(grep -oE -- "--> $proofs:[0-9]+" "$LOG" | head -1 | grep -oE '[0-9]+$')
-    place=$(head -n "$line" "$proofs" | awk '/^pub / { theorem = $2 } $1 == "let" { step = $2 } END { print theorem, step }')
-    echo "The proof fails at: $place"
-    [[ $place =~ ^$2-(returns(-[A-Za-z_-]+)?-clause-)?$3\ $5$ ]] || { cat "$LOG"; stop "$1 was refused at another step"; }
+    local proofs=${SOURCE%src/lib.rt}proofs/Lib.antt line place at=0
+    local wanted=("$3 $5") lines
+    if [ -n "${6:-}" ]; then wanted+=("$6 $7"); fi
+    refused "$1" "^ *--> $proofs:[0-9]+:" "${#wanted[@]}"
+    # In the order of the file.
+    mapfile -t lines < <(grep -oE -- "--> $proofs:[0-9]+" "$LOG" | grep -oE '[0-9]+$' | sort -nu)
+    [ "${#lines[@]}" = "${#wanted[@]}" ] || { cat "$LOG"; stop "$1 was refused at another number of steps"; }
+    for line in "${lines[@]}"; do
+      place=$(head -n "$line" "$proofs" | awk '/^pub / { theorem = $2 } $1 == "let" { step = $2 } END { print theorem, step }')
+      echo "The proof fails at: $place"
+      [[ $place =~ ^$2-(returns(-[A-Za-z_-]+)?-clause-)?${wanted[$at]}$ ]] || { cat "$LOG"; stop "$1 was refused at another step"; }
+      at=$((at + 1))
+    done
   fi
 
   # A buggy crate has no proof, so only an unproved build can run the tests on it.
@@ -259,9 +267,12 @@ plant 22_cancel_leaves_unfilled_blocks_findable    impl-Manager-begin honest    
 plant 23_cancel_frees_blocks_during_a_transfer     impl-Manager-used  jobs-preserved      "no early reuse"         holds_none
 plant 24_transfer_starts_from_released_blocks      impl-Manager-begin honest              "late messages"
 plant 25_late_done_ends_newer_work                 impl-Manager-job   found               "late messages"
-plant 26_rejected_work_counts_as_filled            impl-Manager-end   invariant_of-self-3 "failure is not success" filled_before
+plant 26_rejected_work_counts_as_filled            impl-Manager-end   invariant_of-self-3 "failure is not success" filled_before gives_up is
 plant 27_same_hash_counts_as_same_text             find               right               "right content"
 plant 28_lookup_drops_the_user                     find               right               "same user"
+plant 29_request_waits_for_another_user            will_fill          exact               "right wait"
+plant 30_request_waits_for_a_cancelled_one         impl-Manager-wait  right               "right wait"
+plant 31_unfilled_block_is_given_out               impl-Manager-look  right               "right content"
 fi
 
 step "Result"

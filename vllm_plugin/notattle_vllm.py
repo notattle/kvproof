@@ -86,10 +86,11 @@ class Manager:
         at = 13 + 4 * reused
         return ticket, list(struct.unpack_from(f"<{reused}I", answer, 13)), self._given(answer[at:])
 
-    def look(self, user: bytes, tokens: list[int], most: int) -> int:
+    def look(self, user: bytes, tokens: list[int], most: int) -> tuple[int, bool]:
+        """How many blocks the user can reuse, and whether a running request will fill the next one."""
         answer = self.send(struct.pack("<BII", 2, most, len(user)) + user + self._text(tokens))
         self._expect(answer, FOUND)
-        return struct.unpack_from("<I", answer, 1)[0]
+        return struct.unpack_from("<I?", answer, 1)
 
     def grow(self, ticket: int, count: int, reserve: int) -> list[int] | None:
         return self._given(self.send(struct.pack("<BQII", 3, ticket, count, reserve)))
@@ -191,6 +192,8 @@ class NoTattleCache:
         # The blocks that the engine was told to use, for each request.
         self.sent: dict[str, list[int]] = {}
         self.empty_kv_cache_blocks = KVCacheBlocks(((),))
+        # vLLM asks `defers_hit` about these blocks, and then lets the request wait for one step.
+        self.unfilled = self._blocks([-1])
         self.coordinator = _Coordinator(self)
         self.stats = PrefixCacheStats() if collect_stats else None
 
@@ -214,19 +217,22 @@ class NoTattleCache:
 
     def get_computed_blocks(self, request, max_cache_hit_length=None):
         most = self._most(request, max_cache_hit_length)
-        count = self.manager.look(self._user(request), list(request.all_token_ids), most) if most else 0
+        count, wait = self.manager.look(self._user(request), list(request.all_token_ids), most) if most else (0, False)
+        if wait:
+            return self.unfilled, (count + 1) * self.size, 0
         # Only the number counts here. `allocate_slots` asks for the real blocks and holds them.
         blocks = self._blocks([-1] * count) if count else self.empty_kv_cache_blocks
         return blocks, count * self.size, 0
 
     def get_num_cached_tokens(self, request) -> int:
-        return self.get_computed_blocks(request)[1]
+        most = self._most(request)
+        return self.manager.look(self._user(request), list(request.all_token_ids), most)[0] * self.size if most else 0
 
     def extend_cached_prefix(self, request, prefix: int) -> int:
         return self.get_num_cached_tokens(request)
 
     def defers_hit(self, blocks) -> bool:
-        return False
+        return blocks is self.unfilled
 
     def allocate_slots(
         self, request, num_new_tokens, num_new_computed_tokens=0, new_computed_blocks=None,

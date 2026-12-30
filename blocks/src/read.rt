@@ -113,7 +113,9 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
             let user = from.name()?;
             let tokens = from.tokens()?;
             out.push(FOUND);
-            put(out, manager.look(&user, &tokens, most).len());
+            let found = manager.look(&user, &tokens, most).len();
+            put(out, found);
+            out.push(if found < most && manager.wait(&user, &tokens, found) { 1 } else { 0 });
         }
         3 => {
             let ticket = from.ticket()?;

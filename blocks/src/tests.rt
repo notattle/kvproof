@@ -149,10 +149,23 @@ fn stop(manager: &mut Manager, request: u64) -> u8 {
 
 #[partial]
 #[unconfined]
+fn look(manager: &mut Manager, user: &[u8], tokens: &[u32], most: usize) -> (usize, bool) {
+    let answer = read::answer(manager, &look_message(user, tokens, most));
+    assert!(answer[0] == FOUND && answer.len() == 6 && answer[5] < 2);
+    (number(&answer, 1), answer[5] == 1)
+}
+
+#[partial]
+#[unconfined]
 fn found(manager: &mut Manager, user: &[u8], tokens: &[u32]) -> usize {
-    let answer = read::answer(manager, &look_message(user, tokens, 100));
-    assert!(answer[0] == FOUND && answer.len() == 5);
-    number(&answer, 1)
+    look(manager, user, tokens, 100).0
+}
+
+/// Whether a new request with this text has to wait for a running one.
+#[partial]
+#[unconfined]
+fn waits(manager: &mut Manager, user: &[u8], tokens: &[u32]) -> bool {
+    look(manager, user, tokens, 100).1
 }
 
 #[partial]
@@ -347,6 +360,59 @@ fn clear_forgets_all_that_nobody_uses() {
     assert!(found(&mut manager, BEN, &[1, 2]) == 1);
 }
 
+#[test]
+#[partial]
+#[unconfined]
+fn a_request_waits_for_the_same_text_of_its_user() {
+    let mut manager = manager(8);
+    let (request, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    assert!(!waits(&mut manager, ANA, &[1, 2, 9]));
+    grow(&mut manager, request, 2);
+    // The work did not begin yet, as when vLLM looks at two new requests in one step.
+    assert!(waits(&mut manager, ANA, &[1, 2, 9]));
+    assert!(!waits(&mut manager, ANA, &[2, 1, 9]));
+    assert!(!waits(&mut manager, ANA, &[1]));
+    let first = begin(&mut manager, request, 2);
+    end(&mut manager, first, true);
+    assert!(look(&mut manager, ANA, &[1, 2, 9, 9], 100) == (1, false));
+    assert!(look(&mut manager, ANA, &[1, 2, 3, 4], 100) == (1, true));
+    assert!(look(&mut manager, ANA, &[1, 2, 3, 4], 1) == (1, false));
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn nobody_waits_for_a_private_request_of_another_user() {
+    let mut manager = manager(8);
+    let (request, _) = start_public(&mut manager, ANA, 2, &[1, 2, 3, 4]);
+    grow(&mut manager, request, 2);
+    // The first block is public, so Ben can wait for it. The second one is private.
+    assert!(waits(&mut manager, BEN, &[1, 2, 3, 4]));
+    let first = begin(&mut manager, request, 2);
+    end(&mut manager, first, true);
+    assert!(look(&mut manager, BEN, &[1, 2, 3, 4], 100) == (1, false));
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn nobody_waits_for_a_request_that_stopped_or_failed() {
+    let mut manager = manager(8);
+    let (one, _) = start(&mut manager, ANA, &[1, 2]);
+    grow(&mut manager, one, 1);
+    let work = begin(&mut manager, one, 2);
+    assert!(waits(&mut manager, ANA, &[1, 2]));
+    stop(&mut manager, one);
+    assert!(!waits(&mut manager, ANA, &[1, 2]));
+    end(&mut manager, work, true);
+    let (two, _) = start(&mut manager, ANA, &[1, 2]);
+    grow(&mut manager, two, 1);
+    let work = begin(&mut manager, two, 2);
+    assert!(waits(&mut manager, ANA, &[1, 2]));
+    end(&mut manager, work, false);
+    assert!(!waits(&mut manager, ANA, &[1, 2]));
+}
+
 // ---- Random messages
 
 struct Dice(u64);
@@ -382,6 +448,7 @@ struct Seen {
     failed: usize,
     late: usize,
     filled: usize,
+    waits: usize,
 }
 
 const USERS: [&[u8]; 3] = [b"ana", b"ben", b""];
@@ -544,8 +611,17 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
             },
             _ => {
                 let user = USERS[dice.roll(3)];
-                let text = dice.text(7);
-                assert!(found(&mut manager, user, &text) == slow.matching(user, &text, 100));
+                // Often the text of a running request, because a random one is seldom the same.
+                let text = if !slow.persons.is_empty() && dice.roll(2) == 0 {
+                    slow.persons[dice.roll(slow.persons.len())].text.to_vec()
+                } else {
+                    dice.text(7)
+                };
+                let most = if dice.roll(4) == 0 { dice.roll(3) } else { 9 };
+                let count = slow.matching(user, &text, most);
+                let wait = count < most && slow.expected(user, &text, count);
+                assert!(look(&mut manager, user, &text, most) == (count, wait));
+                seen.waits += wait as usize;
             }
         }
         assert!(idle(&mut manager) == slow.idle());
@@ -566,15 +642,16 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
 #[unconfined]
 fn the_slow_model_agrees_on_100000_random_sequences() {
     let mut dice = Dice(88172645463325252);
-    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0 };
+    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0, waits: 0 };
     for _ in 0..100000 {
         sequence(&mut dice, &mut seen);
     }
     println!(
-        "100000 sequences, {} messages: {} blocks reused, {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end",
-        seen.messages, seen.reused, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled
+        "100000 sequences, {} messages: {} blocks reused, {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end, {} waits",
+        seen.messages, seen.reused, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled, seen.waits
     );
     assert!(seen.reused > 30000 && seen.full > 1000 && seen.cancelled > 1000 && seen.failed > 1000 && seen.late > 1000);
+    assert!(seen.waits > 1000);
 }
 
 #[test]

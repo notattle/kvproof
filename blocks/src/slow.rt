@@ -96,6 +96,23 @@ impl Slow {
         count
     }
 
+    /// Whether somebody is about to write the rest of the block at `place` of this text, for this user.
+    #[partial]
+    #[unconfined]
+    pub fn expected(&self, user: &[u8], text: &[u32], place: usize) -> bool {
+        let stop = (place + 1) * self.size;
+        for person in &self.persons {
+            let readable = person.user.as_slice() == user || stop <= person.public;
+            if readable && !person.spoiled && person.places.len() > place && text.len() >= stop
+                && person.text.len() >= stop && person.text[..stop] == text[..stop]
+                && person.tokens[stop - 1] != Token::Written
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     #[partial]
     #[unconfined]
     pub fn idle(&self) -> usize {

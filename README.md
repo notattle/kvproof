@@ -21,9 +21,9 @@ An operator with many customers can share one engine and rely on its tests, turn
 - In our cache, deleted data is overwritten before its memory is used again.
 - A prompt that is refused never reaches the model, and changes nothing.
 - A response is made only from its own request.
-- While many requests run at once, the block manager never gives away memory that a request or running work still uses. Failed work never counts as finished. The engine does not use the block manager yet, but it works [inside vLLM](docs/vllm.md).
+- While many requests run at once, the block manager never gives away memory that a request or running work still uses. Failed work never counts as finished. A new request only waits for a running one of the same user, or for public text. The engine does not use the block manager yet, but it works [inside vLLM](docs/vllm.md).
 
-The code and its proofs are written in [Rattle](https://github.com/anthropics/rattle), a language like Rust that refuses to build a program until its promises are proved. To see whether this works, we planted 28 bugs, and the build refused each of them. Eight are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs).
+The code and its proofs are written in [Rattle](https://github.com/anthropics/rattle), a language like Rust that refuses to build a program until its promises are proved. To see whether this works, we planted 31 bugs, and the build refused each of them. Eight are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs).
 
 ## Try it
 

@@ -1,19 +1,22 @@
 --- a/blocks/proofs/Invariants.antt
 +++ b/blocks/proofs/Invariants.antt
-@@ -2,14 +2,20 @@
+@@ -2,10 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
  mod invariants ⦃this_target : ThisTarget⦄ where
  
  from Rattle.blocks.crate.given use
 -    choose-given, count_idle-given, fill-given, find-given, forget-given, hand_out-given, impl-Manager-job-given,
 +    choose-given, count_idle-given, fill-given, find-given, forget-given, hand_out-given, hash-given, impl-Manager-job-given,
      impl-Manager-look-given, impl-Manager-new-given, impl-Manager-none_before-given, impl-Manager-request-given,
-     impl-Manager-used-given, mark-given, pick-given
--from Rattle.blocks.specs use CanUse, Right, handed, has, in_jobs, in_requests, made, unmarked
+     impl-Manager-used-given, impl-Manager-wait-given, mark-given, pick-given
+-from Rattle.blocks.specs use CanUse, Right, WillFill, handed, has, in_jobs, in_requests, made, unmarked
 +from Rattle.blocks.specs use hash as hash_of,
-+    CanUse, Right, handed, has, in_jobs, in_requests, made, unmarked
++    CanUse, Right, WillFill, handed, has, in_jobs, in_requests, made, unmarked
  from RattleGenerated.Prelude use
      None, Some, [], cond, drop, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
  from native.List use get_elem?, get_or
+@@ -19,6 +20,11 @@ impl-Manager-wait = record {
+   scan-measure = λ now. length now.self.requests - now.at;
+ }
  
 +abbrev pub hash {𝓁} : hash-given {𝓁, _}
 +hash = record {
@@ -34,7 +37,7 @@
  from native.List use get_elem?, get_or, set
  
  -- ---- Who may use a block
-@@ -107,6 +107,11 @@
+@@ -134,6 +134,11 @@ OneWriter size blocks requests jobs =
        × ((i2 k2 : ℕ) (request : Request) → get_elem? requests i2 ≡ Some request → get_elem? request.blocks k2 ≡ Some b
            → request.ticket ≡ job.request)
  
@@ -48,7 +51,7 @@
  -- The block at place `k` of a request: `text` is `[]` as long as it isn't filled.
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -270,6 +270,17 @@
+@@ -270,6 +270,17 @@ fn fill(blocks: &mut Vec<Block>, request: &Request, to: usize, size: usize, cloc
      }
  }
  
@@ -66,7 +69,7 @@
  /// A filled block that `user` may read, with exactly these tokens from the start of a text.
  ///
  /// - `right`: the block that it finds is filled, for this user or for everybody, with these tokens.
-@@ -288,7 +299,7 @@
+@@ -288,7 +299,7 @@ fn find(blocks: &[Block], user: &[u8], tokens: &[u32]) -> Option<usize>
      let mut at = 0;
      'scan: while at < blocks.len() {
          let block = &blocks[at];

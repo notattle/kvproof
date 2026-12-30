@@ -15,21 +15,38 @@ The user is the request's `cache_salt`, and a request without one is refused. Th
 We ran vLLM 0.36.0 on a CPU with SmolLM2-135M-Instruct, once with vLLM's own block manager and once with ours.
 
 - 32 requests of four users ran at once, at temperature 0. In 10 rounds, all answers had the same tokens with both managers.
-- First, only Ana's 8 requests ran. Then all 32 ran, and we cancelled 8 of them, each while the model was computing. The other 24 answers had the same tokens with both managers. Ben sends the same beginning as Ana. Ana's requests reused 96 or 128 tokens each, and Ben's reused 0 from her.
+- First, only Ana's 8 requests ran. Then all 32 ran, and we cancelled 8 of them, each while the model was computing. The other 24 answers had the same tokens with both managers. Ben sends the same beginning as Ana. Ana's requests reused 96 or 128 tokens each. Ben's first request reused 0, and his later ones waited for it and reused its blocks.
+- We cancelled the first request of each user in its first step, while others waited for it. The other 28 requests all finished, with the same tokens as with vLLM's own manager.
+- We sent 8 requests with a beginning of 900 tokens, and vLLM read at most 128 tokens of a request in each step. The later requests of each user waited over several steps, and then reused 896 tokens.
 - A separate record in the test noted who wrote each block last. Each reused block was written for the same user, no block of a running step was given away, and at the end all blocks were free again.
 
-We ran the speed comparison five times: three times on Modal, once on a Mac with an Intel i9 and once on a GitHub machine. This is the difference to vLLM's own manager:
+## Speed
+
+We ran the speed comparison three times on GitHub's machines, with five rounds each. This is the difference to vLLM's own manager:
 
 | | Smallest | Largest |
 |---|---|---|
-| Scheduler time for each step, median | +0.03 ms | +0.22 ms |
-| Scheduler time for each step, mean | +0.11 ms | +0.28 ms |
-| Scheduler time, slowest 1% from | +1.9 ms | +5.0 ms |
-| Tokens per second, empty cache | -7% | -37% |
-| Tokens per second, filled cache | -3% | +15% |
+| Scheduler time for each step, median | +0.11 ms | +0.16 ms |
+| Scheduler time for each step, mean | +0.12 ms | +0.20 ms |
+| Scheduler time, slowest 1% from | +1.2 ms | +2.4 ms |
+| Tokens per second, empty cache | -1.2% | +2.0% |
+| Tokens per second, filled cache | -0.7% | +2.3% |
 
-Our target was at most 1 ms more for each step. The median step meets it, and the slowest 1% do not. Those are the steps in which many requests start at once, because the adapter asks the manager about each one over a pipe. The scheduler time is all the time that vLLM's scheduler takes for a step, with every question to a block manager.
+So the speeds are about the same. Our target was at most 1 ms more for each step. The median step meets it, and the slowest 1% do not. Those are the steps in which many requests start at once, because the adapter asks the manager about each one over a pipe. The scheduler time is all the time that vLLM's scheduler takes for a step, with every question to a block manager.
 
-With an empty cache, NoTattle is slower because of one of its rules. When the 32 requests arrive together, vLLM's own manager lets a request share a block that another request is still filling, and reuses 2,688 prompt tokens. Our manager lets nobody find a block before it is filled, so it reuses 0 of them in that round. In the next round, both reuse 3,328 tokens, and the speeds are about the same. So the cost appears when many requests with the same beginning arrive at the same moment and nobody sent that beginning before.
+## Requests that wait
+
+When the 32 requests arrive together and the cache is empty, vLLM's own manager lets a request share a block that another request is still filling. Our manager lets nobody find a block before it is filled. Instead, it tells a request to wait if a running request of the same user, or one with a public block there, will fill the next block of its text. vLLM then asks again at the next step. Both managers reuse 2,688 prompt tokens in this round, and 3,328 in the next one. Before we added the wait, ours reused 0 in the first round, and vLLM was 7% to 37% slower with it.
+
+This is the median time to the first token with an empty cache, in the three runs:
+
+| | vLLM's own manager | NoTattle |
+|---|---|---|
+| The first request of each user | 968, 587 and 1,278 ms | 358, 214 and 456 ms |
+| The requests that wait for it | 966, 585 and 1,276 ms | 985, 585 and 1,261 ms |
+
+The first requests are faster, because their step has less to read. In one of the three runs, the requests that wait were 19 ms slower.
+
+## The users in this test
 
 vLLM's own manager also kept Ana and Ben apart in this test, because both managers get the user from `cache_salt`. The difference is that ours has a proof for its part.

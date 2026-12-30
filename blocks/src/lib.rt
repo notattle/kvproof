@@ -296,6 +296,18 @@ fn find(blocks: &[Block], user: &[u8], tokens: &[u32]) -> Option<usize>
     None
 }
 
+/// Whether this request will fill the block at `place` of this text, for this user or for everybody.
+fn will_fill(request: &Request, size: usize, user: &[u8], tokens: &[u32], place: usize) -> bool
+    ensures exact { result ≡ true ↔ specs.WillFill size user.now tokens.now place request.now }
+{
+    let shared = place < request.public || request.user.as_slice() == user;
+    if size == 0 || !shared || request.broken || place >= request.blocks.len() || place >= tokens.len() / size {
+        return false;
+    }
+    let end = (place + 1) * size;
+    request.done < end && end <= request.tokens.len() && request.tokens[..end] == tokens[..end]
+}
+
 impl Manager {
     /// A manager for `count` blocks of `size` tokens each. `size` can't be 0.
     pub fn new(count: usize, size: usize) -> Option<Manager>
@@ -356,6 +368,40 @@ impl Manager {
             end = next;
         }
         found
+    }
+
+    /// Whether a new request with this text has to wait, because a running request will soon fill the block
+    /// at `place` of the text. It only answers: a request that waits has no ticket and holds no blocks.
+    ///
+    /// - `right`: if it has to wait, there is a running request that isn't broken, of the same user or with a
+    ///   public block there. That request holds an unfilled block at this place, and it has the same text up
+    ///   to the end of the block.
+    /// - `useful`: if there is such a request, the answer is `true`.
+    /// - `no_influence`: the answer is the same for all lists of requests that agree on the requests of this
+    ///   user and on those with a public block there. So private requests of other users can't change it.
+    pub fn wait(&self, user: &[u8], tokens: &[u32], place: usize) -> bool
+        ensures right {
+            result ≡ true
+            → (i b : ℕ) × (request : _) × (block : _) × (get_elem? self.now.requests i ≡ Some request)
+              × specs.WillFill self.now.size user.now tokens.now place request
+              × (get_elem? request.blocks place ≡ Some b) × (get_elem? self.now.blocks b ≡ Some block)
+              × specs.Unfilled request place block
+        }
+        ensures useful { result ≡ false → specs.Waits self.now.size user.now tokens.now place self.now.requests → ⊥ }
+        ensures no_influence {
+            (others : _) → specs.SameFor user.now place self.now.requests others
+            → (result ≡ true → specs.Waits self.now.size user.now tokens.now place others)
+              × (result ≡ false → specs.Waits self.now.size user.now tokens.now place others → ⊥)
+        }
+    {
+        let mut at = 0;
+        'scan: while at < self.requests.len() {
+            if will_fill(&self.requests[at], self.size, user, tokens, place) {
+                return true;
+            }
+            at += 1;
+        }
+        false
     }
 
     /// The place of the request with this ticket.
@@ -611,6 +657,8 @@ impl Manager {
     /// - `only_right`: a block that is filled now was filled before with the same text, or this work went
     ///   well, its request still runs and isn't broken, and the block holds the text of that request.
     /// - `failure`: if the work failed or its request stopped, no block changes.
+    /// - `gives_up`: if work that writes something failed, its request is broken from now on. So by `right` of
+    ///   `wait`, nobody waits for it.
     /// - `kept`: no request goes, and each keeps its ticket, its user and its blocks.
     /// - `useful`: if the work went well, came right after the blocks that are done, and no other work still
     ///   writes before its end, then each block that it completed can be found.
@@ -649,6 +697,12 @@ impl Manager {
               ⊎ ((i j : ℕ) (job : _) (request : _) → get_elem? self.old.jobs i ≡ Some job → job.ticket ≡ ticket
                 → get_elem? self.old.requests j ≡ Some request → request.ticket ≢ job.request)
             → self.new.blocks ≡ self.old.blocks
+        }
+        ensures gives_up {
+            result ≡ true → well ≡ false
+            → (i : ℕ) × (job : _) × (get_elem? self.old.jobs i ≡ Some job) × (job.ticket ≡ ticket)
+              × (job.from < job.to → (j : ℕ) (request : _) → get_elem? self.new.requests j ≡ Some request
+                → request.ticket ≡ job.request → request.broken ≡ true)
         }
         ensures kept {
             (length self.new.requests ≡ length self.old.requests)

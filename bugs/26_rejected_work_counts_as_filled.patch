@@ -1,15 +1,15 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -25,7 +25,7 @@
+@@ -26,7 +26,7 @@ from Rattle.blocks.crate.proofs.Lemmas use
      all_kept, all_marked, asked_ok, at_or, begin_ok, broken_ok, chosen_next, done_ok, ended_ok, ends_grow, fill_next,
      forget_next, forget_ok, handed_next, handed_ok, idle_is_unmarked, job_ok, jobs_next, less_or, made_is, mark_next,
      next_end, now_filled, one_writer_holds, or_assoc, or_false, place_inside, places_apart, pushed_at, requests_next,
 -    same_at, same_user_holds, set_at, start_ok, stop_ok, text_ok
 +    same_at, same_user_holds, set_ok, set_at, start_ok, stop_ok, text_ok
  from Rattle.blocks.specs use
-     Ok, RequestOk, Right, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
+     Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
      with_done, with_tokens
-@@ -647,12 +647,18 @@
+@@ -674,12 +674,18 @@ impl-Manager-end-invariant_of-self-3 known =
                (subst (λ all2. Ok size way.borrow-fill.new all2 jobs2 old.next) (sym requests2) ok3)
            ]
          | inr way ↦
@@ -30,7 +30,7 @@
        ] in
      record {
        sized = was.sized; ok = ok2;
-@@ -676,11 +682,11 @@
+@@ -703,11 +709,11 @@ impl-Manager-end-returns-clause-kept known =
          subst (KeptRequests old.requests) (sym (new ∙ is))
            (all_kept old.requests i request (with_done request known.remove-job.result.to) here (refl, refl, refl, refl))
        | inr way ↦
@@ -43,10 +43,10 @@
 +          (all_kept old.requests i request (with_done request known.remove-job.result.to) here (refl, refl, refl, refl))
      ]
  
- pub impl-Manager-end-returns-clause-only_right {𝓁} : impl-Manager-end-returns-clause-only_right-goal {𝓁}
+ -- Failed work never takes the way that fills blocks, so its request becomes broken.
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -679,7 +679,7 @@
+@@ -733,7 +733,7 @@ impl Manager {
              fill(&mut self.blocks, &self.requests[of], job.to, self.size, self.clock);
              self.requests[of].done = job.to;
          } else {

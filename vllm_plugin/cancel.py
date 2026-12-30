@@ -14,6 +14,8 @@ os.environ.setdefault("VLLM_NO_USAGE_STATS", "1")
 
 # Request number: the step during which its cancel arrives. The first ones arrive during their first step.
 CANCELS = {2: 0, 5: 0, 8: 1, 15: 2, 16: 9, 21: 20, 27: 33, 30: 50}
+# The first request of each user, for which all others of that user wait.
+FIRST = {0: 0, 1: 0, 2: 0, 3: 0}
 
 
 class Ledger:
@@ -82,8 +84,10 @@ def run(which, out):
     ledger = Ledger(manager) if manager else None
     params = SamplingParams(temperature=0, max_tokens=64, ignore_eos=True)
     every = requests()
+    # Two users send the same long beginning, which takes several steps, because a step reads at most 128 tokens of it.
+    long = [(user, (every[0][1] * 9)[:900] + [1000 + 10 * i]) for i in range(4) for user in ("ana", "ben")]
 
-    def part(numbers, cancels):
+    def part(every, numbers, cancels):
         names, texts, reused, late = {}, {}, {}, []
         for number in numbers:
             user, tokens = every[number]
@@ -103,7 +107,10 @@ def run(which, out):
             return result
 
         core.model_executor.execute_model = execute_model
+        rounds = 0
         while engine.has_unfinished_requests():
+            rounds += 1
+            assert rounds < 1000, f"requests hang: {sorted(set(numbers) - set(texts))}"
             before = len(late)
             for answer in engine.step():
                 number = names[answer.request_id]
@@ -114,7 +121,15 @@ def run(which, out):
         assert sorted(late) == sorted(cancels), f"cancelled {late}"
         return {"texts": texts, "reused": reused}
 
-    parts = [part([i for i in range(32) if every[i][0] == "ana"], {}), part(range(32), CANCELS), part(range(32), {})]
+    parts = [
+        part(every, [i for i in range(32) if every[i][0] == "ana"], {}), part(every, range(32), CANCELS),
+        part(every, range(32), {}),
+    ]
+    llm.reset_prefix_cache()
+    parts.append(part(every, range(32), FIRST))
+    llm.reset_prefix_cache()
+    core.scheduler.scheduler_config.long_prefill_token_threshold = 128
+    parts.append(part(long, range(len(long)), {}))
     if ledger:
         cache = core.scheduler.kv_cache_manager
         assert manager.idle() == cache.total and not cache.held, "a block is still reserved"
@@ -124,17 +139,28 @@ def run(which, out):
     json.dump(parts, open(out, "w"))
 
 
+# How many answers of each part have to be whole.
+WHOLE = {
+    "only Ana": 8, "all, 8 cancelled": 24, "all again": 32, "the first of each user cancelled": 28, "a long beginning": 8,
+}
+
+
 def check(own, ours):
     own, ours = json.load(open(own)), json.load(open(ours))
-    for name, a, b in zip(("only Ana", "all, 8 cancelled", "all again"), own, ours, strict=True):
+    for name, a, b in zip(WHOLE, own, ours, strict=True):
         whole = [n for n in b["texts"] if len(b["texts"][n]) == 64]
         same = [n for n in whole if a["texts"][n] == b["texts"][n]]
         print(f"{name}: {len(whole)} whole answers, {len(same)} with the same tokens as with vLLM's own manager")
-        assert whole == same and len(whole) == {"only Ana": 8, "all, 8 cancelled": 24, "all again": 32}[name]
+        assert whole == same and len(whole) == WHOLE[name]
     first = ours[1]["reused"]
     ana, ben = ([first[str(n)] for n in range(user, 32, 4) if str(n) in first] for user in (0, 1))
     print(f"after only Ana's requests, tokens reused by Ana: {ana}, by Ben, who sends the same beginning: {ben}")
-    assert min(ana) > 0 and max(ben) == 0
+    # Ben's first request finds nothing of Ana's. His others wait for it, and reuse its blocks. The ledger
+    # above checked for each reused block that the same user wrote it.
+    assert min(ana) > 0 and ben[0] == 0 and min(ben[1:]) > 0
+    late = ours[4]["reused"]
+    print(f"a long beginning, tokens reused by Ana: {[late[str(n)] for n in range(0, 8, 2)]}, by Ben: {[late[str(n)] for n in range(1, 8, 2)]}")
+    assert late["0"] == late["1"] == 0 and min(late[str(n)] for n in range(2, 8)) >= 896
 
 
 if __name__ == "__main__":
