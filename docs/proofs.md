@@ -101,6 +101,8 @@ These rules hold after every sequence of messages, of any length, because each m
 | Usefulness | "Full" is only said if fewer blocks are idle than the engine asked for. If a matching filled block is there, it is found. Work that goes well, in order, makes its blocks findable. | `full` on `grow`, `longest` on `start` and `look`, `useful` on `find` and `end` |
 | Safe reading | No bytes can make the reader of the messages panic or run forever. | `#![total]` in [`blocks/src/lib.rt`](../blocks/src/lib.rt) |
 
+One request can have several pieces of work at once, and the rules hold for any number of them. New work starts where the last planned work stops (`honest` on `begin`). Work completes blocks only if it starts where the finished work stops, no earlier work can still write there, and all tokens of its blocks are known. Work that ends in the wrong order, or before its tokens are known, completes nothing (`only_right` on `end`). An engine needs this when it plans a step before the last one ended, as [vLLM does](vllm.md#two-steps-at-once).
+
 The build proves for the whole crate that it ends and never panics. How the reader turns bytes into calls of these functions has no contract, and is only tested.
 
 Two requests cannot wait for each other. A request that waits did not start yet, so it holds no blocks and is not in the manager's list, and `wait` only names requests in that list. That vLLM asks again at each step, and that a request which was told to wait really starts later, is only tested.
@@ -116,7 +118,7 @@ The two demo programs prove four more facts from these contracts alone.
 
 ## What is only tested
 
-- The package for vLLM. The adapter is Python and has no proof. It also turns the operator's text into tokens with the model's chat template. [NoTattle for vLLM](vllm.md) has the tests, which use a real web server and look at the real cache memory, on CPUs and on one kind of GPU.
+- The package for vLLM. The adapter is Python and has no proof. It also turns the operator's text into tokens with the model's chat template. [NoTattle for vLLM](vllm.md) has the tests, which use a real web server and look at the real cache memory, on CPUs and on one kind of GPU. In these tests, vLLM has up to two steps of a request at once.
 - How the reader of the messages turns bytes into calls, and the program `plug`. In the tests, 100,000 random sequences with about 5 million messages go through the reader. They have cancels, failures, late messages and requests that have to wait. After each message, the answer has to be the one that a second, slow version of the rules gives. That version is in [`blocks/src/slow.rt`](../blocks/src/slow.rt), and shares no code with the manager. The tests also give 100,000 packages of random bytes to the reader.
 - The chat model's math. We compared it with the Python library transformers 5.27.1 on one machine, and the answers of that library are in `reference/`. In 10 prompts with 64 steps each, the likeliest token was the same in all 640 steps, and the largest difference between two scores was 0.00009.
 - The chat model's tokenizer. For 400 texts, our tokens are the same as the reference's. Its table of letters is from Unicode 13, so newer letters can get other tokens.
