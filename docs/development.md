@@ -114,6 +114,8 @@ GitHub looks for a new vLLM once a week with [`new-vllm.yml`](../.github/workflo
 bash verify.sh try 0.35.0
 ```
 
+For 0.35.0, the version before ours, 15 of the 31 parts that we need are different. The adapter stops there with an error, because that version cannot let a request wait for another one. So expect real work with each version.
+
 1. Read what it says about the parts of vLLM. [`parts.py`](../vllm_plugin/parts.py) lists everything that the adapter uses or replaces, and what we assume about it. The run names each part that changed.
 2. Read the new code of each changed part, and decide whether the assumption is still true. A green test does not replace this, because the tests cannot see every order of events. Look also for a new setting that changes who may use a block or when, because the adapter has to refuse it.
 3. Repair the adapter. If a rule of the manager has to change, open an issue first.
