@@ -6,12 +6,12 @@ A plugin for [vLLM](https://github.com/vllm-project/vllm) that keeps the saved c
 
 vLLM saves what the model remembers of a prompt (the KV cache), and reuses it for the next prompt that starts with the same text. If a bug hands it to the wrong request, one user can see another user's data. NoTattle replaces the part of vLLM that decides who may reuse what, and that decision is proved for every input.
 
-- Proved: if a change breaks one of the rules, the program does not build.
+- Proved: if a change breaks a rule, the program does not build.
 - One argument for `vllm serve`: no extra server and no list of users.
 - All users can still share a system prompt that you name.
 - About as fast as plain vLLM in [our tests](#tests-and-speed).
 
-This is a research project. Do not use it for real customers yet.
+Use it with caution. Rattle is a research preview with known holes, and [its authors](https://github.com/anthropics/rattle) advise against production use. The choice is yours, so read [what we trust](docs/proofs.md#what-we-trust) first.
 
 ## Quick start
 
@@ -45,9 +45,9 @@ pub fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
     }
 ```
 
-It says that each block in the answer is filled, belongs to this user or is public, and holds exactly the tokens of this request. That is true for all users, all texts and every state of the manager.
+It says that each block in the answer is filled, belongs to this user or is public, and holds exactly the tokens of this request. That is true for every user, text and state.
 
-The proofs also cover these rules, while many requests run at once:
+The proofs also cover these rules:
 
 - Memory that a request or running work still uses is never given away.
 - Failed work never counts as finished, and a late message about old work changes nothing.
@@ -59,11 +59,11 @@ The proof covers the block manager. The Python adapter is tested, and vLLM itsel
 
 ## Tests and speed
 
-We test what the proof does not cover with a real `vllm serve`, on CPUs and on Tesla T4 GPUs:
+We test the rest with a real `vllm serve`, on CPUs and Tesla T4 GPUs:
 
-- Same answers: all 100 had the same tokens as with vLLM's own manager.
+- Same answers: all 100 had the same tokens as with plain vLLM.
 - Real memory: in 201 steps, vLLM wrote only to blocks that the manager gave it.
-- Timing: a user who measured answer times guessed another user's private text no better than a coin.
+- Timing: from answer times, a user guessed another user's private text no better than a coin.
 - Speed: with a 1.7B model on one T4, 64 requests at once and a filled cache, both wrote 317 tokens per second. With an empty cache, the first token came 7% later.
 
 [All results](docs/results.md) also show where NoTattle is slower.
