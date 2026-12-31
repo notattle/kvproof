@@ -40,7 +40,9 @@ QUESTIONS = ("private", "together", "public", "busy")
 def guesses(trials: list[tuple[bool, float]]) -> tuple[int, int]:
     """How often Ben is right in the second half, with the best limit for the first half."""
     first, second = trials[: len(trials) // 2], trials[len(trials) // 2 :]
-    limits = sorted(seconds for _, seconds in first)
+    # A limit is in the middle between two times. On the edge of the slow ones, it fails if the machine gets a bit faster.
+    times = sorted(seconds for _, seconds in first)
+    limits = [times[0], *((one + two) / 2 for one, two in zip(times, times[1:]))]
     # `under` is what he guesses if the time is shorter than the limit.
     _, limit, under = max(
         (sum((side == under) == (seconds < limit) for side, seconds in first), limit, under)
