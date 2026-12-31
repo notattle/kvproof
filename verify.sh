@@ -9,6 +9,8 @@
 #     verify.sh library FOLDER   runs steps 1 and 2, checks Rattle's own library, and saves these results in the folder.
 #                        If a later part finds the folder as /library, it does not check the library again. The parts
 #                        proofs and all never use it, so they check everything from zero.
+#     verify.sh try VERSION [PART]   runs the parts vllm, web and pair with another version of vLLM, or one of them, and goes
+#                        on after a failure. It needs Docker, and no container.
 #     verify.sh page     runs the commands of docs/vllm.md, on a GPU if there is one. It needs no container, only the
 #                        package in dist/, or its address in the variable PACKAGE. It makes a Python environment in
 #                        the home folder.
@@ -16,7 +18,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PART=${1:-all}
-case $PART in all | docs | proofs | vllm | web | pair | bugs | wheel | library | page) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
+case $PART in all | docs | proofs | vllm | web | pair | bugs | wheel | library | page | try) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
 part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
@@ -77,11 +79,40 @@ for crate in sorted(os.path.dirname(build) for build in glob.glob("*/BUILD.bazel
     for page in ("docs/structure.md",):
         if not re.search(rf"`{crate}[`/]", text[page]):
             problems.append(f"{page} does not name the crate {crate}")
+# The package, the image for the tests and the setup name the same version of vLLM.
+version = re.search(r'^VLLM = "(.*)"', open("vllm_plugin/src/notattle_vllm/__init__.py").read(), re.M)[1]
+for file, line in (("Dockerfile", f"ARG VLLM={version}\n"), ("docs/vllm.md", f"exactly vLLM {version}."), ("CHANGELOG.md", f"For vLLM {version}.")):
+    if line not in open(file, encoding="utf-8").read():
+        problems.append(f"{file} names another version of vLLM than {version}")
 print("\n".join(problems) or f"{len(pages)} pages: every link works, and the counts fit")
 sys.exit(bool(problems))
 PYTHON
 fi
 if [ "$PART" = docs ]; then echo "verify: the part docs gave the expected result"; exit; fi
+
+if [ "$PART" = try ]; then
+version=${2:?a version of vLLM} results=()
+step "Our tests with vLLM $version"
+# Without a token, GitHub answers only a few of these questions for each address, and its own machines share theirs.
+curl -fsSL --retry 3 ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} -o "$LOG" "https://api.github.com/repos/vllm-project/vllm/releases/tags/v$version" ||
+  stop "GitHub does not say what vLLM $version has"
+read -r file sha256 < <(
+  python3 -c 'import json, sys
+for one in json.load(sys.stdin)["assets"]:
+    if "+cpu-" in one["name"] and one["name"].endswith("x86_64.whl"): print(one["name"].replace("+", "%2B"), one["digest"].removeprefix("sha256:"))' <"$LOG") ||
+  stop "vLLM $version has no package for a CPU"
+docker build -t "notattle-try:$version" --build-arg VLLM="$version" --build-arg VLLM_FILE="$file" --build-arg VLLM_SHA256="$sha256" \
+  --build-arg PACKAGES=/dev/null . || stop "the image with vLLM $version"
+step "The parts of vLLM that the adapter needs"
+if docker run --rm "notattle-try:$version" python3 vllm_plugin/parts.py; then results+=("the parts of vLLM: as we know them"); else results+=("the parts of vLLM: changed"); fi
+for one in ${3:-vllm web pair}; do
+  if docker run --rm --shm-size 2g "notattle-try:$version" bash verify.sh "$one"; then results+=("$one: passed"); else results+=("$one: FAILED"); fi
+done
+step "The result with vLLM $version"
+printf '%s\n' "${results[@]}"
+case "${results[*]}" in *FAILED*) exit 1 ;; esac
+exit
+fi
 
 if [ "$PART" = page ]; then
 step "The commands of docs/vllm.md"
@@ -205,15 +236,19 @@ refused() { # NAME PATTERN [REASONS]
 }
 
 if part vllm || part web || part pair; then
-step "6. The package for vLLM 0.36.0"
+VLLM=$(sed -n 's/^VLLM = "\(.*\)"/\1/p' vllm_plugin/src/notattle_vllm/__init__.py)
+step "6. The package for vLLM $VLLM"
 RUNS=$(mktemp -d)
 export PYTHONDONTWRITEBYTECODE=1
+if [ "$VLLM" != "$(sed -n 's/^ARG VLLM=//p' Dockerfile)" ]; then echo "a trial of vLLM $VLLM, so its packages and parts are not compared here"; else
 # Two lines name a file instead of a version: vLLM, and triton, whose address is in vLLM's own list.
 for sha256 in e1e801079127b367afb9404728bc55ad78134ad55d0e1b0c463f64e72e08f083 693f657501e6d791e889d5fd880d3b84a9bf4d8f3087dbb685534bb8533361fa; do
   pip freeze 2>/dev/null | grep -q " @ .*#sha256=$sha256$" || stop "another file of vLLM or triton"
 done
 pip freeze 2>/dev/null | grep -v ' @ ' | diff - vllm_plugin/packages.txt || stop "another version of a Python package"
 echo "vLLM $(python3 -c 'import importlib.metadata as m; print(m.version("vllm"))') and $(wc -l <vllm_plugin/packages.txt) packages, each with the version in vllm_plugin/packages.txt"
+python3 vllm_plugin/parts.py || stop "a part of vLLM changed"
+fi
 pack "$RUNS/wheel" >"$LOG" 2>&1 || { cat "$LOG"; stop "the package"; }
 pip install --root-user-action=ignore --no-index --no-deps --quiet "$RUNS"/wheel/*.whl || stop "the installation of the package"
 sha256sum "$RUNS"/wheel/*.whl | sed "s@$RUNS/wheel/@@"
@@ -242,6 +277,7 @@ echo "The same with --no-async-scheduling:"
 NOTATTLE_SYNC=1 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/memory.py "$CHAT" >"$LOG" 2>&1 || { tail -40 "$LOG"; stop "memory.py"; }
 grep '^memory' "$LOG"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/web.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "web.py"; }
+LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/timing.py "$CHAT" check 60 2>"$LOG" || { cat "$LOG"; stop "timing.py"; }
 fi
 if part pair; then
 step "6c. Two vLLM processes that share the work"

@@ -2,7 +2,7 @@
 
 vLLM saves what the model remembers of a prompt, and reuses it for the next prompt that starts with the same text. With this package, a proved program decides who may reuse what: a user gets only their own saved context, and the public text that you name. You keep `vllm serve`, and you do not need another server, a list of keys or a list of users.
 
-It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.36.0. We tested it on CPUs and on NVIDIA Tesla T4s, [a small GPU](#tests-on-a-gpu). On a GPU, vLLM 0.36.0 needs a driver for CUDA 13.
+It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.36.0. We tested it on CPUs and on NVIDIA Tesla T4s, [a small GPU](#tests-on-a-gpu). On a GPU, vLLM 0.36.0 needs a driver for CUDA 13. Each version of the package works with one version of vLLM, and refuses to start with another one. [The changes](../CHANGELOG.md) say which.
 
 ## Set it up
 

@@ -104,6 +104,23 @@ Most of the time goes to the proofs of Rattle's own library, which only change w
 
 Each push to `main` runs the full verification again, unless only documents changed. The workflows are in [`.github/workflows/`](../.github/workflows).
 
+## Support a new vLLM version
+
+vLLM has no fixed interface for a block manager, so any version can change what our adapter needs. That is why each version of the package works with exactly one version of vLLM, and refuses all others. If we change to another vLLM, the second number of our version goes up, as from 0.1.0 to 0.2.0. A repair for the same vLLM raises the third one.
+
+GitHub looks for a new vLLM once a week with [`new-vllm.yml`](../.github/workflows/new-vllm.yml), and tries it. To try any version yourself, you need Docker:
+
+```sh
+bash verify.sh try 0.35.0
+```
+
+1. Read what it says about the parts of vLLM. [`parts.py`](../vllm_plugin/parts.py) lists everything that the adapter uses or replaces, and what we assume about it. The run names each part that changed.
+2. Read the new code of each changed part, and decide whether the assumption is still true. A green test does not replace this, because the tests cannot see every order of events. Look also for a new setting that changes who may use a block or when, because the adapter has to refuse it.
+3. Repair the adapter. If a rule of the manager has to change, open an issue first.
+4. Set the new version in `VLLM` in `vllm_plugin/src/notattle_vllm/__init__.py`, the three lines in the `Dockerfile`, `verify.sh` (the checksums of the files of vLLM and triton), `packages.txt` (from `pip freeze` in the image of the trial, without the lines with ` @ `), and the documents that name it. `verify.sh docs` finds some that you forgot.
+5. Write the new fingerprints in that image with `python3 vllm_plugin/parts.py write`.
+6. Run everything, also [the notebooks](#test-on-a-gpu), and then [make a release](#make-a-release).
+
 ## Make a release
 
 Only the maintainer can do this. A version on PyPI can never be replaced, also after a delete.

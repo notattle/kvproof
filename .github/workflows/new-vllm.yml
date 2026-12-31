@@ -1,0 +1,62 @@
+# Looks once a week for a new version of vLLM, and runs our tests with it. It changes and publishes nothing. If a test
+# fails, the run is red, and GitHub tells the maintainer. The guide says what to do then: docs/development.md.
+name: New vLLM
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A version of vLLM, or nothing for the newest one
+
+permissions: {}
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.newest.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the newest version with ours
+        id: newest
+        run: |
+          ours=$(sed -n 's/^VLLM = "\(.*\)"/\1/p' vllm_plugin/src/notattle_vllm/__init__.py)
+          newest=${WANTED:-$(curl -fsSL https://pypi.org/pypi/vllm/json | jq -r .info.version)}
+          [[ $newest =~ ^[0-9][0-9a-z.]*$ ]]
+          echo "NoTattle is for vLLM $ours. This run looks at $newest." | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$newest" != "$ours" ]; then echo "version=$newest" >>"$GITHUB_OUTPUT"; fi
+        env:
+          WANTED: ${{ inputs.version }}
+
+  try:
+    needs: look
+    if: needs.look.outputs.version != ''
+    name: ${{ matrix.part }} with vLLM ${{ needs.look.outputs.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [vllm, web, pair]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Try it
+        run: |
+          set -o pipefail
+          bash verify.sh try "$VERSION" "$PART" | tee output || status=$?
+          { echo '```'; sed -n '/^=== The parts of vLLM/,/^=== 1\./p; /^=== The result/,$p' output | grep -v '^=== 1\.'; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          exit "${status:-0}"
+        env:
+          VERSION: ${{ needs.look.outputs.version }}
+          PART: ${{ matrix.part }}
+          GH_TOKEN: ${{ github.token }}
