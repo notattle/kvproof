@@ -1,4 +1,4 @@
-"""What can Ben find out from the time that an answer takes? `timing.py MODEL SETTING TRIALS [WORDS]`.
+"""What can Ben find out from the time that an answer takes? `timing.py MODEL SETTING TRIALS [WORDS [QUESTION ...]]`.
 
 Before each trial, a coin decides between two worlds, and Ben has to guess the side of the coin from one time:
 
@@ -60,10 +60,14 @@ def measure(folder: str, setting: str, count: int, words: int, questions=QUESTIO
 
     pick = random.Random(7)
 
-    def some(length: int = words) -> str:
-        return " ".join(f"{pick.choice(WORDS)} {pick.randrange(1000)}" for _ in range(length // 2))
+    def text_of(pairs: list[str]) -> str:
+        return "Text: " + " ".join(pairs)
 
-    public = some()
+    def some(length: int = words) -> str:
+        return text_of([f"{pick.choice(WORDS)} {pick.randrange(1000)}" for _ in range(length // 2)])
+
+    public_pairs = [f"{pick.choice(WORDS)} {pick.randrange(1000)}" for _ in range(words // 2)]
+    public = text_of(public_pairs)
     path = Path(folder) / "public.txt"
     path.write_text(public)
     ours = setting in ("notattle", "leak")
@@ -92,7 +96,8 @@ def measure(folder: str, setting: str, count: int, words: int, questions=QUESTIO
         ben, text = f"ben-{next(names)}", some()
         other, short = some(), some(10)
         if question == "public":
-            return ask(ben, public if side else other, short)
+            # The other text has the same pairs in another order, so it has as many tokens. Otherwise its length tells Ben the answer.
+            return ask(ben, public if side else text_of(pick.sample(public_pairs, len(public_pairs))), short)
         if question == "private":
             ask("ana", public, text if side else other)
             return ask(ben, public, text)
@@ -132,7 +137,7 @@ def main() -> None:
     words = int(sys.argv[4]) if sys.argv[4:] else 200
     with tempfile.TemporaryDirectory() as folder:
         if setting != "check":
-            measure(folder, setting, count, words)
+            measure(folder, setting, count, words, sys.argv[5:] or QUESTIONS)
             return
         for setting in ("leak", "notattle"):
             for question, (right, tried) in measure(folder, setting, count, words, ("private", "together")).items():

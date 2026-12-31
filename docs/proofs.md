@@ -80,7 +80,7 @@ Bazel's strictest isolation does not work in every container, so `.bazelrc` sele
 
 - A wrong user ID. Whoever can send a request with a user's ID counts as that user. [What you have to do](vllm.md#what-you-have-to-do) says how to prevent that.
 - What vLLM does with a block. The proof is about which block a request gets, and not about the data that vLLM reads, writes or sends back.
-- Timing. A prompt whose context is saved gets an answer faster, so anybody can find out which starts are public. We also have no proof about how long a search takes.
+- Timing. A prompt whose context is saved gets an answer faster, so anybody can find out which starts are public. Anybody can also notice that others are busy, because all users share one machine. In [a test on a CPU](vllm.md#what-the-time-of-an-answer-tells), a user guessed both at least 90% of the time, but learned nothing about another user's private text. That is a measurement, and we have no proof about time.
 - Old blocks that make room. When many requests of one user need memory, idle blocks of other users are forgotten. So a user who measures time can learn that others are busy, and can make their next answers slower. No data moves between them.
 - Which block of a text a request waits for. That is the first one that it cannot find, and blocks that were forgotten to make room for others can change it.
 - Wiping. The block manager never touches the memory. A request can only be told to reuse a block that was filled for its user or for everybody, but the old bytes of a block stay there until vLLM writes over them.

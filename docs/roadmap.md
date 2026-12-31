@@ -14,8 +14,8 @@
 This is the smallest version that we would ask others to use (the MVP). It is ready when these three things are done:
 
 1. A release on PyPI, so that one `pip install` is enough and nobody has to build the package.
-2. A clear way to support the next vLLM version. The package works only with vLLM 0.36.0 today.
-3. A small test of what a user can learn about others from the time that an answer takes. [We know that it is not nothing](proofs.md#what-is-not-covered), and the test shows how much.
+2. A clear way to support the next vLLM version. This is done: [the guide](development.md#support-a-new-vllm-version) has one command that tries another version, and GitHub looks for a new one each week. The package works only with vLLM 0.36.0 today.
+3. A small test of what a user can learn about others from the time that an answer takes. This is done: [the results](vllm.md#what-the-time-of-an-answer-tells) are on the setup page.
 
 ## Long term
 

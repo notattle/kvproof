@@ -176,7 +176,7 @@ On a GPU, it also refuses transfers through normal memory (`"kv_buffer_device": 
 - Tested: the Python adapter between vLLM and the manager, and the step that turns your public text into tokens. If that step gives other tokens than vLLM, nothing is shared from there on.
 - Trusted: vLLM itself, the model and the hardware. vLLM is not proved. It has to use only the blocks that it was given, and to say truthfully when a step ended.
 
-Other users can still notice some things from the time that an answer takes. [What is not covered](proofs.md#what-is-not-covered) has the list.
+Other users can still notice [some things from the time](#what-the-time-of-an-answer-tells) that an answer takes. [What is not covered](proofs.md#what-is-not-covered) has more limits.
 
 ## Limits
 
@@ -216,6 +216,27 @@ The adapter has to do its part, and that is only tested: it reports each step wh
 - We stopped the manager while the server ran. The next request got the status 500, and vLLM stopped with an error that names the reason.
 
 GitHub also runs the commands of this page on a clean machine.
+
+## What the time of an answer tells
+
+A saved context makes an answer faster, so time can tell a secret. [`timing.py`](../vllm_plugin/timing.py) starts a real `vllm serve` and lets Ben guess. Before each try, a coin decides whether the thing is true. Ben then sends one request and sees only how long it takes. He first gets 200 tries with the answer, to learn what fast and slow mean, and then he guesses 200 others. If he is right half of the time, he learns nothing.
+
+This is how often he was right on a CPU, with SmolLM2-135M-Instruct. Each setting ran on its own machine. The range is where the true number lies in 95 of 100 such tests:
+
+| What Ben tries to find out | vLLM without the user's ID | vLLM with the ID | NoTattle |
+|---|---|---|---|
+| Did Ana send this private text before? | 100% (97% to 100%) | 44% (37% to 50%) | 46% (39% to 52%) |
+| Does Ana send this private text now? | 98% (95% to 99%) | 52% (45% to 58%) | 51% (44% to 58%) |
+| Is this start of a text public? | 100% (98% to 100%) | 46% (40% to 53%) | 90% (84% to 93%) |
+| Is somebody else busy? | 100% (97% to 100%) | 100% (98% to 100%) | 97% (94% to 99%) |
+
+vLLM hides Ana's text in this test as well as NoTattle does, if each request has the user's ID. The difference is the proof about the blocks, and that NoTattle refuses a request without an ID. vLLM with the ID shares no text between users, so there is nothing public to find.
+
+In this test, Ben could not find out what Ana wrote. But two things stay visible with NoTattle. Ben can find out whether a text is public, because all users share it. And he can notice that the machine is busy. If a system prompt has to stay secret, do not name it as public text.
+
+To see whether the test finds a leak at all, we made a mistake in the adapter on purpose: it gave all requests the same user. Ben then guessed 100 of 100 right for Ana's earlier text, and 98 of 100 while her request still ran.
+
+The test has limits. Ben sends one request for each guess, over a connection on the same machine, and Ana sends at most one. With many more tries, a smaller difference can become visible. GitHub runs a short version of this test for each change.
 
 ## Tests of the real memory
 
