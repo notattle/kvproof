@@ -8,7 +8,7 @@ vLLM saves what the model remembers of a prompt (the KV cache), and reuses it fo
 
 - Proved: if a change breaks one of the rules, the program does not build.
 - One argument for `vllm serve`: no extra server and no list of users.
-- Public text is still shared: all users can reuse a system prompt that you name.
+- All users can still share a system prompt that you name.
 - About as fast as plain vLLM in [our tests](#tests-and-speed).
 
 This is a research project. Do not use it for real customers yet.
