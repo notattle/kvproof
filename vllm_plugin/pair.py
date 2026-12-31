@@ -84,7 +84,7 @@ class Pair:
         process, log = self.servers[port]
         wait_for(lambda: healthy(port) or process.poll() is not None, 600, f"the server on {port} did not start")
         assert process.poll() is None, log.read_text(errors="replace")[-6000:]
-        assert not self.ours or "NoTattle 0.1.0 is on" in log.read_text(errors="replace")
+        assert not self.ours or re.search(r"NoTattle \S+ is on", log.read_text(errors="replace"))
 
     def kill(self, port: int) -> None:
         process, _ = self.servers.pop(port)
