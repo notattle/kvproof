@@ -14,11 +14,11 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-FILES = ["verify.sh", "docs/vllm.md", *(f"vllm_plugin/{name}" for name in ("gpu.sh", "cancel.py", "compare.py", "memory.py", "overlap.py", "speed.py", "web.py"))]
+FILES = ["verify.sh", "docs/vllm.md", *(f"vllm_plugin/{name}" for name in ("gpu.sh", "cancel.py", "compare.py", "memory.py", "overlap.py", "speed.py", "web.py", "faults.py", "nixl.txt", "pair.py", "pair_memory.py", "pair_speed.py"))]
 
 INTRO = """# NoTattle on a GPU
 
-This notebook tests the [NoTattle](https://github.com/notattle/notattle) package for vLLM 0.36.0 on one NVIDIA GPU.
+This notebook tests the [NoTattle](https://github.com/notattle/notattle) package for vLLM 0.36.0 on NVIDIA GPUs.
 
 1. Turn on a GPU (on Kaggle: Settings, Accelerator, GPU T4 x2) and the internet.
 2. Run it from start to end. On Kaggle, Save Version with "Save & Run All" also works after you close the page.

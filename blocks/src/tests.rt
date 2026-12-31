@@ -18,6 +18,7 @@ const BEGUN: u8 = 6;
 const UNKNOWN: u8 = 7;
 const REFUSED: u8 = 8;
 const IDLE: u8 = 9;
+const SENT: u8 = 10;
 
 // ---- The messages
 
@@ -124,6 +125,37 @@ fn begin(manager: &mut Manager, request: u64, to: usize) -> u64 {
     let answer = read::answer(manager, &message);
     assert!(answer[0] == BEGUN);
     ticket(&answer, 1)
+}
+
+/// The work, the user and the tokens. `None` if the manager refuses.
+#[partial]
+#[unconfined]
+fn send(manager: &mut Manager, request: u64, count: usize) -> Option<(u64, Vec<u8>, Vec<u32>)> {
+    let mut message = ticket_message(10, request);
+    small(&mut message, count);
+    let answer = read::answer(manager, &message);
+    if answer == vec![REFUSED] {
+        return None;
+    }
+    assert!(answer[0] == SENT);
+    let at = 13 + number(&answer, 9);
+    let mut tokens = Vec::new();
+    for token in list(&answer, at) {
+        tokens.push(token as u32);
+    }
+    Some((ticket(&answer, 1), answer[13..at].to_vec(), tokens))
+}
+
+/// The answer to `receive`, as bytes.
+#[partial]
+#[unconfined]
+fn receive(manager: &mut Manager, request: u64, to: usize, user: &[u8], tokens: &[u32]) -> Vec<u8> {
+    let mut message = ticket_message(11, request);
+    small(&mut message, to);
+    small(&mut message, user.len());
+    message.extend_from_slice(user);
+    words(&mut message, tokens);
+    read::answer(manager, &message)
 }
 
 #[partial]
@@ -505,6 +537,74 @@ fn nobody_waits_for_a_request_that_stopped_or_failed() {
     assert!(!waits(&mut manager, ANA, &[1, 2]));
 }
 
+#[test]
+#[partial]
+#[unconfined]
+fn a_transfer_carries_the_context_of_one_user_to_the_same_user() {
+    let mut sender = manager(4);
+    let mut receiver = manager(4);
+    let (from, _) = start(&mut sender, ANA, &[1, 2, 3, 4]);
+    grow(&mut sender, from, 2);
+    // Nothing is written yet.
+    assert!(send(&mut sender, from, 4).is_none());
+    let step = begin(&mut sender, from, 4);
+    end(&mut sender, step, true);
+    let (sending, user, tokens) = send(&mut sender, from, 4).unwrap();
+    assert!(user == ANA.to_vec() && tokens == vec![1, 2, 3, 4]);
+    let (to, _) = start(&mut receiver, ANA, &[1, 2, 3, 4]);
+    grow(&mut receiver, to, 2);
+    let answer = receive(&mut receiver, to, 4, &user, &tokens);
+    assert!(answer[0] == BEGUN);
+    // Nobody finds a block that is still on its way.
+    assert!(found(&mut receiver, ANA, &[1, 2, 3, 4]) == 0);
+    end(&mut receiver, ticket(&answer, 1), true);
+    assert!(found(&mut receiver, ANA, &[1, 2, 3, 4]) == 2 && found(&mut receiver, BEN, &[1, 2, 3, 4]) == 0);
+    // The sender's blocks stay reserved until the transfer ended, also after the request stopped.
+    stop(&mut sender, from);
+    assert!(idle(&mut sender) == 2);
+    end(&mut sender, sending, true);
+    assert!(idle(&mut sender) == 4);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_transfer_for_another_user_or_another_text_is_refused() {
+    let mut manager = manager(4);
+    let (request, _) = start(&mut manager, BEN, &[1, 2, 3, 4]);
+    grow(&mut manager, request, 2);
+    assert!(receive(&mut manager, request, 4, ANA, &[1, 2, 3, 4]) == vec![REFUSED]);
+    assert!(receive(&mut manager, request, 4, BEN, &[1, 2, 3, 5]) == vec![REFUSED]);
+    assert!(receive(&mut manager, request, 2, BEN, &[1, 2]) == vec![REFUSED]);
+    assert!(receive(&mut manager, request, 4, BEN, &[1, 2, 3, 4, 5]) == vec![REFUSED]);
+    assert!(receive(&mut manager, request + 1, 4, BEN, &[1, 2, 3, 4]) == vec![UNKNOWN]);
+    // After a refusal, the request reads its prompt itself.
+    let step = begin(&mut manager, request, 4);
+    end(&mut manager, step, true);
+    assert!(found(&mut manager, BEN, &[1, 2, 3, 4]) == 2);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn nobody_finds_a_block_after_a_transfer_that_failed_or_was_cancelled() {
+    let mut manager = manager(4);
+    let (one, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    grow(&mut manager, one, 2);
+    let failed = ticket(&receive(&mut manager, one, 4, ANA, &[1, 2, 3, 4]), 1);
+    end(&mut manager, failed, false);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
+    stop(&mut manager, one);
+    let (two, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    grow(&mut manager, two, 2);
+    let cancelled = ticket(&receive(&mut manager, two, 4, ANA, &[1, 2, 3, 4]), 1);
+    stop(&mut manager, two);
+    // Its blocks can still change, so nobody else gets them.
+    assert!(idle(&mut manager) == 2);
+    end(&mut manager, cancelled, true);
+    assert!(idle(&mut manager) == 4 && found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
+}
+
 // ---- Random messages
 
 struct Dice(u64);
@@ -542,6 +642,8 @@ struct Seen {
     filled: usize,
     waits: usize,
     shared: usize,
+    sent: usize,
+    received: usize,
 }
 
 const USERS: [&[u8]; 3] = [b"ana", b"ben", b""];
@@ -568,7 +670,7 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
         if !slow.tasks.is_empty() && dice.roll(8) > 0 {
             task = slow.tasks[dice.roll(slow.tasks.len())].ticket;
         }
-        let mut kind = dice.roll(12);
+        let mut kind = dice.roll(14);
         if usual > 0 && dice.roll(6) > 0 {
             kind = usual;
             usual = match usual { 3 => 5, 5 => 7, _ => 0 };
@@ -699,6 +801,54 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
                     }
                 }
             }
+            12 => {
+                let count = match slow.person(person) {
+                    Some(at) => if dice.roll(3) > 0 { slow.written(at) } else { dice.roll(9) },
+                    None => dice.roll(9),
+                };
+                let sent = send(&mut manager, person, count);
+                let expected = match slow.person(person) {
+                    Some(at) => slow.send(at, count),
+                    None => None,
+                };
+                seen.sent += sent.is_some() as usize;
+                assert!(sent == expected);
+            }
+            13 => {
+                // Mostly the right user and the right tokens.
+                let mut user = USERS[dice.roll(3)].to_vec();
+                let mut text = dice.text(7);
+                let mut to = dice.roll(9);
+                if let Some(at) = slow.person(person) {
+                    if dice.roll(6) > 0 {
+                        user = slow.persons[at].user.to_vec();
+                    }
+                    if dice.roll(6) > 0 {
+                        text = slow.persons[at].text.to_vec();
+                    }
+                    if dice.roll(6) > 0 {
+                        to = slow.persons[at].tokens.len().min(slow.persons[at].text.len());
+                    }
+                }
+                let answer = receive(&mut manager, person, to, &user, &text);
+                match slow.person(person) {
+                    None => {
+                        seen.late += 1;
+                        assert!(answer == vec![UNKNOWN]);
+                    }
+                    Some(at) => {
+                        let same = slow.persons[at].user == user && slow.persons[at].text == text;
+                        let work = if same { slow.begin(at, to) } else { None };
+                        match work {
+                            None => assert!(answer == vec![REFUSED]),
+                            Some(expected) => {
+                                seen.received += 1;
+                                assert!(answer.len() == 9 && answer[0] == BEGUN && ticket(&answer, 1) == expected);
+                            }
+                        }
+                    }
+                }
+            }
             10 => if dice.roll(6) == 0 {
                 assert!(read::answer(&mut manager, &[8]) == vec![DONE]);
                 slow.clear();
@@ -736,16 +886,17 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
 #[unconfined]
 fn the_slow_model_agrees_on_100000_random_sequences() {
     let mut dice = Dice(88172645463325252);
-    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0, waits: 0, shared: 0 };
+    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0, waits: 0, shared: 0, sent: 0, received: 0 };
     for _ in 0..100000 {
         sequence(&mut dice, &mut seen);
     }
     println!(
-        "100000 sequences, {} messages: {} blocks reused ({} of them public), {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end, {} waits",
-        seen.messages, seen.reused, seen.shared, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled, seen.waits
+        "100000 sequences, {} messages: {} blocks reused ({} of them public), {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end, {} waits, {} sent, {} received",
+        seen.messages, seen.reused, seen.shared, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled, seen.waits, seen.sent, seen.received
     );
     assert!(seen.reused > 30000 && seen.full > 1000 && seen.cancelled > 1000 && seen.failed > 1000 && seen.late > 1000);
     assert!(seen.waits > 1000 && seen.shared > 1000 && seen.reused > seen.shared + 1000);
+    assert!(seen.sent > 1000 && seen.received > 1000);
 }
 
 #[test]

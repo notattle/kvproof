@@ -59,7 +59,7 @@ If every step gives the expected result, the exit status is 0. Otherwise it is n
 
 The titles of the steps in `verify.sh` say what it checks.
 
-To run one part, name it. The parts are `proofs`, `vllm`, `web` and `bugs`. The start of the script also names a few small ones that are not in the full run. For example:
+To run one part, name it. The parts are `proofs`, `vllm`, `web`, `pair` and `bugs`. The start of the script also names a few small ones that are not in the full run. For example:
 
 ```sh
 docker run --rm --shm-size 2g notattle bash verify.sh proofs
@@ -72,8 +72,8 @@ Test on your computer first. Choose the row that fits your change:
 | You changed | Run |
 |---|---|
 | Only documents | `bash verify.sh docs`, which needs no container |
-| `blocks` or `plug` | Build and test the crate, then `verify.sh bugs`, `verify.sh vllm` and `verify.sh web` in the image |
-| `vllm_plugin` | `verify.sh vllm` and `verify.sh web` in the image. For a change that a GPU can notice, also [the notebook](#test-on-a-gpu) |
+| `blocks` or `plug` | Build and test the crate, then `verify.sh bugs`, `verify.sh vllm`, `verify.sh web` and `verify.sh pair` in the image |
+| `vllm_plugin` | `verify.sh vllm`, `verify.sh web` and `verify.sh pair` in the image. For a change that a GPU can notice, also [the notebook](#test-on-a-gpu) |
 | A contract, an invariant or a file in `specs/` | The same as for `blocks`, and also `verify.sh proofs` in the image |
 | The commands in `docs/vllm.md` | `bash verify.sh page` on a Linux machine without a GPU, after you made the package. GitHub also runs it. |
 | `verify.sh`, `Dockerfile` or `.bazelrc` | Everything |
@@ -85,7 +85,7 @@ Build the image again before you run a part in it, because it has a copy of your
 GitHub's free machines have no GPU, so a person has to start this test. A notebook has the package and its GPU tests, and it runs on a free GPU of Kaggle or Google Colab. Commit first, because the report names the commit.
 
 1. Make the package, as in the first step of [NoTattle for vLLM](vllm.md#set-it-up).
-2. Make the notebook: `python3 vllm_plugin/notebook.py dist/notattle_vllm-*.whl tests notattle-gpu.ipynb`. Do not commit it. For the speed, make two more with `speed` and `speed-large` in the place of `tests`. A free session can be too short for all three together.
+2. Make the notebook: `python3 vllm_plugin/notebook.py dist/notattle_vllm-*.whl tests notattle-gpu.ipynb`. Do not commit it. For the speed, make two more with `speed` and `speed-large` in the place of `tests`. A free session can be too short for all three together. With `pair`, the notebook tests two vLLM processes on two GPUs, and compares their speed too. On Kaggle, choose GPU T4 x2 for it.
 3. Import the file on Kaggle, turn on the GPU and the internet, and run everything.
 4. Read `report.txt`. Its last line has to say `FAILED PARTS: 0`.
 
@@ -98,7 +98,7 @@ On your own machine with an NVIDIA GPU, `bash vllm_plugin/gpu.sh FOLDER` runs th
 3. Open the pull request. Say what changed, why, what you ran and what you did not run. Say it clearly if a contract changed.
 4. GitHub checks the documents on every push. If you are no maintainer, one has to allow each of these runs. It does not run the full verification by itself, because that needs several machines.
 5. A maintainer reads the change and writes the comment `/verify`. The comment must have only this word. The result shows as the status `verify` on the commit.
-6. After a new push, the status is gone, and a maintainer has to write `/verify` again. GitHub allows a merge into `main` only if the last commit has a green `docs` and a green `verify`, and nobody can push to `main` directly. If a pull request changes only documents, `/verify` skips the proofs and is done in seconds. The exception is `docs/vllm.md`, because the verification runs its commands.
+6. After a new push, the status is gone, and a maintainer has to write `/verify` again. If a job fails while vLLM starts, read its last step. If it says `invalid opcode`, the machine's processor misses an instruction that vLLM's package for a CPU uses, so run the failed jobs again. GitHub allows a merge into `main` only if the last commit has a green `docs` and a green `verify`, and nobody can push to `main` directly. If a pull request changes only documents, `/verify` skips the proofs and is done in seconds. The exception is `docs/vllm.md`, because the verification runs its commands.
 
 Most of the time goes to the proofs of Rattle's own library, which only change with the compiler. So a run on `main` saves these results in GitHub's cache, and most jobs reuse them. The jobs `proofs` and `page` never do, and check everything from zero. A run for a pull request cannot save results, so it cannot put in a wrong one.
 

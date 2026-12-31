@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -761,7 +761,7 @@
+             return Begun::Unknown;
+         };
+         let request = &self.requests[at];
+-        if request.user.as_slice() != user || request.tokens.as_slice() != tokens {
++        if request.user.as_slice() != user || request.tokens.len() != tokens.len() {
+             return Begun::Refused;
+         }
+         self.begin(ticket, to)

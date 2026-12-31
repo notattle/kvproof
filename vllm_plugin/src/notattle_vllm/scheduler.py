@@ -9,10 +9,16 @@ and when a step really ended.
 
 With async scheduling, vLLM plans a step before the one before it ended. So a request can have two steps at
 once, and the manager knows both. The tokens of a step are known only when it ends.
+
+Two vLLM processes can share the work: one reads the prompt (the sender), and the other gets the saved context and
+writes the answer (the receiver). A transfer is work for the manager too. The sender's answer has a message for the
+receiver, and it goes through the backend. This file adds the user and the tokens to that message, and the receiver's
+manager compares them.
 """
 
 import struct
 import subprocess
+import time
 from collections import deque
 from pathlib import Path
 
@@ -22,13 +28,14 @@ from vllm.v1.core.sched import scheduler as vllm_scheduler
 from vllm.v1.core.sched.async_scheduler import AsyncScheduler
 from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from vllm.v1.metrics.stats import PrefixCacheStats
+from vllm.v1.request import RequestStatus
 
 import notattle_vllm
-from notattle_vllm.checks import refuse_arguments, refuse_request
+from notattle_vllm.checks import TOKENS, USER, message_problem, refuse_arguments, refuse_request
 from notattle_vllm.public import public_tokens
 
 PLUG = Path(__file__).with_name("plug")
-BAD, STARTED, FOUND, GIVEN, FULL, DONE, BEGUN, UNKNOWN, REFUSED, IDLE = range(10)
+BAD, STARTED, FOUND, GIVEN, FULL, DONE, BEGUN, UNKNOWN, REFUSED, IDLE, SENT = range(11)
 
 
 class Manager:
@@ -145,6 +152,24 @@ class Manager:
         self.next += len(jobs)
         return jobs
 
+    def send_blocks(self, ticket: int, count: int) -> tuple[int, bytes, list[int]]:
+        """Reserves the blocks of a request for a transfer: the number of this work, the user, the first `count` tokens."""
+        answer = self.send(struct.pack("<BQI", 10, ticket, count))
+        self._expect(answer, SENT)
+        self.next += 1
+        job, length = struct.unpack_from("<QI", answer, 1)
+        (tokens,) = struct.unpack_from("<I", answer, 13 + length)
+        return job, answer[13 : 13 + length], list(struct.unpack_from(f"<{tokens}I", answer, 17 + length))
+
+    def receive(self, ticket: int, to: int, user: bytes, tokens: list[int]) -> int | None:
+        """Starts a transfer into the blocks of a request. `None` means that the context is not for this request."""
+        answer = self.send(struct.pack("<BQII", 11, ticket, to, len(user)) + user + self._text(tokens))
+        if answer[0] == REFUSED:
+            return None
+        self._expect(answer, BEGUN)
+        self.next += 1
+        return struct.unpack_from("<Q", answer, 1)[0]
+
     def text(self, ticket: int, tokens: list[int]) -> None:
         self.later.append(struct.pack("<BQ", 4, ticket) + self._text(tokens))
 
@@ -172,11 +197,12 @@ class Manager:
 class _Held:
     """What the manager gave one request."""
 
-    __slots__ = ("ticket", "blocks", "told")
+    __slots__ = ("ticket", "blocks", "reused", "told")
 
     def __init__(self, ticket: int, blocks: list[int], told: int) -> None:
         self.ticket = ticket
         self.blocks = blocks
+        self.reused = len(blocks)
         self.told = told
 
 
@@ -209,6 +235,8 @@ class NoTattleCache:
     public: list[int] = []
     mamba_shared_prefix_checkpoint = False
     reclaim_blocks = None
+    # vLLM hands its own list of blocks to a connector. The one that we allow does not use it.
+    block_pool = None
 
     def __init__(
         self, kv_cache_config, max_model_len, scheduler_block_size, hash_block_size, enable_caching=True,
@@ -235,6 +263,8 @@ class NoTattleCache:
         # vLLM asks `defers_hit` about these blocks, and then lets the request wait for one step.
         self.unfilled = self._blocks([-1])
         self.waits = False
+        # The manager's number for the transfer of each request, until vLLM says that the transfer ended.
+        self.transfers: dict[str, int] = {}
         self.coordinator = _Coordinator(self)
         self.stats = PrefixCacheStats() if collect_stats else None
 
@@ -261,6 +291,9 @@ class NoTattleCache:
         blocks = self._blocks([-1] * count) if count else self.empty_kv_cache_blocks
         return blocks, count * self.size, 0
 
+    def get_computed_blocks_for_connector(self, request, max_cache_hit_length=None):
+        return *self.get_computed_blocks(request, max_cache_hit_length), False
+
     def get_num_cached_tokens(self, request) -> int:
         most = self._most(request)
         return self.manager.look(self._user(request), list(request.all_token_ids), most)[0] * self.size if most else 0
@@ -277,7 +310,7 @@ class NoTattleCache:
         num_encoder_tokens=0, full_sequence_must_fit=False, reserved_blocks=0, has_scheduled_reqs=True,
         skip_zeroing_group_ids=(),
     ):
-        if num_external_computed_tokens or delay_cache_blocks or num_encoder_tokens or num_lookahead_tokens:
+        if bool(num_external_computed_tokens) != delay_cache_blocks or num_encoder_tokens or num_lookahead_tokens:
             raise ValueError("NoTattle does not support this vLLM feature")
         held = self.held.get(request.request_id)
         new = held is None
@@ -285,7 +318,8 @@ class NoTattleCache:
             raise RuntimeError("a running request cannot reuse more blocks")
         reused = num_new_computed_tokens // self.size
         have = reused if new else len(held.blocks)
-        room = min(request.num_computed_tokens + num_new_computed_tokens + num_new_tokens, self.max_model_len)
+        end = request.num_computed_tokens + num_new_computed_tokens + num_external_computed_tokens
+        room = min(end + num_new_tokens, self.max_model_len)
         need = max(0, -(-room // self.size) - have)
         reserve = reserved_blocks
         if has_scheduled_reqs and new:
@@ -310,7 +344,37 @@ class NoTattleCache:
                 return None
         held.blocks += given
         self.held[request.request_id] = held
+        if num_external_computed_tokens:
+            # After a whole prompt arrived, vLLM computes its last token again. So that token is no part of the transfer,
+            # and nobody finds its block before that step ended.
+            job = self.manager.receive(held.ticket, min(end, request.num_tokens - 1), *self._facts(request))
+            if job is None:
+                raise RuntimeError("vLLM wants to fill blocks with context that is not for this request")
+            self.transfers[request.request_id] = job
         return self._blocks(given)
+
+    @staticmethod
+    def _facts(request) -> tuple[bytes, list[int]]:
+        """Whose context the sender saved, and of which tokens."""
+        return request.kv_transfer_params[USER].encode(), request.kv_transfer_params[TOKENS]
+
+    def may_receive(self, request) -> bool:
+        """Asks the manager whether this context is for this request. For the question, it starts one without blocks."""
+        ticket, _, _ = self.manager.start(self._user(request), list(request.all_token_ids), 0, 0, 0)
+        job = self.manager.receive(ticket, 0, *self._facts(request))
+        if job is not None:
+            self.manager.end([job], True)
+        self.manager.stop(ticket)
+        return job is not None
+
+    def start_sending(self, request) -> dict:
+        """Reserves the blocks of a finished request until the transfer ended. The receiver needs what it returns."""
+        job, user, tokens = self.manager.send_blocks(self.held[request.request_id].ticket, request.num_computed_tokens)
+        self.transfers[request.request_id] = job
+        return {USER: user.decode(), TOKENS: tokens}
+
+    def end_transfer(self, request_id: str, well: bool) -> None:
+        self.manager.end([self.transfers.pop(request_id)], well)
 
     def tell(self, request) -> None:
         """Gives the manager the tokens that it does not know yet. It fills no block whose tokens it does not know."""
@@ -325,9 +389,23 @@ class NoTattleCache:
         if held is not None:
             self.manager.stop(held.ticket)
 
+    def pop_blocks_for_free(self, request) -> list:
+        """vLLM asks for the blocks that it has to free after the running steps. The manager itself waits for them."""
+        self.free(request)
+        return []
+
     def get_blocks(self, request_id: str) -> KVCacheBlocks:
         held = self.held.get(request_id)
-        return self._blocks(held.blocks) if held else self.empty_kv_cache_blocks
+        if not held:
+            return self.empty_kv_cache_blocks
+        blocks = self._blocks(held.blocks)
+        # A transfer writes to each block without a hash. So the reused ones, which others may read, need one.
+        for block in blocks.blocks[0][: held.reused]:
+            block.block_hash = b"reused"
+        return blocks
+
+    def get_block_ids_for_computed_tokens(self, request_id: str, num_computed_tokens: int) -> tuple[list[int], ...]:
+        return (self.get_block_ids(request_id)[0][: -(-num_computed_tokens // self.size)],)
 
     def get_block_ids(self, request_id: str) -> tuple[list[int], ...]:
         return self.get_blocks(request_id).get_block_ids()
@@ -357,6 +435,11 @@ class NoTattleCache:
 
     def estimate_cached_tokens(self, request) -> int:
         return request.num_computed_tokens // self.size * self.size
+
+    def finalize_partial_tail_offloads(self, request) -> list:
+        return []
+
+    def remove_skipped_blocks(self, **_) -> None: ...
 
     def take_events(self) -> list:
         return []
@@ -392,6 +475,11 @@ class NoTattleScheduler(AsyncScheduler):
         self._async = vllm_config.scheduler_config.async_scheduling
         # The steps that did not end yet, the oldest first, each with the manager's numbers for its work.
         self._running_steps: deque[tuple[object, list[int]]] = deque()
+        # The messages of senders that a request used already, the oldest first, each with the time and the request.
+        self._used_messages: dict[tuple[str, str], tuple[float, str]] = {}
+        self._failed_transfers: set[str] = set()
+        transfer = vllm_config.kv_transfer_config
+        self._lease = transfer.get_from_extra_config("kv_lease_duration", 30) if transfer else 0
         cache = self.kv_cache_manager
         notattle_vllm.logger.info(
             "NoTattle %s is on: %d blocks of %d tokens. Users share the first %d tokens of a chat with the public text.",
@@ -401,8 +489,60 @@ class NoTattleScheduler(AsyncScheduler):
     def add_request(self, request) -> None:
         # vLLM cancels such a request at once, before a step. It only tells other parts that a request was refused.
         if not request.abort_immediately:
-            refuse_request(request)
+            refuse_request(request, self.vllm_config.kv_transfer_config)
+        message = request.kv_transfer_params
+        if self.connector is None:
+            request.kv_transfer_params = None
+        elif message and message.get("do_remote_prefill") and not self._accept_message(request):
+            # vLLM never sees this message, so it reads nothing, and the sender keeps the blocks for the right request.
+            request.kv_transfer_params = None
+            notattle_vllm.logger.warning("NoTattle: the context for %s is not used, and vLLM reads the prompt.", request.request_id)
         super().add_request(request)
+
+    def _accept_message(self, request) -> bool:
+        """Whether this context is for this request, and no request used the message before.
+
+        The sender frees the blocks after the first use. A second one could read what another user wrote there since then.
+        """
+        now, message = time.monotonic(), request.kv_transfer_params
+        # The server refused such a request already. Its sender frees the blocks when their time ran out.
+        if request.abort_immediately or message_problem(message):
+            return False
+        name = (message.get("remote_engine_id"), message.get("remote_request_id"))
+        # vLLM itself refuses a message whose time ran out. So the old ones can go, long after that.
+        while self._used_messages:
+            oldest = next(iter(self._used_messages))
+            since, user = self._used_messages[oldest]
+            if now - since < 10 * self._lease or user in self.requests:
+                break
+            del self._used_messages[oldest]
+        if name in self._used_messages or not self.kv_cache_manager.may_receive(request):
+            return False
+        self._used_messages[name] = (now, request.request_id)
+        return True
+
+    def _connector_finished(self, request):
+        keep, message = super()._connector_finished(request)
+        if keep:
+            message = {**message, **self.kv_cache_manager.start_sending(request)}
+        return keep, message
+
+    def _update_from_kv_xfer_finished(self, kv_connector_output) -> None:
+        cache = self.kv_cache_manager
+        for request_id in kv_connector_output.finished_recving or ():
+            # After a cancel, the transfer only ended. Nobody finds its blocks.
+            waits = self.requests[request_id].status == RequestStatus.WAITING_FOR_REMOTE_KVS
+            cache.end_transfer(request_id, waits and request_id not in self._failed_transfers)
+        self._failed_transfers.clear()
+        for request_id in kv_connector_output.finished_sending or ():
+            cache.end_transfer(request_id, True)
+        super()._update_from_kv_xfer_finished(kv_connector_output)
+
+    def _update_waiting_for_remote_kv(self, request) -> None:
+        if request.request_id in self.failed_recving_kv_req_ids:
+            # vLLM then frees the blocks and starts the request again, so it can still reuse what was there before.
+            request.num_computed_tokens = 0
+        super()._update_waiting_for_remote_kv(request)
 
     def _plan(self, *args, **kwargs):
         """vLLM's own plan for a step, which is smaller after a step in which requests had to wait.
@@ -455,12 +595,18 @@ class NoTattleScheduler(AsyncScheduler):
         output, jobs = self._running_steps.popleft()
         if output is not scheduler_output:
             raise RuntimeError("vLLM ended another step than the oldest one")
+        cache = self.kv_cache_manager
         if jobs:
-            cache = self.kv_cache_manager
             for request_id in scheduler_output.num_scheduled_tokens:
                 if request_id in self.requests:
                     cache.tell(self.requests[request_id])
             cache.manager.end(jobs, True)
+        if transfers := model_runner_output.kv_connector_output:
+            broken = {block - 1 for block in transfers.invalid_block_ids or ()}
+            self._failed_transfers |= set(transfers.failed_recving or ()) | {
+                name for name in transfers.finished_recving or ()
+                if name in cache.held and broken & set(cache.held[name].blocks)
+            }
         return super().update_from_output(scheduler_output, model_runner_output)
 
     def shutdown(self) -> None:

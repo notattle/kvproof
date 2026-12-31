@@ -90,6 +90,7 @@ const BEGUN: u8 = 6;
 const UNKNOWN: u8 = 7;
 const REFUSED: u8 = 8;
 const IDLE: u8 = 9;
+const SENT: u8 = 10;
 
 /// The manager for a program that sends the operator's public text first: the number of its tokens, and then
 /// the tokens. `None` means that the bytes are something else, or that `size` is 0.
@@ -173,6 +174,37 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
         9 => {
             out.push(IDLE);
             put(out, manager.idle());
+        }
+        10 => {
+            let ticket = from.ticket()?;
+            let count = from.number()?;
+            match manager.send(ticket, count) {
+                Some(sent) => {
+                    out.push(SENT);
+                    put_ticket(out, sent.work);
+                    put(out, sent.user.len());
+                    out.extend_from_slice(&sent.user);
+                    put(out, sent.tokens.len());
+                    for &token in &sent.tokens {
+                        out.extend_from_slice(&token.to_le_bytes());
+                    }
+                }
+                None => out.push(REFUSED),
+            }
+        }
+        11 => {
+            let ticket = from.ticket()?;
+            let to = from.number()?;
+            let user = from.name()?;
+            let tokens = from.tokens()?;
+            match manager.receive(ticket, to, &user, &tokens) {
+                Begun::Work(job) => {
+                    out.push(BEGUN);
+                    put_ticket(out, job);
+                }
+                Begun::Refused => out.push(REFUSED),
+                Begun::Unknown => out.push(UNKNOWN),
+            }
         }
         _ => return None,
     }

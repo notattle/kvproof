@@ -19,6 +19,7 @@ Each row is a way in which data can reach the wrong user, and what the code does
 | A request makes a context public | No request can do that. Only the operator can, when vLLM starts. | Only the operator's text |
 | Memory goes to a new request while an old one still uses it | The block manager gives a block away only if no request and no running work holds it. A cancel does not free a block that work still writes. | No early reuse |
 | A late message about old work changes new work | Each request and each piece of work gets a number that is never used again. A message with an old number changes nothing. | Late messages |
+| Saved context comes from another vLLM process, but it belongs to another user or another text | The sender gives the user and the tokens of the context along. The receiver compares both with the request, and every token. | Same transfer |
 | A request reuses a block that is not filled yet, or waits because of another user | A request with the same beginning as a running one waits for it. It only waits for a request of its own user or for public text, and no longer than that request runs and is not broken. | Right wait, No influence on the wait |
 
 ## What is proved
@@ -42,7 +43,9 @@ These rules hold after every sequence of messages, of any length, because each m
 | Right wait | The manager says "wait" only if a running request that isn't broken holds an unfilled block at this place, with exactly the same tokens from the start of the text, and belongs to the same user or has a public block there. If there is such a request, it says "wait". | `right` and `useful` on `wait` |
 | No influence on the wait | For the same place in the text, the private requests of other users can't change whether a request waits. | `no_influence` on `wait` |
 | No wait for lost work | A request that stopped is gone from the list, and one whose work failed is broken. So from the next question on, nobody waits for it. | `honest` on `stop`, `gives_up` on `end`, `right` on `wait` |
-| Late messages | A message with an old, unknown or repeated number changes nothing. No number is used twice. | `late` on `grow`, `text`, `begin`, `end` and `stop`, `new_ticket`, `steady` |
+| Late messages | A message with an old, unknown or repeated number changes nothing. No number is used twice. | `late` on `grow`, `text`, `begin`, `end` and `stop`, `unchanged` on `send` and `receive`, `new_ticket`, `steady` |
+| Same transfer | Received context fills blocks only if it was saved for the user of this request and for exactly the tokens of this request. That is also true for public text. The same rules as for a step hold for the transfer: nobody finds its blocks before it ended well, and they stay reserved until it ended. | `right` and `honest` on `receive` |
+| Only written tokens | A sender gives out only tokens whose context is written, with the user and the tokens of that request. Its blocks stay reserved until the transfer ended, also if the request stopped before. | `honest` on `send` |
 | Usefulness | "Full" is only said if fewer blocks are idle than the engine asked for. If a matching filled block is there, it is found. Work that goes well, in order, makes its blocks findable. | `full` on `grow`, `longest` on `start` and `look`, `useful` on `find` and `end` |
 | Safe reading | No bytes can make the reader of the messages panic or run forever. | `#![total]` in [`blocks/src/lib.rt`](../blocks/src/lib.rt) |
 
@@ -56,7 +59,7 @@ No function has a `requires` clause, which is a condition that the caller must m
 
 ## What is only tested
 
-- The package for vLLM. The adapter is Python and has no proof. It also turns the operator's text into tokens with the model's chat template. [NoTattle for vLLM](vllm.md) has the tests, which use a real web server and look at the real cache memory, on CPUs and on one kind of GPU. In these tests, vLLM has up to two steps of a request at once.
+- The package for vLLM. The adapter is Python and has no proof. It also turns the operator's text into tokens with the model's chat template. [NoTattle for vLLM](vllm.md) has the tests, which use a real web server and look at the real cache memory, on CPUs and on one kind of GPU, also with two processes on two GPUs. In these tests, vLLM has up to two steps of a request at once.
 - How the reader of the messages turns bytes into calls, and the program `plug`. In the tests, 100,000 random sequences with about 5 million messages go through the reader. They have cancels, failures, late messages and requests that have to wait. After each message, the answer has to be the one that a second, slow version of the rules gives. That version is in [`blocks/src/slow.rt`](../blocks/src/slow.rt), and shares no code with the manager. The tests also give 100,000 packages of random bytes to the reader.
 
 ## What we trust
@@ -65,6 +68,8 @@ The proof is only as good as the parts below. If one of them is wrong, a promise
 
 - The contracts, the invariants, and the definitions in `blocks/specs/Lib.antt`. A person has to read them and agree that they say the right thing.
 - That vLLM and our adapter tell the block manager the truth. This means that a step that is reported as ended has really ended, that a block that is reported as filled was really written from these tokens, that the user and the tokens of a request are right, and that the public text at the start is the operator's. It also means that the model reads and writes only the blocks that the request was given. The proof is about the manager's decisions. vLLM itself is not proved, and neither is our adapter.
+- For [transfers between two processes](vllm.md#two-vllm-processes-that-share-the-work): that your backend carries the sender's message unchanged and gives it to only one receiver, that vLLM and NIXL send the blocks as they are, write only to the blocks that they were told and say truthfully when a transfer ended, and that both sides use the same model. The proof covers what each manager decides, and not the way between them.
+- For a transfer whose time ran out: the sender then frees its blocks without an answer from the receiver. From then on, only vLLM's comparison of the two clocks keeps the receiver from using what it reads there. If that comparison is wrong, the receiver can get another user's data, and our manager cannot notice it.
 - Rattle's proof checker, its front end (the part that reads the source), and its models of the processor and of Linux. Rattle is a research preview. Its authors say that they know of bugs in the front end and expect more. Its [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) has the list.
 - The prebuilt compiler. It is an unofficial build from [rattle-school](https://github.com/rattle-school/rattle-toolchain), and Anthropic did not make it. The checksum shows that the file is the one that we chose. It does not show that the file matches Anthropic's source, and we did not rebuild it to find out.
 - Bazel (the build tool) and the hardware.
@@ -79,7 +84,8 @@ Bazel's strictest isolation does not work in every container, so `.bazelrc` sele
 - Old blocks that make room. When many requests of one user need memory, idle blocks of other users are forgotten. So a user who measures time can learn that others are busy, and can make their next answers slower. No data moves between them.
 - Which block of a text a request waits for. That is the first one that it cannot find, and blocks that were forgotten to make room for others can change it.
 - Wiping. The block manager never touches the memory. A request can only be told to reuse a block that was filled for its user or for everybody, but the old bytes of a block stay there until vLLM writes over them.
-- Transfers between machines. The manager has messages for them, and the tests with vLLM have none.
+- Other ways to move saved context between machines. Only [one way](vllm.md#two-vllm-processes-that-share-the-work) works, and the package refuses the others.
+- Who may read the network between a sender and a receiver. NIXL does not encrypt the saved context, and each process that can reach the sender's port can read its cache memory.
 - What the model learned. If a secret was in its training text, it can write that secret for anybody. A secret in the operator's public text is public too.
 - Other ways to read memory, such as a debugger, a crash dump, swap space or a flaw in the processor.
 - Running out of memory or stack. The program then stops.

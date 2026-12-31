@@ -223,6 +223,34 @@ impl Slow {
         Some(ticket)
     }
 
+    /// How many tokens from the start are written.
+    #[partial]
+    #[unconfined]
+    pub fn written(&self, person: usize) -> usize {
+        let tokens = &self.persons[person].tokens;
+        let mut count = 0;
+        while count < tokens.len() && tokens[count] == Token::Written {
+            count += 1;
+        }
+        count
+    }
+
+    /// The work that only reads, and whose text the first `count` tokens are: `None` is no.
+    #[partial]
+    #[unconfined]
+    pub fn send(&mut self, person: usize, count: usize) -> Option<(u64, Vec<u8>, Vec<u32>)> {
+        if self.persons[person].spoiled || count > self.written(person) {
+            return None;
+        }
+        let ticket = self.next_ticket();
+        let places = self.persons[person].places.to_vec();
+        for &place in &places {
+            self.places[place].holders.push(ticket);
+        }
+        self.tasks.push(Task { ticket, person: self.persons[person].ticket, places });
+        Some((ticket, self.persons[person].user.to_vec(), self.persons[person].text[..count].to_vec()))
+    }
+
     #[partial]
     #[unconfined]
     pub fn end(&mut self, task: usize, well: bool) {
