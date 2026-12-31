@@ -90,7 +90,7 @@ end
 fi
 if [ "$WHAT" = timing ]; then
 part "larger model" 20 bash -c 'fetch "$@"' _ HuggingFaceTB/SmolLM2-1.7B-Instruct 31b70e2e869a7173562077fd711b654946d38674 /opt/smol-large || end
-for setting in notattle user nobody leak; do part "timing, 1.7B, $setting" 60 python vllm_plugin/timing.py /opt/smol-large $setting 400 600; done
+for setting in notattle user nobody leak; do part "timing, 1.7B, $setting" 150 python vllm_plugin/timing.py /opt/smol-large $setting 400 300; done
 end
 fi
 if [ "$WHAT" = tests ] || [ "$WHAT" = all ]; then

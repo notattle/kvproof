@@ -18,6 +18,7 @@ test with `leak` and `notattle`.
 import math
 import os
 import random
+import signal
 import statistics
 import sys
 import tempfile
@@ -134,6 +135,8 @@ def measure(folder: str, setting: str, count: int, words: int, questions=QUESTIO
 
 def main() -> None:
     setting, count = sys.argv[2], int(sys.argv[3])
+    # At its time limit, `timeout` sends this signal. Without an answer to it, the server would run on.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("timing: stopped at the time limit"))
     words = int(sys.argv[4]) if sys.argv[4:] else 200
     with tempfile.TemporaryDirectory() as folder:
         if setting != "check":
