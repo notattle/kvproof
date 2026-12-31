@@ -98,6 +98,7 @@ def run_side(role: str, pipe, blocks: int) -> None:
     from vllm import LLM, SamplingParams
     from vllm.config import KVTransferConfig
     from vllm.inputs import TokensPrompt
+    from vllm.sampling_params import RequestOutputKind
 
     import faults
     import memory as whole
@@ -193,8 +194,9 @@ def run_side(role: str, pipe, blocks: int) -> None:
             order, value = pipe.recv()
             if order == "add":
                 name, user, tokens, length, message = value
+                # Without FINAL_ONLY, vLLM also gives the unfinished answer after each step.
                 params = SamplingParams(
-                    temperature=0, max_tokens=length, ignore_eos=True,
+                    output_kind=RequestOutputKind.FINAL_ONLY, temperature=0, max_tokens=length, ignore_eos=True,
                     extra_args={"kv_transfer_params": message} if message else None,
                 )
                 engine.add_request(name, TokensPrompt(prompt_token_ids=tokens, cache_salt=user), params)
@@ -321,6 +323,7 @@ def main() -> None:
     for name, (user, tokens) in left.items():
         receiver.tell("add", (f"alone-{name}", f"alone-{user}", tokens, ANSWER, None))
     alone = {name: receiver.wait(f"alone-{name}")[0] for name in left}
+    assert {len(one) for one in (*answers.values(), *alone.values())} == {ANSWER}, "an answer is not complete"
     equal = sum(alone[name] == answers[name] for name in left)
     print(f"memory of both: {equal} of {len(left)} answers are the same as without a transfer")
     assert equal == len(left)

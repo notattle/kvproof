@@ -36,7 +36,8 @@ def refuse_arguments(config) -> None:
             "more than 2 steps at once (--async-scheduling-depth)": scheduler.async_scheduling and scheduler.async_scheduling_depth > 2,
             "this KV connector (only NixlConnector in pull mode, as kv_producer or kv_consumer, on one GPU each)":
                 transfer is not None and _other_connector(transfer, parallel),
-            # If a prompt is read in parts, vLLM can send the rest of a half full block as it was before, with text of another user.
+            # If a prompt is read in parts that end in the middle of a block, answers of plain vLLM are wrong with it (see pair.py).
+            # We think that vLLM does not copy the rest of such a block, and sends what was there before.
             'transfers through normal memory on a GPU ("kv_buffer_device": "cpu")':
                 transfer is not None and transfer.kv_buffer_device == "cpu" and current_platform.device_type != "cpu",
             "speculative decoding": config.speculative_config is not None,
