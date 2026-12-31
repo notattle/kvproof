@@ -2,7 +2,7 @@
 
 vLLM saves what the model remembers of a prompt, and reuses it for the next prompt that starts with the same text. With this package, a proved program decides who may reuse what: a user gets only their own saved context, and the public text that you name. You keep `vllm serve`, and you do not need another server, a list of keys or a list of users.
 
-It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.36.0. We tested it on CPUs and on one NVIDIA Tesla T4, [a small GPU](#tests-on-a-gpu). On a GPU, vLLM 0.36.0 needs a driver for CUDA 13.
+It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.36.0. We tested it on CPUs and on NVIDIA Tesla T4s, [a small GPU](#tests-on-a-gpu). On a GPU, vLLM 0.36.0 needs a driver for CUDA 13.
 
 ## Set it up
 
@@ -164,6 +164,8 @@ What you have to do for this:
 
 The package refuses the push mode, other connectors, `kv_both`, transfers back to the sender, checksums of vLLM for the transfer, and more than one GPU for each process.
 
+On a GPU, it also refuses transfers through normal memory (`"kv_buffer_device": "cpu"`), because vLLM 0.36.0 gave wrong answers with them in [our test](#two-processes-on-two-gpus). By default, vLLM sends from GPU to GPU.
+
 ## What is proved, tested and trusted
 
 - Proved: the program `plug` in the package uses our block manager, which decides which request may use which block of memory. It never gives a user a block with another user's private text, for every order of requests, cancels and late messages. Only a start that equals your public text is shared, and no request can change that text. [The claims](proofs.md#the-block-manager) have each rule.
@@ -241,6 +243,15 @@ Plain vLLM trusts the backend here, so we made the same two mistakes with it. Wi
 
 [`pair_memory.py`](../vllm_plugin/pair_memory.py) looks at the real memory of both processes. In 24 transfers, 4 of them with a cancel, no block changed that a running step or transfer did not own, and the sender's blocks stayed as they were until the transfer ended. Each block that arrived was the same as the sender's. The test makes three wrong writes and three mistakes in the adapter, and notices all of them.
 
+## Two processes on two GPUs
+
+We ran the tests of the section before this one on a machine with two NVIDIA Tesla T4, one for each process, on 2026-12-31. NIXL sent the blocks from GPU to GPU. The results were the same as on a CPU:
+
+- All 24 answers of Ana and Ben were the same as with plain vLLM, and 7,872 tokens came from the sender. The wrong messages, the cancels, the failures, the transfer that takes too long and the two deaths ended as in the list above.
+- Real memory: the sender sent 240 blocks, and 170 of them arrived. On both sides, no block changed that a running step or transfer did not own. In 23 of 23 transfers, the receiver got exactly what the sender had.
+
+We also tested plain vLLM with transfers through normal memory. We let it read prompts in parts of 100 tokens, so that a part ends in the middle of a block of 32. After requests of Ana, 6 of 12 of Ben's answers were wrong. None had words of Ana. With parts of 96 tokens, which end with a block, all 12 were right, and so they were from GPU to GPU. We think that vLLM does not copy the rest of a block that was only partly filled, so the receiver gets what was there before. That could be another user's context, so NoTattle refuses this setting.
+
 ## Tests on a GPU
 
 We ran the commands of this page and the tests of the sections around this one on one NVIDIA Tesla T4 with 16 GB, with driver 580.178.04 and vLLM 0.36.0 from PyPI, on 2026-12-30. The model was SmolLM2-135M-Instruct with 32-bit numbers. All of them passed.
@@ -305,6 +316,48 @@ This is the median time to the first token:
 | 64, filled | 135M | 267 ms | 289 ms | +8.1% |
 
 With 64 requests and an empty cache, the first token still comes 5% to 7% later, because [requests with the same beginning wait](#requests-that-wait) for the first one. With 16 requests it comes earlier for the same reason: the first step has less to read. Both reused the same number of tokens in every row.
+
+## Speed with two GPUs
+
+This is the same comparison with two processes, one on each of two Tesla T4, on a machine with 4 processor cores. Both columns use NIXL and the same split. This is the number of tokens per second, as the median of three runs:
+
+| Requests at once, cache | Model | vLLM with this split | NoTattle | Difference |
+|---|---|---|---|---|
+| 1, empty | 1.7B | 42 | 42 | +1.1% |
+| 1, filled | 1.7B | 49 | 49 | -0.2% |
+| 16, empty | 1.7B | 155 | 183 | +18.1% |
+| 16, filled | 1.7B | 233 | 232 | -0.4% |
+| 64, empty | 1.7B | 202 | 272 | +34.5% |
+| 64, filled | 1.7B | 312 | 313 | +0.4% |
+| 1, empty | 135M | 178 | 178 | -0.0% |
+| 1, filled | 135M | 201 | 191 | -4.9% |
+| 16, empty | 135M | 1,061 | 1,186 | +11.7% |
+| 16, filled | 135M | 1,584 | 1,493 | -5.8% |
+| 64, empty | 135M | 1,696 | 1,921 | +13.3% |
+| 64, filled | 135M | 2,198 | 2,053 | -6.6% |
+
+Our target was a loss of at most 5%. The larger model meets it in every row. The small model misses it in two rows, with 16 and with 64 requests and a filled cache.
+
+This is the median time to the first token. It includes the time that the sender needs:
+
+| Requests at once, cache | Model | vLLM with this split | NoTattle | Difference |
+|---|---|---|---|---|
+| 1, empty | 1.7B | 586 ms | 565 ms | -3.7% |
+| 1, filled | 1.7B | 101 ms | 111 ms | +9.4% |
+| 16, empty | 1.7B | 5,600 ms | 3,254 ms | -41.9% |
+| 16, filled | 1.7B | 716 ms | 773 ms | +7.9% |
+| 64, empty | 1.7B | 19,244 ms | 7,964 ms | -58.6% |
+| 64, filled | 1.7B | 1,972 ms | 2,004 ms | +1.6% |
+| 1, empty | 135M | 147 ms | 144 ms | -2.0% |
+| 1, filled | 135M | 70 ms | 81 ms | +15.4% |
+| 16, empty | 135M | 904 ms | 643 ms | -28.9% |
+| 16, filled | 135M | 229 ms | 325 ms | +41.6% |
+| 64, empty | 135M | 1,813 ms | 1,210 ms | -33.3% |
+| 64, filled | 135M | 536 ms | 813 ms | +51.6% |
+
+The loss of the small model is at the start. In a separate measurement with 64 requests, the first token came about a quarter of a second later, and after it both were equally fast. For each new request, the adapter has to ask the manager several questions over a pipe, and give it the tokens of the message. The two engines, the two web servers and the test share 4 processor cores for this. A larger model needs more time for each step, so there it counts less.
+
+With an empty cache, NoTattle was faster. We did not look for the cause. [Requests with the same beginning wait](#requests-that-wait) for the first one, so the order of the work is different.
 
 ## Speed on a CPU
 
