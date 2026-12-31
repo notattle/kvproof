@@ -230,11 +230,20 @@ This is how often he was right on a CPU, with SmolLM2-135M-Instruct. Each settin
 | Is this start of a text public? | 100% (98% to 100%) | 46% (40% to 53%) | 90% (84% to 93%) |
 | Is somebody else busy? | 100% (97% to 100%) | 100% (98% to 100%) | 97% (94% to 99%) |
 
+This is the same test on one NVIDIA Tesla T4, with SmolLM2-1.7B-Instruct and longer texts:
+
+| What Ben tries to find out | vLLM without the user's ID | vLLM with the ID | NoTattle |
+|---|---|---|---|
+| Did Ana send this private text before? | 100% (98% to 100%) | 52% (45% to 59%) | 48% (41% to 55%) |
+| Does Ana send this private text now? | 98% (96% to 99%) | 52% (46% to 59%) | 52% (45% to 59%) |
+| Is this start of a text public? | 98% (96% to 99%) | 46% (39% to 53%) | 98% (95% to 99%) |
+| Is somebody else busy? | 99% (96% to 100%) | 100% (98% to 100%) | 100% (98% to 100%) |
+
 vLLM hides Ana's text in this test as well as NoTattle does, if each request has the user's ID. The difference is the proof about the blocks, and that NoTattle refuses a request without an ID. vLLM with the ID shares no text between users, so there is nothing public to find.
 
 In this test, Ben could not find out what Ana wrote. But two things stay visible with NoTattle. Ben can find out whether a text is public, because all users share it. And he can notice that the machine is busy. If a system prompt has to stay secret, do not name it as public text.
 
-To see whether the test finds a leak at all, we made a mistake in the adapter on purpose: it gave all requests the same user. Ben then guessed 100 of 100 right for Ana's earlier text, and 98 of 100 while her request still ran.
+To see whether the test finds a leak at all, we made a mistake in the adapter on purpose: it gave all requests the same user. On the CPU, Ben then guessed 100 of 100 right for Ana's earlier text, and 98 of 100 while her request still ran. On the GPU, he guessed 200 of 200 right for both.
 
 The test has limits. Ben sends one request for each guess, over a connection on the same machine, and Ana sends at most one. With many more tries, a smaller difference can become visible. GitHub runs a short version of this test for each change.
 

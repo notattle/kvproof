@@ -2,7 +2,7 @@
 
 Each version of the package works with exactly one version of vLLM.
 
-## 0.1.0, not released yet
+## 0.1.0
 
 For vLLM 0.36.0. The first version:
 
