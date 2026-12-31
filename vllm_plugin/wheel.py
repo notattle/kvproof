@@ -5,6 +5,7 @@ A wheel is a zip file with a few lists in it. This file writes them itself, so i
 
 import base64
 import hashlib
+import re
 import stat
 import sys
 import zipfile
@@ -15,6 +16,12 @@ sys.path.insert(0, str(HERE / "src"))
 from notattle_vllm import VLLM, __version__ as VERSION  # noqa: E402
 
 TAG = "py3-none-manylinux2014_x86_64"
+SOURCE = "https://github.com/notattle/notattle"
+
+
+def page() -> str:
+    """The README, for the page of the package on PyPI. There, the links need the whole address."""
+    return re.sub(r"\]\((?!https?:|#)", f"]({SOURCE}/blob/v{VERSION}/", (HERE.parent / "README.md").read_text(encoding="utf-8"))
 
 
 def main(plug: str, folder: str) -> None:
@@ -22,16 +29,19 @@ def main(plug: str, folder: str) -> None:
     files = {f"notattle_vllm/{path.name}": path.read_bytes() for path in sorted(HERE.glob("src/notattle_vllm/*.py"))}
     files["notattle_vllm/plug"] = Path(plug).read_bytes()
     files[f"{info}/METADATA"] = (
-        f"Metadata-Version: 2.1\nName: notattle-vllm\nVersion: {VERSION}\n"
+        f"Metadata-Version: 2.4\nName: notattle-vllm\nVersion: {VERSION}\n"
         "Summary: Keeps the saved context of vLLM's users apart, with a proved block manager\n"
-        "Project-URL: Source, https://github.com/notattle/notattle\n"
-        f"License: Apache-2.0\nLicense-File: LICENSE\nRequires-Python: >=3.11\nRequires-Dist: vllm=={VLLM}\n"
+        f"Project-URL: Source, {SOURCE}\nProject-URL: Changes, {SOURCE}/blob/main/CHANGELOG.md\n"
+        "License-Expression: Apache-2.0\nLicense-File: LICENSE\n"
+        "Classifier: Development Status :: 3 - Alpha\nClassifier: Operating System :: POSIX :: Linux\n"
+        f"Requires-Python: >=3.11\nRequires-Dist: vllm=={VLLM}\n"
         # For two vLLM processes that share the work.
         "Provides-Extra: transfer\nRequires-Dist: nixl==1.5.2; extra == 'transfer'\n"
+        f"Description-Content-Type: text/markdown\n\n{page()}"
     ).encode()
     files[f"{info}/WHEEL"] = f"Wheel-Version: 1.0\nGenerator: notattle\nRoot-Is-Purelib: false\nTag: {TAG}\n".encode()
     files[f"{info}/entry_points.txt"] = b"[vllm.general_plugins]\nnotattle = notattle_vllm:load\n"
-    files[f"{info}/LICENSE"] = (HERE.parent / "LICENSE").read_bytes()
+    files[f"{info}/licenses/LICENSE"] = (HERE.parent / "LICENSE").read_bytes()
     record = "".join(
         f"{name},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}\n"
         for name, data in files.items()

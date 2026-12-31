@@ -40,6 +40,10 @@ Never run another part of `verify.sh` on the working folder than `docs`. It edit
 - Before a pull request, run the tests that [the guide](docs/development.md#what-to-test-before-a-pull-request) lists for your change, and say in the pull request what you ran and what you did not.
 - Do not write the comment `/verify` unless a maintainer asks for it. It starts several machines, unless only documents changed.
 
+## Releases
+
+[The guide](docs/development.md#make-a-release) has the steps, the settings and what to do if one fails. You can prepare the pull request of a release. Never push a tag that starts with `v`, approve the environment `pypi`, or change a setting on GitHub or PyPI, unless the maintainer said yes to exactly that. For a new version of vLLM, follow [its own guide](docs/development.md#support-a-new-vllm-version).
+
 ## Claims
 
 - Say "proved" only for a contract that the build checks. `plug` and the vLLM adapter are only tested.

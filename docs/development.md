@@ -84,8 +84,8 @@ Build the image again before you run a part in it, because it has a copy of your
 
 GitHub's free machines have no GPU, so a person has to start this test. A notebook has the package and its GPU tests, and it runs on a free GPU of Kaggle or Google Colab. Commit first, because the report names the commit.
 
-1. Make the package, as in the first step of [NoTattle for vLLM](vllm.md#set-it-up).
-2. Make the notebook: `python3 vllm_plugin/notebook.py dist/notattle_vllm-*.whl tests notattle-gpu.ipynb`. Do not commit it. For the speed, make two more with `speed` and `speed-large` in the place of `tests`. A free session can be too short for all three together. With `pair`, the notebook tests two vLLM processes on two GPUs, and compares their speed too. On Kaggle, choose GPU T4 x2 for it.
+1. Make the package, as in [Check the file](vllm.md#check-the-file), but from your commit.
+2. Make the notebook: `python3 vllm_plugin/notebook.py dist/notattle_vllm-*.whl tests notattle-gpu.ipynb`. Do not commit it. For the speed, make two more with `speed` and `speed-large` in the place of `tests`. A free session can be too short for all three together. With `pair`, the notebook tests two vLLM processes on two GPUs, and compares their speed too. On Kaggle, choose GPU T4 x2 for it. With `timing`, it measures [what the time of an answer tells](results.md#what-the-time-of-an-answer-tells).
 3. Import the file on Kaggle, turn on the GPU and the internet, and run everything.
 4. Read `report.txt`. Its last line has to say `FAILED PARTS: 0`.
 
@@ -104,6 +104,58 @@ Most of the time goes to the proofs of Rattle's own library, which only change w
 
 Each push to `main` runs the full verification again, unless only documents changed. The workflows are in [`.github/workflows/`](../.github/workflows).
 
+## Support a new vLLM version
+
+vLLM has no fixed interface for a block manager, so any version can change what our adapter needs. That is why each version of the package works with exactly one version of vLLM, and refuses all others. If we change to another vLLM, the second number of our version goes up, as from 0.1.0 to 0.2.0. A repair for the same vLLM raises the third one.
+
+GitHub looks for a new vLLM once a week with [`new-vllm.yml`](../.github/workflows/new-vllm.yml), and tries it. To try any version yourself, you need Docker:
+
+```sh
+bash verify.sh try 0.35.0
+```
+
+For 0.35.0, the version before ours, 15 of the 31 parts that we need are different. The adapter stops there with an error, because that version cannot let a request wait for another one. So expect real work with each version.
+
+1. Read what it says about the parts of vLLM. [`parts.py`](../vllm_plugin/parts.py) lists everything that the adapter uses or replaces, and what we assume about it. The run names each part that changed.
+2. Read the new code of each changed part, and decide whether the assumption is still true. A green test does not replace this, because the tests cannot see every order of events. Look also for a new setting that changes who may use a block or when, because the adapter has to refuse it.
+3. Repair the adapter. If a rule of the manager has to change, open an issue first.
+4. Set the new version in `VLLM` in `vllm_plugin/src/notattle_vllm/__init__.py`, the three lines in the `Dockerfile`, `verify.sh` (the checksums of the files of vLLM and triton), `packages.txt` (from `pip freeze` in the image of the trial, without the lines with ` @ `), and the documents that name it. `verify.sh docs` finds some that you forgot.
+5. Write the new fingerprints in that image with `python3 vllm_plugin/parts.py write`.
+6. Run everything, also [the notebooks](#test-on-a-gpu), and then [make a release](#make-a-release).
+
+## Make a release
+
+A release puts a new version of [`notattle-vllm`](https://pypi.org/project/notattle-vllm/) on PyPI. Only a maintainer can do this, because it needs a tag and an approval on GitHub. Nobody builds or uploads a file by hand. A version on PyPI can never be replaced, also after a delete, so practice first if the workflow changed.
+
+```text
+pull request ──> merge ──> tag v0.1.0 ──> verify ──> TestPyPI ──> install on a clean machine ──> approval ──> PyPI
+```
+
+1. In a pull request, set `__version__` in `vllm_plugin/src/notattle_vllm/__init__.py`, the version in the commands of [Check the file](vllm.md#check-the-file), and the entry in [the changes](../CHANGELOG.md).
+2. After the merge, push a tag with the same version: `git tag v0.1.0 && git push origin v0.1.0`.
+3. [`release.yml`](../.github/workflows/release.yml) verifies the commit, uploads the tested package to TestPyPI (PyPI's copy for practice), and installs it from there on a clean machine.
+4. Then it waits. Make sure that the checksum on TestPyPI is the one in the log of the run, and allow the last step on the page of the run. This uploads the same file to PyPI.
+5. Install it from PyPI once, with the commands of [the setup page](vllm.md#set-it-up).
+
+To practice, set a version such as `0.1.0rc1` in a commit that only the tag has: `git switch --detach`, commit, and push the tag `v0.1.0rc1`. The workflow then stops after the third step. The next try needs `rc2`, because TestPyPI does not take a version twice either.
+
+If something fails:
+
+| What you see | What to do |
+|---|---|
+| A test fails, and the last step of the job says `invalid opcode` | The processor of that machine misses an instruction that vLLM needs. Run the failed jobs again. |
+| Another test fails | Nothing was uploaded. Repair it in a pull request, delete the tag, and push it again after the merge. |
+| The upload to TestPyPI worked, and a later step failed | Raise the version, because this one is used up on TestPyPI. |
+| The version on PyPI has a mistake | Yank it on PyPI, so that `pip` no longer chooses it, and release a new one. For a security problem, also publish an advisory on GitHub. |
+
+These settings make it work, and a person has to change them on the websites:
+
+| Where | Setting |
+|---|---|
+| PyPI and TestPyPI, "Publishing" | A trusted publisher for the repository `notattle/notattle`, the workflow `release.yml` and the environment `pypi` or `testpypi`. So there is no key to store. |
+| GitHub, "Environments" | `pypi` needs the approval of a maintainer, and `testpypi` does not |
+| GitHub, "Actions" | Only actions from GitHub are allowed, and `pypa/gh-action-pypi-publish` at the commit that `release.yml` names. If you update it, change both. |
+
 ## Keep the documents up to date
 
 Do not write a document about something that the code, a comment or a command already shows, such as a list of functions, files or steps. Documents are for what the code cannot say: claims and their limits, reasons, measurements, plans, and how people work together. If a comment next to the code can say it, write the comment instead.
@@ -114,8 +166,10 @@ A pull request that makes a page wrong has to fix that page. Do not leave it for
 |---|---|
 | A contract, or what is only tested or trusted | [proofs.md](proofs.md). Update the README too if its short list changes. |
 | A planted bug, or a test that now catches one | [planted-bugs.md](planted-bugs.md), and each count of the bugs |
-| The adapter, or a new measurement | [vllm.md](vllm.md), with the machine and the number of runs |
+| The setup, a limit or how the adapter works | [vllm.md](vllm.md) |
+| A test or a measurement | [results.md](results.md), with the machine and the number of runs |
 | A command, a tool or a version | This page |
+| Something that users of the package notice | [CHANGELOG.md](../CHANGELOG.md) |
 | A crate | [structure.md](structure.md) |
 | Something that is finished or planned | [roadmap.md](roadmap.md) |
 | A rule for contributors | The page with the rule, and `AGENTS.md` if agents need it |

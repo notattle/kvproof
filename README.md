@@ -2,57 +2,95 @@
 
 [![Verify](https://github.com/notattle/notattle/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/notattle/notattle/actions/workflows/verify.yml)
 
-NoTattle is a plugin for [vLLM](https://github.com/vllm-project/vllm), a widely used program that serves large language models. It decides which saved context a request may reuse, and a computer checked the proof that it never picks another user's.
+A plugin for [vLLM](https://github.com/vllm-project/vllm) that keeps the saved context of its users apart, with a block manager proved in [Rattle](https://github.com/anthropics/rattle).
 
-vLLM saves what the model remembers of a prompt, so that the model does not have to read the same text twice. This saved context is called the KV cache. If it goes to the wrong request, one user can see another user's data. With NoTattle, a user reuses only their own saved context and the public text that you name. Other tools test for that. NoTattle proves it, and a change that breaks one of the proved rules does not build.
+vLLM saves what the model remembers of a prompt (the KV cache), and reuses it for the next prompt that starts with the same text. If a bug hands it to the wrong request, one user can see another user's data. NoTattle replaces the part of vLLM that decides who may reuse what, and that decision is proved for every input.
 
-You keep `vllm serve` and add one argument. Your backend sends the user's ID with each request. There is no extra server, no list of users, and no setup for a new user. [Set it up with vLLM](docs/vllm.md).
+- Proved: if a change breaks one of the rules, the program does not build.
+- One argument for `vllm serve`: no extra server and no list of users.
+- All users can still share a system prompt that you name.
+- About as fast as plain vLLM in [our tests](#tests-and-speed).
 
-NoTattle is a research project. The proof covers the program that hands out the memory blocks, and not vLLM itself, which reads and writes the data in them. The [list of claims](docs/proofs.md) says exactly what is proved, what is only tested, what we trust and what is not covered.
+This is a research project. Do not use it for real customers yet.
 
-## Why this matters
+## Quick start
 
-Serving engines reuse memory between users for speed. A bug there can show one user's data to another, and usually causes no error. A [paper from December 2026](https://arxiv.org/abs/2611.06138) studied 67 such bugs in vLLM, SGLang and TensorRT-LLM, and 59 of them raised no error. In October 2026, [Cloudflare reported](https://blog.cloudflare.com/kv-cache-exposure-remediation/) 155 responses that were affected by a bug that put data from other customers' requests into answers.
+You need Linux on x86-64, Python 3.11 or newer, and an NVIDIA GPU with a driver for CUDA 13. It also works [on a CPU](docs/vllm.md#set-it-up).
 
-An operator with many customers can share one engine and rely on its tests, turn off the reuse of context, or run a separate engine for each customer. NoTattle works toward a fourth choice: share the engine, and have a proof that the customers' saved context stays apart.
+```sh
+pip install notattle-vllm
+NOTATTLE_PUBLIC=system.txt vllm serve HuggingFaceTB/SmolLM2-135M-Instruct --scheduler-cls notattle_vllm.NoTattleScheduler
+```
 
-## What is proved
+`system.txt` has the system prompt that all users may share. Your backend sends the user's ID as `cache_salt` in each request:
 
-These rules hold for the block manager, which is the part that runs inside vLLM:
+```python
+client.chat.completions.create(model=..., messages=..., extra_body={"cache_salt": "user-84213"})
+```
 
-- Only the user who owns a saved context can reuse it, unless the operator named its text as public.
-- Two texts count as the same only if every token is the same. Hashes are not enough.
-- While many requests run at once, memory that a request or running work still uses is never given away.
+[The setup page](docs/vllm.md) has a complete example, and says [what your backend has to do](docs/vllm.md#what-you-have-to-do).
+
+## Why Rattle
+
+A [study of 67 such bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM found that 59 of them raised no error. A test finds such a bug only if somebody thought of the right order of cancels, failures and late messages.
+
+Rattle is a language like Rust in which a function states its promises, and the compiler demands a proof of each one. This one is about the blocks that a request can reuse:
+
+```rattle
+pub fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
+    ensures right {
+        (k b : ℕ) → get_elem? result k ≡ Some b
+        → (block : _) × (get_elem? self.now.blocks b ≡ Some block)
+          × specs.Right user.now tokens.now ((k + 1) * self.now.size) block
+    }
+```
+
+It says that each block in the answer is filled, belongs to this user or is public, and holds exactly the tokens of this request. That is true for all users, all texts and every state of the manager.
+
+The proofs also cover these rules, while many requests run at once:
+
+- Memory that a request or running work still uses is never given away.
 - Failed work never counts as finished, and a late message about old work changes nothing.
-- Saved context that comes from another vLLM process is used only for the same user and exactly the same text.
-- A new request only waits for a running one of the same user, or for public text.
+- Context from another vLLM process is used only for the same user and exactly the same text.
 
-The code and its proofs are written in [Rattle](https://github.com/anthropics/rattle), a language like Rust that refuses to build a program until its promises are proved. To see whether this works, we planted 20 bugs, and the build refused each of them. Eight are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs).
+We planted 20 bugs, and the build refused each of them. Eight are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs). Our ordinary tests missed one of the eight.
+
+The proof covers the block manager. The Python adapter is tested, and vLLM itself is trusted. [The claims](docs/proofs.md) say exactly where the line is.
+
+## Tests and speed
+
+We test what the proof does not cover with a real `vllm serve`, on CPUs and on Tesla T4 GPUs:
+
+- Same answers: all 100 had the same tokens as with vLLM's own manager.
+- Real memory: in 201 steps, vLLM wrote only to blocks that the manager gave it.
+- Timing: a user who measured answer times guessed another user's private text no better than a coin.
+- Speed: with a 1.7B model on one T4, 64 requests at once and a filled cache, both wrote 317 tokens per second. With an empty cache, the first token came 7% later.
+
+[All results](docs/results.md) also show where NoTattle is slower.
 
 ## Check the proofs yourself
 
-To use NoTattle, follow [the vLLM page](docs/vllm.md). To check everything, you need Docker on Linux or on a Mac, and an x86-64 processor (Intel or AMD). Macs with an Apple processor are [untested and need work](docs/development.md#computers-that-do-not-work-yet). This builds everything from nothing, checks every proof, runs the tests and plants the bugs:
+With Docker on an x86-64 computer, this checks every proof, runs the tests and plants the bugs:
 
 ```sh
 docker build -t notattle .
 docker run --rm --shm-size 2g notattle
 ```
 
-## Read more
+## Documentation
 
 | Page | Contents |
 |---|---|
-| [NoTattle for vLLM](docs/vllm.md) | How to set it up with `vllm serve`, its limits, tests and speeds |
-| [What is proved, and what is not](docs/proofs.md) | The threats, every rule and where it is in the code, and the limits of the proofs |
-| [The planted bugs](docs/planted-bugs.md) | Each bug, the rule that it breaks, and whether the tests catch it |
+| [Setup and limits](docs/vllm.md) | How to run it with `vllm serve` |
+| [What is proved, and what is not](docs/proofs.md) | Every rule, what we trust, and what is not covered |
+| [The planted bugs](docs/planted-bugs.md) | Each bug, and how the build refuses it |
+| [Tests and speed](docs/results.md) | All results |
 | [Roadmap](docs/roadmap.md) | What is done and what comes next |
-| [Development guide](docs/development.md) | How to build, test and change the code |
+| [Development guide](docs/development.md) | How to build, test, change and release it |
 | [Structure and names](docs/structure.md) | Where things go and what they are called |
 
 ## Help
 
-Anybody can [open an issue](https://github.com/notattle/notattle/issues). If you found a way to see another user's data, please [report it privately](SECURITY.md). [CONTRIBUTING.md](CONTRIBUTING.md) says how to help.
+Anybody can [open an issue](https://github.com/notattle/notattle/issues), and [CONTRIBUTING.md](CONTRIBUTING.md) says how to help. If you found a way to see another user's data, please [report it privately](SECURITY.md).
 
-## License
-
-The files in this repository are under the [Apache License 2.0](LICENSE). The build downloads other projects with their own licenses, and [the development guide](docs/development.md#downloads) lists them.
+NoTattle is under the [Apache License 2.0](LICENSE). The build [downloads other projects](docs/development.md#downloads) with their own licenses.

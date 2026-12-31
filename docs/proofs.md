@@ -1,8 +1,15 @@
 # What is proved, and what is not
 
-This page has the exact claims of NoTattle: the proved rules, what is only tested, what we trust, and what is not covered.
+| Part | Language | How we know that it works |
+|---|---|---|
+| The block manager: who may reuse which block, and when a block is free | Rattle | [Proved](#what-is-proved) for every input |
+| The reader of the messages | Rattle | Proved to never panic or run forever, and [tested](#what-is-only-tested) for the rest |
+| The program `plug`, which connects the manager to vLLM | Rattle | [Tested](#what-is-only-tested) |
+| The adapter for vLLM | Python | [Tested](#what-is-only-tested) |
+| vLLM, the model, the hardware | | [Trusted](#what-we-trust) |
 
 - [The threats](#the-threats)
+- [How to read a contract](#how-to-read-a-contract)
 - [What is proved](#what-is-proved)
 - [What is only tested](#what-is-only-tested)
 - [What we trust](#what-we-trust)
@@ -22,13 +29,29 @@ Each row is a way in which data can reach the wrong user, and what the code does
 | Saved context comes from another vLLM process, but it belongs to another user or another text | The sender gives the user and the tokens of the context along. The receiver compares both with the request, and every token. | Same transfer |
 | A request reuses a block that is not filled yet, or waits because of another user | A request with the same beginning as a running one waits for it. It only waits for a request of its own user or for public text, and no longer than that request runs and is not broken. | Right wait, No influence on the wait |
 
+## How to read a contract
+
+In Rattle, a promise stands next to the function that keeps it, and the build demands a proof. This one decides whether a user may read a block:
+
+```rattle
+fn can_use(user: &[u8], block: &Block) -> bool
+    ensures { result ≡ true ↔ specs.CanUse user.now block.now }
+{
+    block.public || block.user.as_slice() == user
+}
+```
+
+`CanUse` is the definition that a person has to read and agree with: the block is public, or it was given to this user. The `ensures` line says that the function answers `true` exactly in this case. If somebody forgets to compare the user, there is no proof, and so there is no program. [One of the planted bugs](planted-bugs.md#real-bugs-as-planted-bugs) makes this mistake in the lookup.
+
+Larger promises are built from such small ones.
+
 ## What is proved
 
-A contract is a promise that is written next to a function. A proof shows that the promise holds for every input, where a test shows it for a few. The contracts are the `ensures` lines in [`blocks/src/lib.rt`](../blocks/src/lib.rt). An invariant is a fact that every function has to keep true, and the invariants are the `ghost` lines of `Manager` in the same file. They use the definitions in [`blocks/specs/Lib.antt`](../blocks/specs/Lib.antt).
+The contracts are the `ensures` lines in [`blocks/src/lib.rt`](../blocks/src/lib.rt). An invariant is a fact that every function has to keep true, and the invariants are the `ghost` lines of `Manager` in the same file. They use the definitions in [`blocks/specs/Lib.antt`](../blocks/specs/Lib.antt).
 
 ### The block manager
 
-The block manager decides which request may use which block of cache memory while many requests run at once. It never touches the memory itself. The engine tells it what happens, and it answers with block numbers. "Work" is a step of the model or a transfer, so anything that reads or writes blocks for some time.
+The block manager never touches the memory itself. The engine tells it what happens, and it answers with block numbers. "Work" is a step of the model or a transfer, so anything that reads or writes blocks for some time.
 
 These rules hold after every sequence of messages, of any length, because each message keeps the invariants true.
 
@@ -59,7 +82,7 @@ No function has a `requires` clause, which is a condition that the caller must m
 
 ## What is only tested
 
-- The package for vLLM. The adapter is Python and has no proof. It also turns the operator's text into tokens with the model's chat template. [NoTattle for vLLM](vllm.md) has the tests, which use a real web server and look at the real cache memory, on CPUs and on one kind of GPU, also with two processes on two GPUs. In these tests, vLLM has up to two steps of a request at once.
+- The package for vLLM. The adapter is Python and has no proof. It also turns the operator's text into tokens with the model's chat template. [The results](results.md) come from a real web server and the real cache memory, on CPUs and on one kind of GPU.
 - How the reader of the messages turns bytes into calls, and the program `plug`. In the tests, 100,000 random sequences with about 5 million messages go through the reader. They have cancels, failures, late messages and requests that have to wait. After each message, the answer has to be the one that a second, slow version of the rules gives. That version is in [`blocks/src/slow.rt`](../blocks/src/slow.rt), and shares no code with the manager. The tests also give 100,000 packages of random bytes to the reader.
 
 ## What we trust
@@ -80,7 +103,7 @@ Bazel's strictest isolation does not work in every container, so `.bazelrc` sele
 
 - A wrong user ID. Whoever can send a request with a user's ID counts as that user. [What you have to do](vllm.md#what-you-have-to-do) says how to prevent that.
 - What vLLM does with a block. The proof is about which block a request gets, and not about the data that vLLM reads, writes or sends back.
-- Timing. A prompt whose context is saved gets an answer faster, so anybody can find out which starts are public. We also have no proof about how long a search takes.
+- Timing. A prompt whose context is saved gets an answer faster, so anybody can find out which starts are public. Anybody can also notice that others are busy, because all users share one machine. In [a test on a CPU and on a GPU](results.md#what-the-time-of-an-answer-tells), a user guessed both at least 90% of the time, but learned nothing about another user's private text. That is a measurement, and we have no proof about time.
 - Old blocks that make room. When many requests of one user need memory, idle blocks of other users are forgotten. So a user who measures time can learn that others are busy, and can make their next answers slower. No data moves between them.
 - Which block of a text a request waits for. That is the first one that it cannot find, and blocks that were forgotten to make room for others can change it.
 - Wiping. The block manager never touches the memory. A request can only be told to reuse a block that was filled for its user or for everybody, but the old bytes of a block stay there until vLLM writes over them.

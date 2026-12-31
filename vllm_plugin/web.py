@@ -53,6 +53,8 @@ def start(folder: str, name: str, port: int, arguments: list[str], **environment
         "--enable-prompt-tokens-details", *(part for name, value in usual.items() if name not in arguments for part in (name, value)),
         *arguments,
     ]
+    # Otherwise a test could talk to a server that an earlier test left behind, and measure the wrong one.
+    wait_for(lambda: free(port), 10, f"another program already uses port {port}")
     with log.open("wb") as out:
         process = subprocess.Popen(
             command, stdout=out, stderr=out, start_new_session=True,
@@ -84,6 +86,11 @@ def wait_for(what, seconds: int, why: str):
             return result
         time.sleep(0.2)
     raise AssertionError(why)
+
+
+def free(port: int) -> bool:
+    with socket.socket() as one:
+        return one.connect_ex(("127.0.0.1", port)) != 0
 
 
 def healthy() -> bool:

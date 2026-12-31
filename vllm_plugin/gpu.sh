@@ -1,13 +1,13 @@
 #!/bin/bash
 # Tests the package with vLLM on one NVIDIA GPU: `gpu.sh FOLDER WHAT`. WHAT is `tests`, `speed` (the small model),
-# `speed-large` or `all`, or `pair` for two vLLM processes on two GPUs. notebook.py packs it into a notebook for a free GPU, where a session can be too short for all.
+# `speed-large` or `all`, `pair` for two vLLM processes on two GPUs, or `timing` for what the time of an answer tells. notebook.py packs it into a notebook for a free GPU, where a session can be too short for all.
 # It writes FOLDER/report.txt. A part that fails does not stop the others, and the last line says how many failed.
 # It needs the package in dist/, the internet, and a machine that nothing else uses, because it writes to /opt/smol.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 OUT=$(realpath -m "$1")
 WHAT=${2:-all}
-case $WHAT in tests | speed | speed-large | all | pair) ;; *) echo "gpu.sh: no $WHAT" >&2; exit 2 ;; esac
+case $WHAT in tests | speed | speed-large | all | pair | timing) ;; *) echo "gpu.sh: no $WHAT" >&2; exit 2 ;; esac
 mkdir -p "$OUT"
 REPORT=$OUT/report.txt
 : >"$REPORT"
@@ -86,6 +86,11 @@ part "two servers" 60 python vllm_plugin/pair.py /opt/smol
 speed "two GPUs 135M" /opt/smol 3 pair_speed.py
 if [ -n "$QUICK" ]; then end; fi
 part "larger model" 20 bash -c 'fetch "$@"' _ HuggingFaceTB/SmolLM2-1.7B-Instruct 31b70e2e869a7173562077fd711b654946d38674 /opt/smol-large && speed "two GPUs 1.7B" /opt/smol-large 2 pair_speed.py
+end
+fi
+if [ "$WHAT" = timing ]; then
+part "larger model" 20 bash -c 'fetch "$@"' _ HuggingFaceTB/SmolLM2-1.7B-Instruct 31b70e2e869a7173562077fd711b654946d38674 /opt/smol-large || end
+for setting in notattle user nobody leak; do part "timing, 1.7B, $setting" 150 python vllm_plugin/timing.py /opt/smol-large $setting 400 300; done
 end
 fi
 if [ "$WHAT" = tests ] || [ "$WHAT" = all ]; then

@@ -14,7 +14,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-FILES = ["verify.sh", "docs/vllm.md", *(f"vllm_plugin/{name}" for name in ("gpu.sh", "cancel.py", "compare.py", "memory.py", "overlap.py", "speed.py", "web.py", "faults.py", "nixl.txt", "pair.py", "pair_memory.py", "pair_speed.py"))]
+FILES = ["verify.sh", "docs/vllm.md", *(f"vllm_plugin/{name}" for name in ("gpu.sh", "cancel.py", "compare.py", "memory.py", "overlap.py", "speed.py", "timing.py", "web.py", "faults.py", "nixl.txt", "pair.py", "pair_memory.py", "pair_speed.py"))]
 
 INTRO = """# NoTattle on a GPU
 

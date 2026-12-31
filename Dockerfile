@@ -51,12 +51,19 @@ RUN set -eu; mkdir /opt/smol; \
     get 8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a /opt/smol/config.json "$smol/config.json"; \
     get 4ec77d44f62efeb38d7e044a1db318f6a939438425312dfa333b8382dbad98df /opt/smol/tokenizer_config.json "$smol/tokenizer_config.json"
 COPY vllm_plugin/packages.txt /opt/packages.txt
-RUN set -eu; wheel='/tmp/vllm-0.36.0+cpu-cp311-abi3-manylinux_2_39_x86_64.whl'; \
-    curl -fsSL --retry 3 -o "$wheel" https://github.com/vllm-project/vllm/releases/download/v0.36.0/vllm-0.36.0%2Bcpu-cp311-abi3-manylinux_2_39_x86_64.whl; \
-    echo "e1e801079127b367afb9404728bc55ad78134ad55d0e1b0c463f64e72e08f083  $wheel" | sha256sum -c -; \
-    pip install --no-cache-dir "$wheel" -c /opt/packages.txt --extra-index-url https://download.pytorch.org/whl/cpu; \
+# `verify.sh try` sets these for another version of vLLM. Then nobody knows the versions of the packages yet.
+ARG VLLM=0.36.0
+ARG VLLM_FILE=vllm-0.36.0%2Bcpu-cp311-abi3-manylinux_2_39_x86_64.whl
+ARG VLLM_SHA256=e1e801079127b367afb9404728bc55ad78134ad55d0e1b0c463f64e72e08f083
+ARG PACKAGES=/opt/packages.txt
+RUN set -eu; wheel="/tmp/$(echo "$VLLM_FILE" | sed 's/%2B/+/')"; \
+    curl -fsSL --retry 3 -o "$wheel" "https://github.com/vllm-project/vllm/releases/download/v$VLLM/$VLLM_FILE"; \
+    echo "$VLLM_SHA256  $wheel" | sha256sum -c -; \
+    pip install --no-cache-dir "$wheel" -c "$PACKAGES" --extra-index-url https://download.pytorch.org/whl/cpu; \
     rm "$wheel"
 
 COPY . /work/notattle
 WORKDIR /work/notattle
+# In the usual image this changes nothing.
+RUN sed -i "s/^VLLM = .*/VLLM = \"$VLLM\"/" vllm_plugin/src/notattle_vllm/__init__.py
 CMD ["bash", "verify.sh"]

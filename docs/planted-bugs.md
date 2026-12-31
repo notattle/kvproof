@@ -1,6 +1,6 @@
 # The planted bugs
 
-Each patch in [`bugs/`](../bugs) breaks one rule. To count as a refusal, the build has to report exactly one error, in the expected function, and the expected contract has to be among the goals that it lists as unproved. We wrote the proofs of some contracts by hand. For those, the one error has to be in the proof of the expected goal, at the step that the bug makes false. Two bugs break two promises with proofs by hand, so they have two errors each, and the script names both steps. Another one breaks one promise of each kind, and the script names both.
+To see whether the proofs notice real mistakes, we made some on purpose. Each patch in [`bugs/`](../bugs) breaks one rule, and the build has to refuse it: with an error in the function that we expect, at the promise that we expect. `verify.sh bugs` does this for all of them.
 
 The block manager has 26 tests.
 
@@ -67,8 +67,7 @@ Two vLLM processes can [share the work](vllm.md#two-vllm-processes-that-share-th
 
 ## More about the planted bugs
 
-A hash turns a list into one number, so two lists can share a hash. The tests miss the bug that compares hashes, because none of their texts do.
-
-Nine patches also change our proofs, so that only the false step or the broken promise is left. Those of bugs 2, 3, 6 and 7 adapt the proofs to code that moved. The patches of bugs 10 and 11 add a loop, so they also add an invariant for it. Those of bugs 14, 15 and 16 adapt the proofs of the changed conditions, and the one of bug 14 also proves that the invariant still holds.
-
-A buggy crate has no proof, so the script runs the tests on it in a build without proofs. Those builds show only what the tests catch. They are never evidence that the code is correct.
+- A hash turns a list into one number, so two lists can share a hash. The tests miss the bug that compares hashes, because none of their texts do.
+- Nine patches also change our proofs, for example because code moved, so that only the broken promise is left.
+- Some promises have proofs that we wrote by hand. There, the error has to be at the step that the bug makes false. Three bugs break two promises, and the script names both.
+- A buggy crate has no proof, so the script runs the tests on it in a build without proofs. Those builds show only what the tests catch, and never that the code is correct.
