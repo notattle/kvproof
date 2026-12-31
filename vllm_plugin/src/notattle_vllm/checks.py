@@ -1,6 +1,7 @@
 """Says what NoTattle cannot do: for the arguments of vLLM at the start, and for each request."""
 
 from vllm.exceptions import VLLMValidationError
+from vllm.platforms import current_platform
 from vllm.v1.engine.async_llm import AsyncLLM
 from vllm.v1.engine.input_processor import InputProcessor
 
@@ -35,6 +36,9 @@ def refuse_arguments(config) -> None:
             "more than 2 steps at once (--async-scheduling-depth)": scheduler.async_scheduling and scheduler.async_scheduling_depth > 2,
             "this KV connector (only NixlConnector in pull mode, as kv_producer or kv_consumer, on one GPU each)":
                 transfer is not None and _other_connector(transfer, parallel),
+            # If a prompt is read in parts, vLLM can send the rest of a half full block as it was before, with text of another user.
+            'transfers through normal memory on a GPU ("kv_buffer_device": "cpu")':
+                transfer is not None and transfer.kv_buffer_device == "cpu" and current_platform.device_type != "cpu",
             "speculative decoding": config.speculative_config is not None,
             "LoRA": config.lora_config is not None,
             "pipeline parallelism": parallel.pipeline_parallel_size > 1,
@@ -67,7 +71,7 @@ def message_problem(message) -> str | None:
     if not isinstance(message.get(USER), str) or not isinstance(message.get(TOKENS), list):
         return f"kv_transfer_params has no {USER} or no {TOKENS}. The sender has to use NoTattle too"
     tokens, groups = message[TOKENS], message.get("remote_block_ids")
-    if not tokens or not all(_number(token, 2**32) for token in tokens) or message.get("remote_num_tokens") != len(tokens):
+    if set(map(type, tokens)) != {int} or min(tokens) < 0 or max(tokens) >= 2**32 or message.get("remote_num_tokens") != len(tokens):
         return f"{TOKENS} is not the text of this transfer"
     if not isinstance(groups, list | tuple) or len(groups) != 1 or not isinstance(groups[0], list | tuple):
         return "remote_block_ids is no list with one list of blocks"

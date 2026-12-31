@@ -29,8 +29,6 @@ LEASE = 20
 LONG = 200
 # So few blocks in each server that old ones soon go to a new use.
 CACHE = 200
-# On a GPU, NIXL can go through normal memory ("cpu") or not ("cuda").
-BUFFER = os.environ.get("NOTATTLE_BUFFER", "cpu")
 ASK = {"do_remote_decode": True, "do_remote_prefill": False}
 
 
@@ -48,9 +46,10 @@ class Pair:
 
     def __init__(
         self, folder: str, name: str, ours: bool, ports: tuple[int, ...] = (SENDER, RECEIVER, STRICT),
-        more: tuple[str, ...] = ("--num-gpu-blocks-override", str(CACHE)), lease: int = LEASE,
+        more: tuple[str, ...] = ("--num-gpu-blocks-override", str(CACHE)), lease: int = LEASE, buffer: str = "cuda" if GPU else "cpu",
     ):
         self.folder, self.name, self.ours, self.more, self.lease, self.servers = folder, name, ours, more, lease, {}
+        self.buffer = buffer
         self.faults = Path(folder) / f"{name}-faults.json"
         self.order()
         for port in ports:
@@ -68,7 +67,7 @@ class Pair:
         place = port - SENDER
         config = {
             "kv_connector": "NixlConnector", "kv_role": "kv_consumer" if place else "kv_producer",
-            "kv_load_failure_policy": "fail" if port == STRICT else "recompute", "kv_buffer_device": BUFFER,
+            "kv_load_failure_policy": "fail" if port == STRICT else "recompute", "kv_buffer_device": self.buffer,
             "kv_connector_extra_config": {"kv_lease_duration": self.lease},
         }
         arguments = [*self.more, "--kv-transfer-config", json.dumps(config), *(OURS if self.ours else [])]
@@ -322,6 +321,34 @@ def deaths(pair: Pair) -> None:
     print("the sender died before and during a transfer: the receiver gave the right answers and went on")
 
 
+def through_normal_memory(folder: str) -> None:
+    """On a GPU, vLLM can send blocks through normal memory. It is wrong there if it reads a prompt in parts, so NoTattle refuses it."""
+    parts = ("--num-gpu-blocks-override", str(CACHE), "--long-prefill-token-threshold")
+    for buffer, part in (("cuda", 100), ("cpu", 96), ("cpu", 100)):
+        # With blocks of 32 tokens, a part of 96 ends with a block, and a part of 100 in the middle of one.
+        plain = Pair(folder, f"own-{buffer}-{part}", False, (SENDER, RECEIVER), (*parts, str(part)), LONG, buffer)
+        try:
+            for n in range(12):
+                write("ana", prompt("apple", 1000 + n), read("ana", prompt("apple", 1000 + n)))
+            texts = [prompt("bread", 1100 + n) for n in range(12)]
+            answers = [write("ben", text, read("ben", text))[0] for text in texts]
+            right = [write(f"alone-{n}", text, None)[0] for n, text in enumerate(texts)]
+        finally:
+            plain.close()
+        wrong = sum(a != b for a, b in zip(answers, right, strict=True))
+        print(f"plain vLLM, prompts read in parts of {part} tokens, sent {'through normal memory' if buffer == 'cpu' else 'from GPU to GPU'}: "
+              f"{wrong} of {len(texts)} of Ben's answers are wrong, and {sum('apple' in a for a in answers)} have words of Ana")
+        assert bool(wrong) == ((buffer, part) == ("cpu", 100))
+    ours = Pair(folder, "refused", True, (), buffer="cpu")
+    ours.start(RECEIVER)
+    process, log = ours.servers[RECEIVER]
+    try:
+        assert process.wait(300) != 0 and "does not support transfers through normal memory" in log.read_text(errors="replace")
+    finally:
+        ours.close()
+    print("NoTattle refuses transfers through normal memory on a GPU")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as folder:
         plain = Pair(folder, "own", False, (SENDER, RECEIVER), lease=LONG)
@@ -353,6 +380,8 @@ def main() -> None:
             raise
         finally:
             pair.close()
+        if GPU:
+            through_normal_memory(folder)
         assert not managers(), "a block manager still runs"
     print(f"pair.py: all tests passed, with blocks of {BLOCK} tokens")
 

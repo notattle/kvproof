@@ -81,12 +81,8 @@ if [ "$WHAT" = pair ]; then
 export CUDA_VISIBLE_DEVICES=0,1
 say "Second GPU: $(nvidia-smi --id=1 --query-gpu=name,memory.total --format=csv,noheader 2>&1)"
 part "NIXL" 10 pip install --no-deps --require-hashes -r vllm_plugin/nixl.txt || end
-for buffer in cuda cpu; do
-  export NOTATTLE_BUFFER=$buffer
-  part "memory of both processes, $buffer" 30 python vllm_plugin/pair_memory.py /opt/smol
-  part "two servers, $buffer" 60 python vllm_plugin/pair.py /opt/smol
-done
-export NOTATTLE_BUFFER=cuda
+part "memory of both processes" 30 python vllm_plugin/pair_memory.py /opt/smol
+part "two servers" 60 python vllm_plugin/pair.py /opt/smol
 speed "two GPUs 135M" /opt/smol 3 pair_speed.py
 if [ -n "$QUICK" ]; then end; fi
 part "larger model" 20 bash -c 'fetch "$@"' _ HuggingFaceTB/SmolLM2-1.7B-Instruct 31b70e2e869a7173562077fd711b654946d38674 /opt/smol-large && speed "two GPUs 1.7B" /opt/smol-large 2 pair_speed.py

@@ -110,7 +110,7 @@ def run_side(role: str, pipe, blocks: int) -> None:
         num_gpu_blocks_override=blocks, enable_prefix_caching=True, async_scheduling=whole.ASYNC, scheduler_cls=NoTattleScheduler,
         **({"gpu_memory_utilization": 0.4} if torch.cuda.is_available() else {}),
         kv_transfer_config=KVTransferConfig(
-            kv_connector="NixlConnector", kv_role=role, kv_buffer_device=os.environ.get("NOTATTLE_BUFFER", "cpu"), kv_load_failure_policy="recompute",
+            kv_connector="NixlConnector", kv_role=role, kv_buffer_device="cuda" if torch.cuda.is_available() else "cpu", kv_load_failure_policy="recompute",
             kv_connector_extra_config={"kv_lease_duration": 30},
         ),
     )
