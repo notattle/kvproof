@@ -109,6 +109,13 @@ def managers() -> list[int]:
     return found
 
 
+def managers_end() -> None:
+    """A manager has a session of its own, and ends when its input closes. So it can outlive a killed vLLM for a moment."""
+    start = time.monotonic()
+    wait_for(lambda: not managers(), 10, "a block manager still runs")
+    print(f"all block managers ended {time.monotonic() - start:.2f} seconds after vLLM")
+
+
 # ---- The clients
 
 
@@ -293,7 +300,7 @@ def main() -> None:
             raise
         finally:
             stop(process)
-        assert not managers(), "a block manager still runs"
+        managers_end()
     print("web.py: all tests passed")
 
 
