@@ -127,7 +127,7 @@ For 0.35.0, the version before ours, 15 of the 31 parts that we need are differe
 
 Only the maintainer can do this. A version on PyPI can never be replaced, also after a delete.
 
-1. In a pull request, set `__version__` in `vllm_plugin/src/notattle_vllm/__init__.py`, the version in the commands of [Check the file](vllm.md#check-the-file), and the date in [the changes](../CHANGELOG.md).
+1. In a pull request, set `__version__` in `vllm_plugin/src/notattle_vllm/__init__.py`, the version in the commands of [Check the file](vllm.md#check-the-file), and the entry in [the changes](../CHANGELOG.md).
 2. After the merge, push a tag with the same version: `git tag v0.1.0 && git push origin v0.1.0`.
 3. [`release.yml`](../.github/workflows/release.yml) verifies the commit, uploads the tested package to TestPyPI (PyPI's copy for practice), and installs it from there on a clean machine.
 4. Then it waits. Compare the checksum in its log, and allow the last step on the page of the run. This uploads the same file to PyPI.
