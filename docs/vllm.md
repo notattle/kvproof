@@ -248,7 +248,7 @@ Plain vLLM trusts the backend here, so we made the same two mistakes with it. Wi
 We ran the tests of the section before this one on a machine with two NVIDIA Tesla T4, one for each process, on 2026-12-31. NIXL sent the blocks from GPU to GPU. The results were the same as on a CPU:
 
 - All 24 answers of Ana and Ben were the same as with plain vLLM, and 7,872 tokens came from the sender. The wrong messages, the cancels, the failures, the transfer that takes too long and the two deaths ended as in the list above.
-- Real memory: the sender sent 240 blocks, and 170 of them arrived. On both sides, no block changed that a running step or transfer did not own. In 23 of 23 transfers, the receiver got exactly what the sender had.
+- Real memory: the sender sent 240 blocks, and 177 of them arrived. On both sides, no block changed that a running step or transfer did not own. In 24 of 24 transfers, the receiver got exactly what the sender had. The 20 answers that were not cancelled were the same as without a transfer. The same test also passed with `--no-async-scheduling`.
 
 We also tested plain vLLM with transfers through normal memory. We let it read prompts in parts of 100 tokens, so that a part ends in the middle of a block of 32. After requests of Ana, 6 of 12 of Ben's answers were wrong. None had words of Ana. With parts of 96 tokens, which end with a block, all 12 were right, and so they were from GPU to GPU. We think that vLLM does not copy the rest of a block that was only partly filled, so the receiver gets what was there before. That could be another user's context, so NoTattle refuses this setting.
 

@@ -147,6 +147,12 @@ jobs:
           docker run --rm --shm-size 2g -v "$PWD/library":/library notattle bash verify.sh "$PART"
         env:
           PART: ${{ matrix.part }}
+      # vLLM's package for a CPU crashes on some of GitHub's machines, whose processors miss an instruction.
+      - name: Show the processor and crashed programs
+        if: failure()
+        run: |
+          lscpu | grep 'Model name'
+          sudo dmesg | grep -E 'invalid opcode|segfault|Out of memory' || echo "No program crashed"
 
   # Somebody who follows docs/vllm.md. Docker only makes the package here. The commands of the page run on the machine itself.
   page:
@@ -167,6 +173,12 @@ jobs:
           docker run --rm -v "$PWD/dist":/out notattle-wheel
       - name: Run the commands of the page
         run: bash verify.sh page
+      # vLLM's package for a CPU crashes on some of GitHub's machines, whose processors miss an instruction.
+      - name: Show the processor and crashed programs
+        if: failure()
+        run: |
+          lscpu | grep 'Model name'
+          sudo dmesg | grep -E 'invalid opcode|segfault|Out of memory' || echo "No program crashed"
 
   finish:
     needs: [start, verify, page]
