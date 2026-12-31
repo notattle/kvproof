@@ -148,7 +148,7 @@ for user, of in (("user-1", "user-1"), ("user-2", "user-1")):
 It prints this:
 
 ```text pair-result
-user-1 with the message for user-1 received 0 tokens
+user-1 with the message for user-1 received 391 tokens
 user-2 with the message for user-1 received 0 tokens
 ```
 
