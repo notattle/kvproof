@@ -9,12 +9,23 @@
 - Two steps of a request at once in vLLM ("async scheduling"), which is how vLLM starts by default
 - [Transfers](vllm.md#two-vllm-processes-that-share-the-work) of saved context between two vLLM processes, one that reads the prompt and one that writes the answer, tested on two GPUs, with [the speed](vllm.md#speed-with-two-gpus)
 
-## Next
+## Next: a first version to try
 
-1. A memory limit for each user, entries that expire, and a test of what timing still tells about other users.
+This is the smallest version that we would ask others to use (the MVP). It is ready when these three things are done:
 
-## Later
+1. A release on PyPI, so that one `pip install` is enough and nobody has to build the package.
+2. A clear way to support the next vLLM version. The package works only with vLLM 0.36.0 today.
+3. A small test of what a user can learn about others from the time that an answer takes. [We know that it is not nothing](proofs.md#what-is-not-covered), and the test shows how much.
 
+## Long term
+
+We want everybody who runs vLLM for many customers to be able to reuse saved context, and still have a proof that no customer gets the context of another one. The order of this list depends on what users ask for:
+
+- A memory limit for each user, so that one user cannot push out the saved context of all others
+- Entries that expire, for companies with rules about how long they keep data
+- Less delay before the first token with small models and two processes, which [misses our target](vllm.md#speed-with-two-gpus) today
+- More of what [the package refuses](vllm.md#limits) today, such as several GPUs for one model
+- Tests with larger models and other GPUs
 - Development on Macs with an Apple processor
 
 ## Our own engine
