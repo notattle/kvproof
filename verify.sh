@@ -277,7 +277,7 @@ echo "The same with --no-async-scheduling:"
 NOTATTLE_SYNC=1 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/memory.py "$CHAT" >"$LOG" 2>&1 || { tail -40 "$LOG"; stop "memory.py"; }
 grep '^memory' "$LOG"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/web.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "web.py"; }
-LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/timing.py "$CHAT" check 60 2>"$LOG" || { cat "$LOG"; stop "timing.py"; }
+LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/timing.py "$CHAT" check 60 80 2>"$LOG" || { cat "$LOG"; stop "timing.py"; }
 fi
 if part pair; then
 step "6c. Two vLLM processes that share the work"

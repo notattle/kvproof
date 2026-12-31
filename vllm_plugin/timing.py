@@ -68,9 +68,11 @@ def measure(folder: str, setting: str, count: int, words: int, questions=QUESTIO
     path.write_text(public)
     ours = setting in ("notattle", "leak")
     more = {"NOTATTLE_PUBLIC": str(path)} if ours else {}
+    usual = web.VLLM
     if setting == "leak":
         web.VLLM, more["NOTATTLE_LEAK"] = [sys.executable, __file__], "1"
     process, log = web.start(folder, setting, web.PORT, ["--max-model-len", "8192", *(web.OURS if ours else [])], **more)
+    web.VLLM = usual
     names = iter(range(10**9))
 
     def ask(user: str, system: str, message: str, length: int = 1) -> float:
@@ -135,8 +137,11 @@ def main() -> None:
         for setting in ("leak", "notattle"):
             for question, (right, tried) in measure(folder, setting, count, words, ("private", "together")).items():
                 share = right / tried
-                assert share > 0.9 if setting == "leak" and question == "private" else True, "the test does not notice a leak"
-                assert setting == "leak" or share < 0.8, f"Ben learns something about Ana's text: {question}"
+                if setting == "leak":
+                    assert share > 0.9, f"the test does not notice a leak: {question}"
+                else:
+                    # By luck alone, he is right 24 of 30 times in fewer than 1 of 1,000 tests.
+                    assert share < 0.8, f"Ben learns something about Ana's text: {question}"
     print("timing: all tests passed. This is a short test. docs/vllm.md has the results of the long one")
 
 
