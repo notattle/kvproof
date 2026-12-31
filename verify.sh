@@ -10,7 +10,8 @@
 #                        If a later part finds the folder as /library, it does not check the library again. The parts
 #                        proofs and all never use it, so they check everything from zero.
 #     verify.sh page     runs the commands of docs/vllm.md, on a GPU if there is one. It needs no container, only the
-#                        package in dist/. It makes a Python environment in the home folder.
+#                        package in dist/, or its address in the variable PACKAGE. It makes a Python environment in
+#                        the home folder.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -89,7 +90,13 @@ block() { awk -v name="$1" '$1 ~ /^```/ { if (on) exit; on = ($2 == name); next 
 for name in environment cpu install text serve check result nixl pair pair-check pair-result; do [ -n "$(block "$name")" ] || stop "the page has no block $name"; done
 running() { pgrep -f '/notattle_vllm/plug [0-9]' >/dev/null; }
 { block environment; nvidia-smi -L >/dev/null 2>&1 || block cpu; block install; block text; } >"$LOG.setup"
+# The page installs the package by its name. This makes pip take the one that we test.
+PACKAGE=${PACKAGE:-file://$(ls "$PWD"/dist/notattle_vllm-*.whl)}
+echo "notattle-vllm @ $PACKAGE" >"$LOG.package"
+export PIP_CONSTRAINT=$LOG.package
 set +u; . "$LOG.setup" || stop "the setup"; set -u
+unset PIP_CONSTRAINT
+pip freeze | grep -F "notattle-vllm @ ${PACKAGE%%#*}" || stop "pip took another package"
 trap 'kill -9 -- -$server 2>/dev/null || true' EXIT
 # Starts the servers of one block, runs the program of another one, compares what it prints, and stops the servers.
 try() { # SERVERS HOW_MANY PROGRAM RESULT

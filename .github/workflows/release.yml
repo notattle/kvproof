@@ -1,0 +1,96 @@
+# Makes a release from a tag such as v0.1.0: verifies the commit, uploads the tested package to TestPyPI, installs it from
+# there on a clean machine, and uploads the same file to PyPI. The last step waits until the maintainer allows it, which
+# the environment "pypi" in the settings of this repository demands. A tag with "rc" stops before that step.
+#
+# No key is stored. PyPI trusts this file in this repository ("trusted publishing").
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the tag with the version of the package
+        run: grep -qx "__version__ = \"${GITHUB_REF_NAME#v}\"" vllm_plugin/src/notattle_vllm/__init__.py
+
+  verify:
+    needs: version
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+
+  testpypi:
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: tested
+      - name: Make sure that every part tested this package
+        run: |
+          cd tested/package
+          cat ../checksum-*/checksum
+          [ "$(cat ../checksum-*/checksum | wc -l)" = 3 ]
+          for one in ../checksum-*/checksum; do sha256sum -c "$one"; done
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: tested/package
+
+  install:
+    needs: testpypi
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: tested
+      - name: Find the package on TestPyPI
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          sum=$(sha256sum tested/*.whl | cut -d' ' -f1)
+          for _ in $(seq 20); do
+            url=$(curl -fsSL "https://test.pypi.org/pypi/notattle-vllm/$version/json" | jq -r --arg sum "$sum" '.urls[] | select(.digests.sha256 == $sum) | .url') || true
+            [ -z "$url" ] || break
+            sleep 15
+          done
+          [ -n "$url" ]
+          echo "PACKAGE=$url#sha256=$sum" | tee -a "$GITHUB_ENV"
+      - name: Run the commands of the page with it
+        run: bash verify.sh page
+
+  pypi:
+    needs: install
+    if: ${{ !contains(github.ref_name, 'rc') }}
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: dist
+      - run: sha256sum dist/*
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

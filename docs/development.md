@@ -84,7 +84,7 @@ Build the image again before you run a part in it, because it has a copy of your
 
 GitHub's free machines have no GPU, so a person has to start this test. A notebook has the package and its GPU tests, and it runs on a free GPU of Kaggle or Google Colab. Commit first, because the report names the commit.
 
-1. Make the package, as in the first step of [NoTattle for vLLM](vllm.md#set-it-up).
+1. Make the package, as in [Check the file](vllm.md#check-the-file), but from your commit.
 2. Make the notebook: `python3 vllm_plugin/notebook.py dist/notattle_vllm-*.whl tests notattle-gpu.ipynb`. Do not commit it. For the speed, make two more with `speed` and `speed-large` in the place of `tests`. A free session can be too short for all three together. With `pair`, the notebook tests two vLLM processes on two GPUs, and compares their speed too. On Kaggle, choose GPU T4 x2 for it.
 3. Import the file on Kaggle, turn on the GPU and the internet, and run everything.
 4. Read `report.txt`. Its last line has to say `FAILED PARTS: 0`.
@@ -104,6 +104,17 @@ Most of the time goes to the proofs of Rattle's own library, which only change w
 
 Each push to `main` runs the full verification again, unless only documents changed. The workflows are in [`.github/workflows/`](../.github/workflows).
 
+## Make a release
+
+Only the maintainer can do this. A version on PyPI can never be replaced, also after a delete.
+
+1. In a pull request, set `__version__` in `vllm_plugin/src/notattle_vllm/__init__.py`, the version in the commands of [Check the file](vllm.md#check-the-file), and the date in [the changes](../CHANGELOG.md).
+2. After the merge, push a tag with the same version: `git tag v0.1.0 && git push origin v0.1.0`.
+3. [`release.yml`](../.github/workflows/release.yml) verifies the commit, uploads the tested package to TestPyPI (PyPI's copy for practice), and installs it from there on a clean machine.
+4. Then it waits. Compare the checksum in its log, and allow the last step on the page of the run. This uploads the same file to PyPI.
+
+To practice, use a version such as `0.1.0rc1`. The workflow then stops after the third step.
+
 ## Keep the documents up to date
 
 Do not write a document about something that the code, a comment or a command already shows, such as a list of functions, files or steps. Documents are for what the code cannot say: claims and their limits, reasons, measurements, plans, and how people work together. If a comment next to the code can say it, write the comment instead.
@@ -116,6 +127,7 @@ A pull request that makes a page wrong has to fix that page. Do not leave it for
 | A planted bug, or a test that now catches one | [planted-bugs.md](planted-bugs.md), and each count of the bugs |
 | The adapter, or a new measurement | [vllm.md](vllm.md), with the machine and the number of runs |
 | A command, a tool or a version | This page |
+| Something that users of the package notice | [CHANGELOG.md](../CHANGELOG.md) |
 | A crate | [structure.md](structure.md) |
 | Something that is finished or planned | [roadmap.md](roadmap.md) |
 | A rule for contributors | The page with the rule, and `AGENTS.md` if agents need it |

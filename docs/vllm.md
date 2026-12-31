@@ -6,18 +6,7 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
 
 ## Set it up
 
-1. Make the package. There is no release to download yet, so you need Docker for this one step. It checks the proofs of the program first, and that takes several minutes.
-
-   ```sh
-   git clone https://github.com/notattle/notattle
-   cd notattle
-   docker build --target wheel -t notattle-wheel .
-   docker run --rm -v "$PWD/dist":/out notattle-wheel
-   ```
-
-   The file in `dist/` works on every computer of the kind above, without Docker, Rattle or Bazel.
-
-2. Make a Python environment.
+1. Make a Python environment.
 
    ```sh environment
    python3 -m venv ~/notattle-env
@@ -31,19 +20,19 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
    export VLLM_CPU_KVCACHE_SPACE=4
    ```
 
-3. Install the package. If vLLM is not there yet, this also installs it.
+2. Install the package. If vLLM is not there yet, this also installs it.
 
    ```sh install
-   pip install dist/notattle_vllm-*.whl
+   pip install notattle-vllm
    ```
 
-4. Write the system prompt that all users share into a file. This example is long, because vLLM only saves whole blocks of tokens (pieces of words). A block usually has 128 tokens on a CPU and 64 on a GPU.
+3. Write the system prompt that all users share into a file. This example is long, because vLLM only saves whole blocks of tokens (pieces of words). A block usually has 128 tokens on a CPU and 64 on a GPU.
 
    ```sh text
    for i in $(seq 1 40); do echo "Rule $i: be polite and give a short answer."; done > system.txt
    ```
 
-5. Start vLLM with one more argument than usual, the one on the second line. Those on the third line are only for this trial: they show how much a request reused, and they make an older CPU faster.
+4. Start vLLM with one more argument than usual, the one on the second line. Those on the third line are only for this trial: they show how much a request reused, and they make an older CPU faster.
 
    ```sh serve
    NOTATTLE_PUBLIC=system.txt vllm serve HuggingFaceTB/SmolLM2-135M-Instruct \
@@ -53,7 +42,7 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
 
    vLLM prints a line that starts with `NoTattle 0.1.0 is on`. It is ready when it prints `Application startup complete`.
 
-6. Send the user's ID as `cache_salt` in each request. Save this as `check.py`:
+5. Send the user's ID as `cache_salt` in each request. Save this as `check.py`:
 
    ```python check
    from openai import OpenAI
@@ -72,7 +61,7 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
        print(user, "reused", answer.usage.prompt_tokens_details.cached_tokens, "tokens")
    ```
 
-7. In a second terminal, run it in the same environment and folder: `python check.py`. It prints this:
+6. In a second terminal, run it in the same environment and folder: `python check.py`. It prints this:
 
    ```text result
    user-1 reused 0 tokens
@@ -81,6 +70,21 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
    ```
 
    The second request of `user-1` reuses almost everything. `user-2` sends the same text, and reuses only the system prompt. The numbers are the same with blocks of 64 tokens. With another block size they can differ.
+
+### Check the file
+
+You do not have to trust our upload. The same source always gives the same file, so you can make it yourself and compare. For this you need Docker. It checks the proofs of the program first, and that takes several minutes. Use the tag of your version:
+
+```sh
+git clone --branch v0.1.0 https://github.com/notattle/notattle
+cd notattle
+docker build --target wheel -t notattle-wheel .
+docker run --rm -v "$PWD/dist":/out notattle-wheel
+pip download --no-deps --dest downloaded notattle-vllm==0.1.0
+sha256sum dist/*.whl downloaded/*.whl
+```
+
+Both files must have the same checksum. The page of the file on [PyPI](https://pypi.org/project/notattle-vllm/) also names the commit and the GitHub workflow that uploaded it. No person uploads files by hand.
 
 ## What you have to do
 

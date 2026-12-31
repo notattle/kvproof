@@ -1,6 +1,6 @@
 # Checks every proof, runs the tests and plants the bugs. Each part of verify.sh gets its own machine.
 #
-# It runs on each push to main, and on a pull request when a maintainer writes the comment /verify.
+# It runs on each push to main, before a release, and on a pull request when a maintainer writes the comment /verify.
 # If a pull request changes only documents, it skips the parts and only sets the status, which main requires.
 name: Verify
 
@@ -11,6 +11,7 @@ on:
   issue_comment:
     types: [created]
   workflow_dispatch:
+  workflow_call:
 
 permissions: {}
 
@@ -144,9 +145,18 @@ jobs:
       - name: Run this part
         run: |
           mkdir -p library
-          docker run --rm --shm-size 2g -v "$PWD/library":/library notattle bash verify.sh "$PART"
+          set -o pipefail
+          docker run --rm --shm-size 2g -v "$PWD/library":/library notattle bash verify.sh "$PART" | tee output
+          grep -hE '^[0-9a-f]{64}  notattle_vllm' output >checksum || true
         env:
           PART: ${{ matrix.part }}
+      # A release makes sure that all parts tested the same package.
+      - name: Keep the checksum of the tested package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.target == ''
+        with:
+          name: checksum-${{ matrix.part }}
+          path: checksum
       # vLLM's package for a CPU crashes on some of GitHub's machines, whose processors miss an instruction.
       - name: Show the processor and crashed programs
         if: failure()
@@ -173,6 +183,11 @@ jobs:
           docker run --rm -v "$PWD/dist":/out notattle-wheel
       - name: Run the commands of the page
         run: bash verify.sh page
+      - name: Keep the tested package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: dist/*.whl
       # vLLM's package for a CPU crashes on some of GitHub's machines, whose processors miss an instruction.
       - name: Show the processor and crashed programs
         if: failure()
