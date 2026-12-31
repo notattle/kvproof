@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import web
-from web import BLOCK, GPU, OURS, managers, stop, wait_for
+from web import BLOCK, GPU, OURS, managers, managers_end, stop, wait_for
 
 HERE = Path(__file__).parent
 web.VLLM = [sys.executable, str(HERE / "faults.py")]
@@ -382,7 +382,7 @@ def main() -> None:
             pair.close()
         if GPU:
             through_normal_memory(folder)
-        assert not managers(), "a block manager still runs"
+        managers_end()
     print(f"pair.py: all tests passed, with blocks of {BLOCK} tokens")
 
 
