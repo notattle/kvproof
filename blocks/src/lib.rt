@@ -79,6 +79,14 @@ pub enum Begun {
     Unknown,
 }
 
+/// What another manager has to know about the blocks that it gets.
+#[derive(Drop)]
+pub struct Sent {
+    pub work: u64,
+    pub user: Vec<u8>,
+    pub tokens: Vec<u32>,
+}
+
 /// The fields are private, so other crates can use only the functions below.
 ///
 /// Each `ghost` line is an invariant: every function that changes a manager has to keep it true. So it
@@ -685,6 +693,78 @@ impl Manager {
         self.requests[at].asked = to;
         self.jobs.push(job);
         Begun::Work(begun)
+    }
+
+    /// Starts work that only reads the blocks of a request, so that another manager can get its first `count` tokens.
+    ///
+    /// - `honest`: all these tokens are written. The user and the tokens that it returns are those of the request.
+    ///   The work holds all blocks of the request and writes nothing. No block changes.
+    /// - `new_ticket`: the ticket of the work is one that no request and no work had before.
+    /// - `unchanged`: after `None`, nothing changed.
+    pub fn send(&mut self, ticket: u64, count: usize) -> Option<Sent>
+        ensures honest {
+            (sent : _) → result ≡ Some sent
+            → (i : ℕ) × (request : _) × (job : _) × (get_elem? self.old.requests i ≡ Some request)
+              × (request.ticket ≡ ticket) × (count ≤ request.done)
+              × (sent.user ≡ request.user) × (sent.tokens ≡ take count request.tokens)
+              × (self.new.jobs ≡ self.old.jobs ++ [ job ]) × (self.new.blocks ≡ self.old.blocks)
+              × (job.ticket ≡ sent.work) × (job.blocks ≡ request.blocks) × (job.from ≡ job.to)
+        }
+        ensures new_ticket {
+            (sent : _) → result ≡ Some sent → (sent.work ≡ self.old.next) × (self.new.next ≡ self.old.next + 1)
+        }
+        ensures unchanged { result ≡ None → self.new ≡ self.old }
+    {
+        let Some(at) = self.request(ticket) else {
+            return None;
+        };
+        let request = &self.requests[at];
+        if count > request.done || count > request.tokens.len() {
+            return None;
+        }
+        let user = request.user.to_vec();
+        let tokens = request.tokens[..count].to_vec();
+        let asked = request.asked;
+        match self.begin(ticket, asked) {
+            Begun::Work(work) => Some(Sent { work, user, tokens }),
+            _ => None,
+        }
+    }
+
+    /// Starts work that fills the blocks of a request up to `to` with what another manager sent for `user` and `tokens`.
+    ///
+    /// - `right`: it starts only if the request is of this user, and its tokens are exactly the tokens that were sent.
+    /// - `honest`: then it is the same work as `begin` starts.
+    /// - `new_ticket`: the ticket of the work is one that no request and no work had before.
+    /// - `unchanged`: after `Refused` or `Unknown`, nothing changed.
+    pub fn receive(&mut self, ticket: u64, to: usize, user: &[u8], tokens: &[u32]) -> Begun
+        ensures right {
+            (work : _) → result ≡ types.Work work
+            → (i : ℕ) × (request : _) × (get_elem? self.old.requests i ≡ Some request) × (request.ticket ≡ ticket)
+              × (request.user ≡ user.now) × (request.tokens ≡ tokens.now)
+        }
+        ensures honest {
+            (work : _) → result ≡ types.Work work
+            → (i : ℕ) × (request : _) × (job : _) × (get_elem? self.old.requests i ≡ Some request)
+              × (request.ticket ≡ ticket) × (request.broken ≡ false)
+              × (self.new.requests ≡ set self.old.requests i (specs.with_asked request to))
+              × (self.new.jobs ≡ self.old.jobs ++ [ job ]) × (self.new.blocks ≡ self.old.blocks)
+              × (job.ticket ≡ work) × (job.request ≡ ticket) × (job.user ≡ request.user) × (job.blocks ≡ request.blocks)
+              × (job.from ≡ request.asked) × (job.to ≡ to)
+        }
+        ensures new_ticket {
+            (work : _) → result ≡ types.Work work → (work ≡ self.old.next) × (self.new.next ≡ self.old.next + 1)
+        }
+        ensures unchanged { ((work : _) → result ≢ types.Work work) → self.new ≡ self.old }
+    {
+        let Some(at) = self.request(ticket) else {
+            return Begun::Unknown;
+        };
+        let request = &self.requests[at];
+        if request.user.as_slice() != user || request.tokens.as_slice() != tokens {
+            return Begun::Refused;
+        }
+        self.begin(ticket, to)
     }
 
     /// Ends work. Only if it went well, the blocks that it completed count as filled.

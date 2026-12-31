@@ -7,11 +7,11 @@
 - A package for vLLM: one install, one argument for `vllm serve`, no extra server, and no setup for a new user. The operator names a shared system prompt once, and all users can reuse it
 - Tests of that package on one NVIDIA GPU, with [the speed](vllm.md#speed-on-a-gpu) and a look at the real cache memory
 - Two steps of a request at once in vLLM ("async scheduling"), which is how vLLM starts by default
+- [Transfers](vllm.md#two-vllm-processes-that-share-the-work) of saved context between two vLLM processes, one that reads the prompt and one that writes the answer
 
 ## Next
 
-1. A real transfer of saved context between two vLLM processes, with cancels and late messages.
-2. A memory limit for each user, entries that expire, and a test of what timing still tells about other users.
+1. A memory limit for each user, entries that expire, and a test of what timing still tells about other users.
 
 ## Later
 

@@ -2,7 +2,7 @@
 
 Each patch in [`bugs/`](../bugs) breaks one rule. To count as a refusal, the build has to report exactly one error, in the expected function, and the expected contract has to be among the goals that it lists as unproved. We wrote the proofs of some contracts by hand. For those, the one error has to be in the proof of the expected goal, at the step that the bug makes false. Two bugs break two promises with proofs by hand, so they have two errors each, and the script names both steps. Another one breaks one promise of each kind, and the script names both.
 
-The block manager has 23 tests.
+The block manager has 26 tests.
 
 ## Real bugs as planted bugs
 
@@ -10,16 +10,16 @@ For each of these eight, we read the public report of a real bug, and its fix if
 
 | Real bug | Our version | Rule that it breaks | Proved build | Do the ordinary tests catch it? |
 |---|---|---|---|---|
-| Two cache entries own the same memory, and removing one frees it ([SGLang issue 49361](https://github.com/sgl-project/sglang/issues/49361)) | A block with two holders counts as idle | No early reuse | Refused in `mark`, at `each-preserved` | Yes, 2 of 23 tests fail |
-| A cancelled request leaves blocks that were never filled, and others can find them ([vLLM issue 61768](https://github.com/vllm-project/vllm/issues/61768)) | A block counts as filled when the work on it starts, and not when it ends | Failure is not success | Refused in `begin`, at `honest` | Yes, 8 of 23 tests fail |
-| A cancel frees blocks while a transfer still writes to them ([SGLang's post](https://www.lmsys.org/blog/2026-10-26-cf-security/)) | Work stops holding its blocks when its request stops | No early reuse | Refused in `used`, at `jobs-preserved` | Yes, 3 of 23 tests fail |
-| A delayed transfer starts from blocks that were already released ([vLLM GHSA-4whr-rc7m-8h52](https://github.com/vllm-project/vllm/security/advisories/GHSA-4whr-rc7m-8h52)) | Work may start for a request that is gone | Late messages | Refused in `begin`, at `honest` | Yes, 2 of 23 tests fail |
-| A late "done" for an old transfer finishes a new one ([vLLM GHSA-h27m-wg45-v2gf](https://github.com/vllm-project/vllm/security/advisories/GHSA-h27m-wg45-v2gf)) | Only the last part of a number is compared, so new work can match the number of old work | Late messages | Refused in `job`, at `found` | Yes, 1 of 23 tests fails |
-| A rejected request is handled as if its memory was filled ([Cloudflare](https://blog.cloudflare.com/kv-cache-exposure-remediation/)) | Work that failed still counts as written | Failure is not success | Refused in `end`, at its invariant and at `gives_up` | Yes, 1 of 23 tests fails |
-| Two texts with the same hash count as equal ([vLLM CVE-2025-25183](https://github.com/advisories/GHSA-rm76-4mrf-v9r8)) | The lookup compares hashes and not tokens | Right content | Refused in `find`, at `right` | No, all 23 tests pass |
-| The user is dropped from the lookup ([vLLM GHSA-935w-9g4m-p28p](https://github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p)) | The lookup does not look at the user | Same user | Refused in `find`, at `right` | Yes, 6 of 23 tests fail |
+| Two cache entries own the same memory, and removing one frees it ([SGLang issue 49361](https://github.com/sgl-project/sglang/issues/49361)) | A block with two holders counts as idle | No early reuse | Refused in `mark`, at `each-preserved` | Yes, 2 of 26 tests fail |
+| A cancelled request leaves blocks that were never filled, and others can find them ([vLLM issue 61768](https://github.com/vllm-project/vllm/issues/61768)) | A block counts as filled when the work on it starts, and not when it ends | Failure is not success | Refused in `begin`, at `honest` | Yes, 10 of 26 tests fail |
+| A cancel frees blocks while a transfer still writes to them ([SGLang's post](https://www.lmsys.org/blog/2026-10-26-cf-security/)) | Work stops holding its blocks when its request stops | No early reuse | Refused in `used`, at `jobs-preserved` | Yes, 5 of 26 tests fail |
+| A delayed transfer starts from blocks that were already released ([vLLM GHSA-4whr-rc7m-8h52](https://github.com/vllm-project/vllm/security/advisories/GHSA-4whr-rc7m-8h52)) | Work may start for a request that is gone | Late messages | Refused in `begin`, at `honest` | Yes, 2 of 26 tests fail |
+| A late "done" for an old transfer finishes a new one ([vLLM GHSA-h27m-wg45-v2gf](https://github.com/vllm-project/vllm/security/advisories/GHSA-h27m-wg45-v2gf)) | Only the last part of a number is compared, so new work can match the number of old work | Late messages | Refused in `job`, at `found` | Yes, 1 of 26 tests fails |
+| A rejected request is handled as if its memory was filled ([Cloudflare](https://blog.cloudflare.com/kv-cache-exposure-remediation/)) | Work that failed still counts as written | Failure is not success | Refused in `end`, at its invariant and at `gives_up` | Yes, 1 of 26 tests fails |
+| Two texts with the same hash count as equal ([vLLM CVE-2025-25183](https://github.com/advisories/GHSA-rm76-4mrf-v9r8)) | The lookup compares hashes and not tokens | Right content | Refused in `find`, at `right` | No, all 26 tests pass |
+| The user is dropped from the lookup ([vLLM GHSA-935w-9g4m-p28p](https://github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p)) | The lookup does not look at the user | Same user | Refused in `find`, at `right` | Yes, 7 of 26 tests fail |
 
-The one test that fails for the late "done", for the rejected request, and for the last bug in the section about two steps at once is the comparison with the slow version of the rules.
+The one test that fails for the late "done", for the rejected request, for the last bug in the section about two steps at once, and for the last one about transfers is the comparison with the slow version of the rules.
 
 ## Bugs in the rule for waiting
 
@@ -27,9 +27,9 @@ These three are mistakes that somebody could make in the rule that lets a reques
 
 | Planted bug | Rule that it breaks | Proved build | Do the ordinary tests catch it? |
 |---|---|---|---|
-| A request also waits for a private request of another user | Right wait | Refused in `will_fill`, at `exact` | Yes, 2 of 23 tests fail |
-| A request goes on waiting for work of a cancelled request | Right wait | Refused in `wait`, at `right` | Yes, 2 of 23 tests fail |
-| A request gets a block that is not filled yet, and does not wait | Right content | Refused in `look`, at `right` | Yes, 7 of 23 tests fail |
+| A request also waits for a private request of another user | Right wait | Refused in `will_fill`, at `exact` | Yes, 2 of 26 tests fail |
+| A request goes on waiting for work of a cancelled request | Right wait | Refused in `wait`, at `right` | Yes, 2 of 26 tests fail |
+| A request gets a block that is not filled yet, and does not wait | Right content | Refused in `look`, at `right` | Yes, 8 of 26 tests fail |
 
 ## Bugs in the rule for public text
 
@@ -37,8 +37,8 @@ These two are mistakes that somebody could make in the rule that decides which t
 
 | Planted bug | Rule that it breaks | Proved build | Do the ordinary tests catch it? |
 |---|---|---|---|
-| A block that begins with public text and goes on with private text counts as public | Only the operator's text | Refused in `public_blocks`, at `right` | Yes, 3 of 23 tests fail |
-| The manager compares a request's text with itself, and not with the operator's text, so each request makes its own text public | Only the operator's text | Refused in `start`, at the invariant and at `honest` | Yes, 7 of 23 tests fail |
+| A block that begins with public text and goes on with private text counts as public | Only the operator's text | Refused in `public_blocks`, at `right` | Yes, 3 of 26 tests fail |
+| The manager compares a request's text with itself, and not with the operator's text, so each request makes its own text public | Only the operator's text | Refused in `start`, at the invariant and at `honest` | Yes, 8 of 26 tests fail |
 
 ## Bugs with two steps at once
 
@@ -46,11 +46,24 @@ An engine can start the next step of a request before the last one ended. These 
 
 | Planted bug | Rule that it breaks | Proved build | Do the ordinary tests catch it? |
 |---|---|---|---|
-| A new step starts where the last finished step stopped, and not where the last planned one stops | One writer | Refused in `begin`, at `honest` | Yes, 2 of 23 tests fail |
-| The end of a later step counts for the earlier ones too, which can still write | One writer | Refused in `end`, at its invariant | Yes, 2 of 23 tests fail |
-| A step counts as done although its tokens are not known yet | Right content | Refused in `end`, at its invariant and at `only_right` | Yes, 1 of 23 tests fails |
+| A new step starts where the last finished step stopped, and not where the last planned one stops | One writer | Refused in `begin`, at `honest` | Yes, 2 of 26 tests fail |
+| The end of a later step counts for the earlier ones too, which can still write | One writer | Refused in `end`, at its invariant | Yes, 2 of 26 tests fail |
+| A step counts as done although its tokens are not known yet | Right content | Refused in `end`, at its invariant and at `only_right` | Yes, 1 of 26 tests fails |
 
 One more mistake is in the test of the adapter, which has no proof: when a request stops, the adapter says that its running steps ended too. [`memory.py`](../vllm_plugin/memory.py) makes this mistake on purpose in each run with two steps at once, and has to notice that a block went to a new use too early.
+
+## Bugs in transfers between two processes
+
+Two vLLM processes can [share the work](vllm.md#two-vllm-processes-that-share-the-work): the sender reads the prompt, and the receiver gets the saved context. These four are mistakes that somebody could make there. They do not come from public reports.
+
+| Planted bug | Rule that it breaks | Proved build | Do the ordinary tests catch it? |
+|---|---|---|---|
+| The receiver takes context that was saved for another user | Same transfer | Refused in `receive`, at `right` | Yes, 2 of 26 tests fail |
+| The receiver compares only the length of the two texts | Same transfer | Refused in `receive`, at `right` | Yes, 2 of 26 tests fail |
+| The sender frees its blocks when the transfer starts | No early reuse | Refused in `send`, at `honest` | Yes, 2 of 26 tests fail |
+| The sender offers tokens whose context is not written yet | Only written tokens | Refused in `send`, at `honest` | Yes, 1 of 26 tests fails |
+
+[`pair_memory.py`](../vllm_plugin/pair_memory.py) makes three more mistakes in the adapter, which has no proof, and has to notice each one: a failed transfer that counts as good, a transfer that writes to blocks that others may read, and a sender that frees its blocks too early.
 
 ## More about the planted bugs
 

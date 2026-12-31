@@ -1,13 +1,13 @@
 #!/bin/bash
 # Tests the package with vLLM on one NVIDIA GPU: `gpu.sh FOLDER WHAT`. WHAT is `tests`, `speed` (the small model),
-# `speed-large` or `all`. notebook.py packs it into a notebook for a free GPU, where a session can be too short for all.
+# `speed-large` or `all`, or `pair` for two vLLM processes on two GPUs. notebook.py packs it into a notebook for a free GPU, where a session can be too short for all.
 # It writes FOLDER/report.txt. A part that fails does not stop the others, and the last line says how many failed.
 # It needs the package in dist/, the internet, and a machine that nothing else uses, because it writes to /opt/smol.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 OUT=$(realpath -m "$1")
 WHAT=${2:-all}
-case $WHAT in tests | speed | speed-large | all) ;; *) echo "gpu.sh: no $WHAT" >&2; exit 2 ;; esac
+case $WHAT in tests | speed | speed-large | all | pair) ;; *) echo "gpu.sh: no $WHAT" >&2; exit 2 ;; esac
 mkdir -p "$OUT"
 REPORT=$OUT/report.txt
 : >"$REPORT"
@@ -65,6 +65,33 @@ PYTHON
 export -f fetch
 [ -d /opt/smol ] || [ "$WHAT" = speed-large ] || part "small model" 10 bash -c 'fetch "$@"' _ HuggingFaceTB/SmolLM2-135M-Instruct 12fd25f77366fa6b3b4b768ec3050bf629380bac /opt/smol
 
+speed() { # NAME MODEL ROUNDS [PROGRAM]
+  export NOTATTLE_ROUNDS=$3
+  local files=() turn setting
+  # The settings take turns, so a slow phase of the machine does not hit only one of them.
+  for turn in $(seq "${QUICK:-3}"); do
+    for setting in own notattle; do
+      part "speed, $1, $setting $turn" 30 python "vllm_plugin/${4:-speed.py}" "$2" $setting "$OUT/speed-$1-$setting-$turn.json" && files+=("$OUT/speed-$1-$setting-$turn.json")
+    done
+    # After each turn, because a free session can end at any time.
+    part "speed table, $1, after turn $turn" 2 python vllm_plugin/speed.py check "${files[@]}"
+  done
+}
+if [ "$WHAT" = pair ]; then
+export CUDA_VISIBLE_DEVICES=0,1
+say "Second GPU: $(nvidia-smi --id=1 --query-gpu=name,memory.total --format=csv,noheader 2>&1)"
+part "NIXL" 10 pip install --no-deps --require-hashes -r vllm_plugin/nixl.txt || end
+for buffer in cuda cpu; do
+  export NOTATTLE_BUFFER=$buffer
+  part "memory of both processes, $buffer" 30 python vllm_plugin/pair_memory.py /opt/smol
+  part "two servers, $buffer" 60 python vllm_plugin/pair.py /opt/smol
+done
+export NOTATTLE_BUFFER=cuda
+speed "two GPUs 135M" /opt/smol 3 pair_speed.py
+if [ -n "$QUICK" ]; then end; fi
+part "larger model" 20 bash -c 'fetch "$@"' _ HuggingFaceTB/SmolLM2-1.7B-Instruct 31b70e2e869a7173562077fd711b654946d38674 /opt/smol-large && speed "two GPUs 1.7B" /opt/smol-large 2 pair_speed.py
+end
+fi
 if [ "$WHAT" = tests ] || [ "$WHAT" = all ]; then
 part "real memory" 30 python vllm_plugin/memory.py /opt/smol
 part "real memory, without async scheduling" 30 env NOTATTLE_SYNC=1 python vllm_plugin/memory.py /opt/smol
@@ -76,18 +103,6 @@ done
 part "same answers" 2 python vllm_plugin/cancel.py check "${runs[@]}"
 fi
 
-speed() { # NAME MODEL ROUNDS
-  export NOTATTLE_ROUNDS=$3
-  local files=() turn setting
-  # The settings take turns, so a slow phase of the machine does not hit only one of them.
-  for turn in $(seq "${QUICK:-3}"); do
-    for setting in own notattle; do
-      part "speed, $1, $setting $turn" 30 python vllm_plugin/speed.py "$2" $setting "$OUT/speed-$1-$setting-$turn.json" && files+=("$OUT/speed-$1-$setting-$turn.json")
-    done
-    # After each turn, because a free session can end at any time.
-    part "speed table, $1, after turn $turn" 2 python vllm_plugin/speed.py check "${files[@]}"
-  done
-}
 if [ "$WHAT" = speed ] || [ "$WHAT" = all ]; then speed 135M /opt/smol 5; fi
 if [ -z "$QUICK" ] && { [ "$WHAT" = speed-large ] || [ "$WHAT" = all ]; }; then
   part "larger model" 20 bash -c 'fetch "$@"' _ HuggingFaceTB/SmolLM2-1.7B-Instruct 31b70e2e869a7173562077fd711b654946d38674 /opt/smol-large && speed 1.7B /opt/smol-large 2

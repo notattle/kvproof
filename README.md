@@ -24,9 +24,10 @@ These rules hold for the block manager, which is the part that runs inside vLLM:
 - Two texts count as the same only if every token is the same. Hashes are not enough.
 - While many requests run at once, memory that a request or running work still uses is never given away.
 - Failed work never counts as finished, and a late message about old work changes nothing.
+- Saved context that comes from another vLLM process is used only for the same user and exactly the same text.
 - A new request only waits for a running one of the same user, or for public text.
 
-The code and its proofs are written in [Rattle](https://github.com/anthropics/rattle), a language like Rust that refuses to build a program until its promises are proved. To see whether this works, we planted 16 bugs, and the build refused each of them. Eight are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs).
+The code and its proofs are written in [Rattle](https://github.com/anthropics/rattle), a language like Rust that refuses to build a program until its promises are proved. To see whether this works, we planted 20 bugs, and the build refused each of them. Eight are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs).
 
 ## Check the proofs yourself
 

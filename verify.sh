@@ -3,7 +3,7 @@
 # It exits with 0 only if every step below gives the expected result.
 #
 #     verify.sh          runs everything
-#     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, web or bugs
+#     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, web, pair or bugs
 #     verify.sh docs     checks only the documents. It changes nothing and needs no container.
 #     verify.sh wheel FOLDER   runs steps 1 and 2, and puts the package for vLLM in the folder
 #     verify.sh library FOLDER   runs steps 1 and 2, checks Rattle's own library, and saves these results in the folder.
@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PART=${1:-all}
-case $PART in all | docs | proofs | vllm | web | bugs | wheel | library | page) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
+case $PART in all | docs | proofs | vllm | web | pair | bugs | wheel | library | page) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
 part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
@@ -86,34 +86,42 @@ if [ "$PART" = page ]; then
 step "The commands of docs/vllm.md"
 # A block of code on the page has a name after its language, such as: ```sh install
 block() { awk -v name="$1" '$1 ~ /^```/ { if (on) exit; on = ($2 == name); next } on { sub(/^   /, ""); print }' docs/vllm.md; }
-for name in environment cpu install text serve check result; do [ -n "$(block "$name")" ] || stop "the page has no block $name"; done
+for name in environment cpu install text serve check result nixl pair pair-check pair-result; do [ -n "$(block "$name")" ] || stop "the page has no block $name"; done
 running() { pgrep -f '/notattle_vllm/plug [0-9]' >/dev/null; }
 { block environment; nvidia-smi -L >/dev/null 2>&1 || block cpu; block install; block text; } >"$LOG.setup"
 set +u; . "$LOG.setup" || stop "the setup"; set -u
-block check >check.py
-block serve >"$LOG.serve"
-setsid bash "$LOG.serve" >"$LOG" 2>&1 &
-server=$!
 trap 'kill -9 -- -$server 2>/dev/null || true' EXIT
-for _ in $(seq 600); do
-  if grep -q 'Application startup complete' "$LOG" || ! kill -0 $server 2>/dev/null; then break; fi
-  sleep 1
-done
-grep -o 'NoTattle .* is on.*' "$LOG" || { tail -60 "$LOG"; stop "the server did not start with NoTattle"; }
-python check.py | tee "$LOG.result" || { tail -60 "$LOG"; stop "check.py"; }
-block result | diff - "$LOG.result" || stop "the page shows another result"
-running || stop "the block manager does not run"
-kill -INT -- -$server
-for _ in $(seq 60); do kill -0 $server 2>/dev/null || break; sleep 1; done
-if kill -0 $server 2>/dev/null; then stop "vLLM did not stop"; fi
-for _ in $(seq 10); do running || break; sleep 1; done
-if running; then stop "the block manager still runs"; fi
+# Starts the servers of one block, runs the program of another one, compares what it prints, and stops the servers.
+try() { # SERVERS HOW_MANY PROGRAM RESULT
+  block "$3" >check.py
+  block "$1" >"$LOG.serve"
+  setsid bash "$LOG.serve" >"$LOG" 2>&1 &
+  server=$!
+  for _ in $(seq 600); do
+    if [ "$(grep -c 'Application startup complete' "$LOG")" = "$2" ] || ! kill -0 $server 2>/dev/null; then break; fi
+    sleep 1
+  done
+  [ "$(grep -o 'NoTattle .* is on.*' "$LOG" | tee /dev/stderr | wc -l)" = "$2" ] || { tail -60 "$LOG"; stop "the servers of $1 did not start with NoTattle"; }
+  python check.py | tee "$LOG.result" || { tail -60 "$LOG"; stop "the program $3"; }
+  block "$4" | diff - "$LOG.result" || stop "the page shows another result for $3"
+  running || stop "the block manager does not run"
+  kill -INT -- -$server
+  for _ in $(seq 60); do pgrep -g $server >/dev/null || break; sleep 1; done
+  if pgrep -g $server >/dev/null; then stop "vLLM did not stop"; fi
+  for _ in $(seq 10); do running || break; sleep 1; done
+  if running; then stop "the block manager still runs"; fi
+}
+try serve 1 check result
+if [ "$(nvidia-smi -L 2>/dev/null | wc -l)" = 1 ]; then echo "not run, because it needs two GPUs: the commands for two processes"; else
+  block nixl >"$LOG.setup"; . "$LOG.setup" || stop "the installation of NIXL"
+  try pair 2 pair-check pair-result
+fi
 rm -r check.py system.txt
 echo "verify: the page works"
 exit
 fi
 
-if { part vllm || part web; } && [ "$(df --output=size -m /dev/shm | tail -1)" -lt 1000 ]; then
+if { part vllm || part web || part pair; } && [ "$(df --output=size -m /dev/shm | tail -1)" -lt 1000 ]; then
   stop "vLLM needs more shared memory than Docker gives by itself: docker run --shm-size 2g"
 fi
 
@@ -189,7 +197,7 @@ refused() { # NAME PATTERN [REASONS]
   echo "bazel build exited with $status: refused, as expected"
 }
 
-if part vllm || part web; then
+if part vllm || part web || part pair; then
 step "6. The package for vLLM 0.36.0"
 RUNS=$(mktemp -d)
 export PYTHONDONTWRITEBYTECODE=1
@@ -227,6 +235,17 @@ echo "The same with --no-async-scheduling:"
 NOTATTLE_SYNC=1 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/memory.py "$CHAT" >"$LOG" 2>&1 || { tail -40 "$LOG"; stop "memory.py"; }
 grep '^memory' "$LOG"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/web.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "web.py"; }
+fi
+if part pair; then
+step "6c. Two vLLM processes that share the work"
+# All parts before this one run without NIXL.
+pip install --root-user-action=ignore --no-deps --require-hashes --quiet -r vllm_plugin/nixl.txt || stop "the installation of NIXL"
+LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/pair_memory.py "$CHAT" >"$LOG" 2>&1 || { tail -60 "$LOG"; stop "pair_memory.py"; }
+grep '^memory of both' "$LOG"
+echo "The same with --no-async-scheduling:"
+NOTATTLE_SYNC=1 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/pair_memory.py "$CHAT" >"$LOG" 2>&1 || { tail -60 "$LOG"; stop "pair_memory.py"; }
+grep '^memory of both' "$LOG"
+LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/pair.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "pair.py"; }
 fi
 
 if part proofs; then
@@ -306,6 +325,10 @@ plant 13_request_makes_its_own_text_public         impl-Manager-start invariant_
 plant 14_next_step_starts_where_the_last_finished_one_stopped impl-Manager-begin honest "one writer"
 plant 15_end_of_a_later_step_counts_for_the_earlier_ones      impl-Manager-end invariant_of-self-3 "one writer" later
 plant 16_step_counts_as_done_before_its_tokens_are_known      impl-Manager-end invariant_of-self-3 "right content" known_ only_right known_
+plant 17_transfer_for_another_user_is_accepted     impl-Manager-receive right            "same transfer"
+plant 18_transfer_of_another_text_with_the_same_length_is_accepted impl-Manager-receive right "same transfer"
+plant 19_sender_frees_its_blocks_when_the_transfer_starts impl-Manager-send honest         "no early reuse"
+plant 20_sender_offers_tokens_that_are_not_written_yet    impl-Manager-send honest         "only written tokens"
 fi
 
 step "Result"

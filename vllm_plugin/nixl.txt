@@ -1,0 +1,13 @@
+# The program that moves saved context between two vLLM processes. Install it only for that:
+#     pip install --no-deps --require-hashes -r vllm_plugin/nixl.txt
+nixl==1.5.2 --hash=sha256:e4ef5e16f60be11622030e23333387bd73101102fc9f62efa1c99021d51550a6
+nixl-cu12==1.5.2 \
+    --hash=sha256:1a9c0cc3d3d9c42321798a6e840d9f014fd40bc38abceb2ce6ee676dbc8161ad \
+    --hash=sha256:cf3ce43cb305730e4fbdb79d1c07a6648881e71e4aea61e51e7a7bfb852adae7 \
+    --hash=sha256:dd9301bc09038d543c14e8dc77f915d7c57294e4f722febc03ff56643611db2e \
+    --hash=sha256:fd26dd0701166debb0ffc49ea4831f572956fff0a9565e14aa74be85a5eda870
+nixl-cu13==1.5.2 \
+    --hash=sha256:e4dc3cf35b429ab0117f1842b1cd943aacf06ff887df9ee20b97da85ef951078 \
+    --hash=sha256:591eda3f14b72769590cd71b6b46fc5e483ef1b5a90a29a8ff464310c9cf6af2 \
+    --hash=sha256:f1137c583df7f98997e411f386286c045b7e5c251c08198ce4f55e3f2b464fc5 \
+    --hash=sha256:f0d6abd7ebb7a48650617fa65fd02cb44bf82c5e407a731764adb754fc0d16cf

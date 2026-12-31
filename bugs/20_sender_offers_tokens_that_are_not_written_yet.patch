@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -719,7 +719,7 @@
+             return None;
+         };
+         let request = &self.requests[at];
+-        if count > request.done || count > request.tokens.len() {
++        if count > request.asked || count > request.tokens.len() {
+             return None;
+         }
+         let user = request.user.to_vec();

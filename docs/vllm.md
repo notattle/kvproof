@@ -91,6 +91,79 @@ It needs Linux on an x86-64 processor, Python 3.11 or newer, and exactly vLLM 0.
 
 If a request has no ID, it gets the status 400, and the server goes on. If the proved program stops, vLLM stops too, because it cannot keep users apart without it.
 
+## Two vLLM processes that share the work
+
+Two vLLM processes can share the work: one reads the prompts (the sender), and the other one gets the saved context and writes the answers (the receiver). vLLM calls this disaggregated prefilling. NoTattle supports one way to do it: vLLM's NIXL connector, in which the receiver reads the sender's memory. NIXL is a program that copies memory between processes and machines.
+
+Install NIXL 1.5.2 from the folder of the repository. The file has the checksums:
+
+```sh nixl
+pip install --no-deps --require-hashes -r vllm_plugin/nixl.txt
+```
+
+Start both. Here they run on one computer, with one GPU or one processor core each:
+
+```sh pair
+start() { # PLACE PORT ROLE
+  CUDA_VISIBLE_DEVICES=$1 VLLM_CPU_OMP_THREADS_BIND=$1 VLLM_NIXL_SIDE_CHANNEL_PORT=560$1 NOTATTLE_PUBLIC=system.txt \
+    vllm serve HuggingFaceTB/SmolLM2-135M-Instruct --port $2 \
+    --scheduler-cls notattle_vllm.NoTattleScheduler --dtype float32 \
+    --kv-transfer-config '{"kv_connector": "NixlConnector", "kv_role": "'$3'", "kv_load_failure_policy": "recompute"}'
+}
+start 0 8100 kv_producer &
+start 1 8200 kv_consumer &
+wait
+```
+
+Your backend asks the sender first, for one token. The answer has the field `kv_transfer_params`, which is a message for the receiver. The backend gives it to the receiver together with the same request. Save this as `pair.py`:
+
+```python pair-check
+from urllib.request import urlopen
+from openai import OpenAI
+
+sender = OpenAI(base_url="http://localhost:8100/v1", api_key="none")
+receiver = OpenAI(base_url="http://localhost:8200/v1", api_key="none")
+ask = {"do_remote_decode": True, "do_remote_prefill": False}
+
+def chat(server, user, message, length):
+    return server.chat.completions.create(
+        model="HuggingFaceTB/SmolLM2-135M-Instruct",
+        messages=[{"role": "user", "content": "My address is 12 Example Street. " * 40}],
+        max_tokens=length,
+        temperature=0,
+        extra_body={"cache_salt": user, "kv_transfer_params": message},
+    )
+
+def received():
+    lines = urlopen("http://localhost:8200/metrics").read().decode().splitlines()
+    return sum(float(line.split()[-1]) for line in lines if line.startswith("vllm:external_prefix_cache_hits_total"))
+
+for user, of in (("user-1", "user-1"), ("user-2", "user-1")):
+    before = received()
+    message = chat(sender, of, ask, 1).kv_transfer_params
+    chat(receiver, user, message, 8)
+    print(user, "with the message for", of, "received", int(received() - before), "tokens")
+```
+
+It prints this:
+
+```text pair-result
+user-1 with the message for user-1 received 0 tokens
+user-2 with the message for user-1 received 0 tokens
+```
+
+The second request is a mistake of the backend. The receiver does not use the message, and reads the prompt itself. So the answer is right, but slower.
+
+What you have to do for this:
+
+- Give the message to the receiver unchanged, and only to one receiver. The receiver uses each message once. It cannot know what another receiver did with it.
+- Delete `kv_transfer_params` from what your users send. Whoever can write this field can name any block of the sender.
+- Let only the two processes reach the ports of each other. NIXL gives everybody who can reach them the cache memory.
+- The message has the prompt in it, as tokens. So treat it like the prompt, and expect it to be larger than without NoTattle.
+- Set the same `kv_lease_duration` on both sides if you change it. After this time (30 seconds, and longer while the receiver gives signs of life) the sender frees the blocks. [What we have to trust then](proofs.md#what-we-trust) is on the page with the claims.
+
+The package refuses the push mode, other connectors, `kv_both`, transfers back to the sender, checksums of vLLM for the transfer, and more than one GPU for each process.
+
 ## What is proved, tested and trusted
 
 - Proved: the program `plug` in the package uses our block manager, which decides which request may use which block of memory. It never gives a user a block with another user's private text, for every order of requests, cancels and late messages. Only a start that equals your public text is shared, and no request can change that text. [The claims](proofs.md#the-block-manager) have each rule.
@@ -101,7 +174,7 @@ Other users can still notice some things from the time that an answer takes. [Wh
 
 ## Limits
 
-The package refuses to start with, or refuses a request that has: a KV connector (transfers between machines), speculative decoding, LoRA, more than two steps at once (`--async-scheduling-depth`), pipeline or data parallelism, cache events, images or other media, prompt embeddings, prompts that come in parts, models with anything but one kind of full attention, and models whose blocks vLLM has to wipe before their use, because the cache has more than one number format.
+The package refuses to start with, or refuses a request that has: a KV connector other than [this one](#two-vllm-processes-that-share-the-work), speculative decoding, LoRA, more than two steps at once (`--async-scheduling-depth`), pipeline or data parallelism, cache events, images or other media, prompt embeddings, prompts that come in parts, models with anything but one kind of full attention, and models whose blocks vLLM has to wipe before their use, because the cache has more than one number format.
 
 The public text works for chats with a system prompt. It uses the model's own chat template (the rule that turns messages into one text). If you give vLLM another one with `--chat-template`, or if the request has tools, the tokens can differ early, and then less or nothing is shared.
 
@@ -151,6 +224,22 @@ The test also makes three mistakes itself, and notices all of them: a wrong writ
 vLLM turns async scheduling off on a CPU. [`overlap.py`](../vllm_plugin/overlap.py) turns it on again for these tests, so they do not need a GPU to have two steps at once.
 
 On a GPU, the end of a step is a harder question, because the GPU works on its own queue. In the source of vLLM 0.36.0, a step ends when an event on the GPU says that the new tokens arrived in normal memory. That event comes after all writes of the step to the cache, as long as speculative decoding is off, which the package refuses. With two steps at once, the next step can already write at that moment, but only to blocks that the manager keeps reserved for it.
+
+## Tests of two processes
+
+[`pair.py`](../vllm_plugin/pair.py) starts two real `vllm serve` on a CPU that share the work, first as they come and then with NoTattle. The test is also the backend, so it can make mistakes with the messages. This is what happened with NoTattle:
+
+- Ana and Ben sent 24 requests at once, 16 of them with the same 8 texts. All answers were the same as with plain vLLM, and 7,872 tokens came from the sender.
+- We gave requests the message of another user, or of another text of the same user. All 4 read their prompt again and gave the right answer. The right request could still use its message after that.
+- We gave a message to the receiver a second time. It read the prompt again.
+- 12 wrong messages, such as one with a token less, all got the status 400.
+- We cancelled 4 requests each before, during and after their transfer. All blocks became free again, and nobody found a block of a transfer that did not end.
+- A transfer failed, and another one took longer than the lease. With `"kv_load_failure_policy": "recompute"` the receiver read the prompt again and gave the right answer. With `"fail"`, the status was 500.
+- We killed the receiver during a transfer, and the sender before one and during another one. The other side went on and gave the right answers.
+
+Plain vLLM trusts the backend here, so we made the same two mistakes with it. With the message of Ana's request, Ben's answer had words of Ana's text, and his next request without a message was wrong too. With a message that came a second time, after the sender gave the blocks to Ben, Ana's answer had words of Ben's text. vLLM refuses a message whose lease ran out, so for this second test we made the lease longer, 200 seconds instead of 30. These are mistakes of the backend that we made on purpose, so they do not show that a normal setup leaks.
+
+[`pair_memory.py`](../vllm_plugin/pair_memory.py) looks at the real memory of both processes. In 24 transfers, 4 of them with a cancel, no block changed that a running step or transfer did not own, and the sender's blocks stayed as they were until the transfer ended. Each block that arrived was the same as the sender's. The test makes three wrong writes and three mistakes in the adapter, and notices all of them.
 
 ## Tests on a GPU
 

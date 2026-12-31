@@ -26,6 +26,8 @@ def main(plug: str, folder: str) -> None:
         "Summary: Keeps the saved context of vLLM's users apart, with a proved block manager\n"
         "Project-URL: Source, https://github.com/notattle/notattle\n"
         f"License: Apache-2.0\nLicense-File: LICENSE\nRequires-Python: >=3.11\nRequires-Dist: vllm=={VLLM}\n"
+        # For two vLLM processes that share the work.
+        "Provides-Extra: transfer\nRequires-Dist: nixl==1.5.2; extra == 'transfer'\n"
     ).encode()
     files[f"{info}/WHEEL"] = f"Wheel-Version: 1.0\nGenerator: notattle\nRoot-Is-Purelib: false\nTag: {TAG}\n".encode()
     files[f"{info}/entry_points.txt"] = b"[vllm.general_plugins]\nnotattle = notattle_vllm:load\n"
