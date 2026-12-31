@@ -46,9 +46,12 @@ def text(number: int) -> str:
 
 def start(folder: str, name: str, port: int, arguments: list[str], **environment: str) -> tuple[subprocess.Popen, Path]:
     log = Path(folder) / f"{name}.log"
+    # A test can choose its own values for these.
+    usual = {"--max-model-len": "2048", "--max-num-seqs": "32", "--dtype": "float32"}
     command = [
         *VLLM, "serve", MODEL, "--served-model-name", "model", "--port", str(port), "--block-size", str(BLOCK),
-        "--max-model-len", "2048", "--max-num-seqs", "32", "--dtype", "float32", "--enable-prompt-tokens-details", *arguments,
+        "--enable-prompt-tokens-details", *(part for name, value in usual.items() if name not in arguments for part in (name, value)),
+        *arguments,
     ]
     with log.open("wb") as out:
         process = subprocess.Popen(
@@ -58,19 +61,20 @@ def start(folder: str, name: str, port: int, arguments: list[str], **environment
     return process, log
 
 
-def stop(process: subprocess.Popen) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGKILL)
-    process.wait()
+def stop(*processes: subprocess.Popen) -> None:
+    for process in processes:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
     if GPU:
         # The memory of a stopped server is not free at once, and the next server needs it.
         wait_for(lambda: used() <= USED + 200, 60, "the GPU memory of a stopped server did not become free")
 
 
 def used() -> int:
-    """The used memory of the GPU, in MB."""
-    query = ["nvidia-smi", "--id=0", "--query-gpu=memory.used", "--format=csv,noheader,nounits"]
-    return int(subprocess.run(query, check=True, capture_output=True, text=True).stdout)
+    """The used memory of all GPUs, in MB."""
+    query = ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"]
+    return sum(map(int, subprocess.run(query, check=True, capture_output=True, text=True).stdout.split()))
 
 
 def wait_for(what, seconds: int, why: str):

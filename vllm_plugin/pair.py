@@ -64,6 +64,7 @@ class Pair:
         new.rename(self.faults)
 
     def start(self, port: int) -> None:
+        assert not healthy(port), f"an old server still runs on {port}"
         place = port - SENDER
         config = {
             "kv_connector": "NixlConnector", "kv_role": "kv_consumer" if place else "kv_producer",
@@ -96,8 +97,8 @@ class Pair:
         return "\n".join(f"--- {port}\n{log.read_text(errors='replace')[-5000:]}" for port, (_, log) in self.servers.items())
 
     def close(self) -> None:
-        for process, _ in self.servers.values():
-            stop(process)
+        # All at once, because `stop` waits until the memory of all GPUs is free.
+        stop(*(process for process, _ in self.servers.values()))
 
 
 def healthy(port: int) -> bool:
