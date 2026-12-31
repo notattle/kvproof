@@ -65,6 +65,11 @@ for page in pages:
     if page.startswith("docs/") and page not in re.findall(r"docs/[a-z-]+\.md", text["README.md"]):
         problems.append(f"README.md does not link to {page}")
 
+# What the pages show as our code is our code.
+code = {line.strip() for line in open("blocks/src/lib.rt", encoding="utf-8")}
+for page in pages:
+    for block in re.findall(r"^```rattle\n(.*?)^```", text[page], re.M | re.S):
+        problems += [f"{page}: blocks/src/lib.rt has no line {line.strip()}" for line in block.splitlines() if line.strip() not in code]
 if len(text["README.md"].split()) > 800:
     problems.append("README.md has more than 800 words")
 bugs = len(glob.glob("bugs/*.patch"))

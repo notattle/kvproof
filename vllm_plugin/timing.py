@@ -150,7 +150,7 @@ def main() -> None:
                 else:
                     # By luck alone, he is right 24 of 30 times in fewer than 1 of 1,000 tests.
                     assert share < 0.8, f"Ben learns something about Ana's text: {question}"
-    print("timing: all tests passed. This is a short test. docs/vllm.md has the results of the long one")
+    print("timing: all tests passed. This is a short test. docs/results.md has the results of the long one")
 
 
 if __name__ == "__main__":
