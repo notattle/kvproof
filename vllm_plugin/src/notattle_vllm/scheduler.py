@@ -31,7 +31,7 @@ from vllm.v1.metrics.stats import PrefixCacheStats
 from vllm.v1.request import RequestStatus
 
 import notattle_vllm
-from notattle_vllm.checks import TOKENS, USER, refuse_arguments, refuse_request
+from notattle_vllm.checks import TOKENS, USER, message_problem, refuse_arguments, refuse_request
 from notattle_vllm.public import public_tokens
 
 PLUG = Path(__file__).with_name("plug")
@@ -55,11 +55,8 @@ class Manager:
         self._write(self._text(public))
         self.later: list[bytes] = []
         self.next = 1
-        # How many blocks are free, or None if a message since then could have changed it.
-        self.spare: int | None = None
 
     def send(self, message: bytes) -> bytes:
-        self.spare = None
         waiting, self.later = self.later, []
         answer = self._exchange(b"".join([*waiting, message]))
         if answer[: len(waiting)] != bytes([DONE]) * len(waiting):
@@ -143,7 +140,6 @@ class Manager:
             if tokens:
                 parts += [struct.pack("<BQ", 4, ticket), self._text(tokens)]
             parts.append(struct.pack("<BQI", 5, ticket, to))
-        parts.append(bytes([9]))
         answer = self.send(b"".join(parts))
         jobs, at = [], 0
         for _, tokens, _ in steps:
@@ -154,8 +150,6 @@ class Manager:
             jobs.append(struct.unpack_from("<Q", answer, at + 1)[0])
             at += 9
         self.next += len(jobs)
-        self._expect(answer[at:], IDLE)
-        (self.spare,) = struct.unpack_from("<I", answer, at + 1)
         return jobs
 
     def send_blocks(self, ticket: int, count: int) -> tuple[int, bytes, list[int]]:
@@ -176,22 +170,6 @@ class Manager:
         self.next += 1
         return struct.unpack_from("<Q", answer, 1)[0]
 
-    def fits(self, user: bytes, tokens: list[int], whose: bytes, saved: list[int]) -> bool:
-        """Whether this saved context is for this request. For the question, it starts one without blocks."""
-        start = struct.pack("<BII", 1, 0, len(user)) + user + self._text(tokens)
-        ticket, job = self.next, self.next + 1
-        answer = self.send(start + struct.pack("<BQII", 11, ticket, 0, len(whose)) + whose + self._text(saved))
-        self._expect(answer, STARTED)
-        fits = answer[13] != REFUSED
-        if fits:
-            self._expect(answer[13:], BEGUN)
-        if struct.unpack_from("<Q", answer, 1)[0] != ticket or (fits and struct.unpack_from("<Q", answer, 14)[0] != job):
-            raise RuntimeError("the block manager gave another ticket than the next one")
-        self.next += 1 + fits
-        self.end([job] * fits, True)
-        self.stop(ticket)
-        return fits
-
     def text(self, ticket: int, tokens: list[int]) -> None:
         self.later.append(struct.pack("<BQ", 4, ticket) + self._text(tokens))
 
@@ -205,11 +183,9 @@ class Manager:
         self._expect(self.send(bytes([8])), DONE)
 
     def idle(self) -> int:
-        if self.later or self.spare is None:
-            answer = self.send(bytes([9]))
-            self._expect(answer, IDLE)
-            (self.spare,) = struct.unpack_from("<I", answer, 1)
-        return self.spare
+        answer = self.send(bytes([9]))
+        self._expect(answer, IDLE)
+        return struct.unpack_from("<I", answer, 1)[0]
 
     def close(self) -> None:
         if self.process.poll() is None and self.later:
@@ -289,8 +265,6 @@ class NoTattleCache:
         self.waits = False
         # The manager's number for the transfer of each request, until vLLM says that the transfer ended.
         self.transfers: dict[str, int] = {}
-        # The steps that still run. The scheduler sets it.
-        self.steps: deque = deque()
         self.coordinator = _Coordinator(self)
         self.stats = PrefixCacheStats() if collect_stats else None
 
@@ -385,7 +359,13 @@ class NoTattleCache:
         return request.kv_transfer_params[USER].encode(), request.kv_transfer_params[TOKENS]
 
     def may_receive(self, request) -> bool:
-        return self.manager.fits(self._user(request), list(request.all_token_ids), *self._facts(request))
+        """Asks the manager whether this context is for this request. For the question, it starts one without blocks."""
+        ticket, _, _ = self.manager.start(self._user(request), list(request.all_token_ids), 0, 0, 0)
+        job = self.manager.receive(ticket, 0, *self._facts(request))
+        if job is not None:
+            self.manager.end([job], True)
+        self.manager.stop(ticket)
+        return job is not None
 
     def start_sending(self, request) -> dict:
         """Reserves the blocks of a finished request until the transfer ended. The receiver needs what it returns."""
@@ -438,9 +418,7 @@ class NoTattleCache:
 
     @property
     def usage(self) -> float:
-        # vLLM only shows this number. So while a step runs, the one from its start is good enough.
-        spare = self.manager.spare if self.steps else None
-        return 1 - (self.manager.idle() if spare is None else spare) / self.total
+        return 1 - self.manager.idle() / self.total
 
     def record_prefix_cache_stats(self, request, num_hits: int) -> None:
         if self.stats is not None:
@@ -497,7 +475,6 @@ class NoTattleScheduler(AsyncScheduler):
         self._async = vllm_config.scheduler_config.async_scheduling
         # The steps that did not end yet, the oldest first, each with the manager's numbers for its work.
         self._running_steps: deque[tuple[object, list[int]]] = deque()
-        self.kv_cache_manager.steps = self._running_steps
         # The messages of senders that a request used already, the oldest first, each with the time and the request.
         self._used_messages: dict[tuple[str, str], tuple[float, str]] = {}
         self._failed_transfers: set[str] = set()
@@ -529,7 +506,7 @@ class NoTattleScheduler(AsyncScheduler):
         """
         now, message = time.monotonic(), request.kv_transfer_params
         # The server refused such a request already. Its sender frees the blocks when their time ran out.
-        if request.abort_immediately:
+        if request.abort_immediately or message_problem(message):
             return False
         name = (message.get("remote_engine_id"), message.get("remote_request_id"))
         # vLLM itself refuses a message whose time ran out. So the old ones can go, long after that.

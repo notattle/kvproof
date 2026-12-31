@@ -323,7 +323,7 @@ def deaths(pair: Pair) -> None:
 
 def through_normal_memory(folder: str) -> None:
     """On a GPU, vLLM can send blocks through normal memory. It is wrong there if it reads a prompt in parts, so NoTattle refuses it."""
-    parts = ("--num-gpu-blocks-override", str(CACHE), "--long-prefill-token-threshold")
+    parts = ("--num-gpu-blocks-override", str(CACHE), "--max-num-batched-tokens")
     for buffer, part in (("cuda", 100), ("cpu", 96), ("cpu", 100)):
         # With blocks of 32 tokens, a part of 96 ends with a block, and a part of 100 in the middle of one.
         plain = Pair(folder, f"own-{buffer}-{part}", False, (SENDER, RECEIVER), (*parts, str(part)), LONG, buffer)

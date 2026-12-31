@@ -107,7 +107,7 @@ try() { # SERVERS HOW_MANY PROGRAM RESULT
   running || stop "the block manager does not run"
   kill -INT -- -$server
   for _ in $(seq 60); do pgrep -g $server >/dev/null || break; sleep 1; done
-  if pgrep -g $server >/dev/null; then stop "vLLM did not stop"; fi
+  if pgrep -ag $server; then tail -60 "$LOG"; stop "vLLM did not stop"; fi
   for _ in $(seq 10); do running || break; sleep 1; done
   if running; then stop "the block manager still runs"; fi
 }

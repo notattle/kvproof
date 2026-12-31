@@ -71,7 +71,7 @@ def message_problem(message) -> str | None:
     if not isinstance(message.get(USER), str) or not isinstance(message.get(TOKENS), list):
         return f"kv_transfer_params has no {USER} or no {TOKENS}. The sender has to use NoTattle too"
     tokens, groups = message[TOKENS], message.get("remote_block_ids")
-    if set(map(type, tokens)) != {int} or min(tokens) < 0 or max(tokens) >= 2**32 or message.get("remote_num_tokens") != len(tokens):
+    if not tokens or not all(_number(token, 2**32) for token in tokens) or message.get("remote_num_tokens") != len(tokens):
         return f"{TOKENS} is not the text of this transfer"
     if not isinstance(groups, list | tuple) or len(groups) != 1 or not isinstance(groups[0], list | tuple):
         return "remote_block_ids is no list with one list of blocks"
