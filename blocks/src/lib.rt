@@ -529,6 +529,10 @@ impl Manager {
     /// - `remembers`: the same messages of other managers count as used.
     pub fn start(&mut self, user: Vec<u8>, tokens: Vec<u32>, most: usize) -> Option<Started>
         ensures remembers { self.new.messages ≡ self.old.messages }
+        ensures happens {
+            (started : _) → result ≡ Some started
+            → specs.Starts user tokens started.ticket started.blocks self.old self.new
+        }
         ensures right {
             (started : _) → result ≡ Some started → (k b : ℕ) → get_elem? started.blocks k ≡ Some b
             → (block : _) × (get_elem? self.old.blocks b ≡ Some block)
@@ -663,6 +667,7 @@ impl Manager {
     /// - `remembers`: the same messages of other managers count as used.
     pub fn begin(&mut self, ticket: u64, to: usize) -> Begun
         ensures remembers { self.new.messages ≡ self.old.messages }
+        ensures happens { (work : _) → result ≡ types.Work work → specs.Begins ticket to work self.old self.new }
         ensures honest {
             (ticket2 : _) → result ≡ types.Work ticket2
             → (i : ℕ) × (request : _) × (job : _) × (get_elem? self.old.requests i ≡ Some request)

@@ -4,6 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Lemmas
 pub mod Once
 pub mod Public
+pub mod Reads
 
 from Prim.Native.Nat use suc, zero
 from Rattle.blocks.crate.needs use

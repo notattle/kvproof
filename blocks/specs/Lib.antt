@@ -1,7 +1,7 @@
 -- The words that the contracts in src/lib.rt use.
 
 from Prim.Native.Nat use suc, zero
-from Rattle.blocks.types use Block, Job, Request, once-Sender as Sender
+from Rattle.blocks.types use Block, Job, Manager, Request, once-Sender as Sender
 from RattleGenerated.Prelude use
     Bool, List, Some, [], cond, eqb, false, length, ltb, take, true, ℕ, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_or, set
@@ -210,3 +210,105 @@ abbrev pub as_broken : Request → Request
 as_broken request = record {
   ticket = request.ticket; user = request.user; public = request.public; tokens = request.tokens;
   blocks = request.blocks; asked = request.asked; done = request.done; broken = true }
+
+-- ---- The real memory, which the manager never sees
+
+-- What one token's place in a block holds: it was computed for this user, from these tokens of a text.
+pub record Context : Type 0 where
+  pub user : List ℕ
+  pub tokens : List ℕ
+
+pub record World : Type 0 where
+  -- What is at each place of each block.
+  pub cells : (block place : ℕ) → Context
+  -- Whether a request, by its ticket, wrote there.
+  pub wrote : (ticket block place : ℕ) → Bool
+  -- The text of each request, and how many blocks it reused. They stay after the request stopped.
+  pub texts : (ticket : ℕ) → Context
+  pub reused : (ticket : ℕ) → ℕ
+
+abbrev pub put : {A : Type 0} → (at : ℕ) → A → (ℕ → A) → ℕ → A
+put at x all n = cond (eqb n at) x (all n)
+
+-- ---- The events
+
+pub data Event : Type 0 where
+  -- A request starts, and reuses these blocks.
+  starts : (user tokens : List ℕ) (ticket : ℕ) (blocks : List ℕ) → Event
+  -- Work of a request begins. It writes up to `to`.
+  begins : (ticket to work : ℕ) → Event
+  -- Work writes one token's context into block `b`, which is at place `k` of its blocks.
+  writes : (i : ℕ) (job : Job) (k b place : ℕ) → Event
+
+abbrev pub Starts : (user tokens : List ℕ) (ticket : ℕ) (blocks : List ℕ) (old new : Manager) → Type 0
+Starts user tokens ticket blocks old new =
+    (ticket ≡ old.next) × (new.next ≡ old.next + 1) × (new.size ≡ old.size) × (new.public ≡ old.public)
+    × (new.blocks ≡ old.blocks) × (new.jobs ≡ old.jobs)
+    × ((k b : ℕ) → get_elem? blocks k ≡ Some b
+      → (block : Block) × (get_elem? old.blocks b ≡ Some block) × Right user tokens ((k + 1) * old.size) block)
+    × (request : Request) × (new.requests ≡ old.requests ++ [ request ]) × (request.ticket ≡ ticket)
+    × (request.user ≡ user) × (request.tokens ≡ tokens) × (request.blocks ≡ blocks)
+
+abbrev pub Begins : (ticket to work : ℕ) (old new : Manager) → Type 0
+Begins ticket to work old new =
+    (work ≡ old.next) × (new.next ≡ old.next + 1) × (new.size ≡ old.size) × (new.public ≡ old.public)
+    × (new.blocks ≡ old.blocks)
+    × (i : ℕ) × (request : Request) × (job : Job) × (get_elem? old.requests i ≡ Some request)
+    × (request.ticket ≡ ticket) × (new.requests ≡ set old.requests i (with_asked request to))
+    × (new.jobs ≡ old.jobs ++ [ job ]) × (job.ticket ≡ work) × (job.request ≡ ticket) × (job.user ≡ request.user)
+    × (job.blocks ≡ request.blocks) × (job.from ≡ request.asked) × (job.to ≡ to)
+
+-- The engine writes only the tokens of this work, into the blocks that the work has.
+abbrev pub MayWrite : (size : ℕ) → List Job → (i : ℕ) (job : Job) (k b place : ℕ) → Type 0
+MayWrite size jobs i job k b place =
+    (get_elem? jobs i ≡ Some job) × (get_elem? job.blocks k ≡ Some b) × (place < size)
+    × (job.from ≤ k * size + place) × (k * size + place < job.to)
+
+-- The context of the token at `end` comes from this text up to that token.
+abbrev pub upto : (end : ℕ) → Context → Context
+upto end text = record { user = text.user; tokens = take (end + 1) text.tokens }
+
+abbrev pub Happens : Event → (old : Manager) → World → (new : Manager) → World → Type 0
+Happens (starts user tokens ticket blocks) old before new after =
+    Starts user tokens ticket blocks old new
+    × (after ≡ record {
+        cells = before.cells; wrote = before.wrote;
+        texts = put ticket (record { user = user; tokens = tokens }) before.texts;
+        reused = put ticket (length blocks) before.reused })
+Happens (begins ticket to work) old before new after = Begins ticket to work old new × (after ≡ before)
+Happens (writes i job k b place) old before new after =
+    MayWrite old.size old.jobs i job k b place × (new ≡ old)
+    × (after ≡ record {
+        cells = put b (put place (upto (k * old.size + place) (before.texts job.request)) (before.cells b)) before.cells;
+        wrote = put job.request (put b (put place true (before.wrote job.request b)) (before.wrote job.request)) before.wrote;
+        texts = before.texts; reused = before.reused })
+
+-- The invariants of the manager. The build proves them for every function.
+abbrev pub Valid : Manager → Type 0
+Valid m =
+    Ok m.size m.blocks m.requests m.jobs m.next × SameUser m.blocks m.requests m.jobs
+    × OneWriter m.size m.blocks m.requests m.jobs × OnlyOperator m.size m.public m.blocks m.requests
+
+-- This manager and this memory can be there after some events. At the start, the memory can hold anything.
+pub data Reachable : Manager → World → Type 0 where
+  first : (m : Manager) (w : World) → m.requests ≡ [] → m.jobs ≡ []
+      → ((b : ℕ) (block : Block) → get_elem? m.blocks b ≡ Some block → block.filled ≡ false)
+      → ((ticket b place : ℕ) → w.wrote ticket b place ≡ false) → Valid m → Reachable m w
+  next : (old new : Manager) (before after : World) (event : Event) → Reachable old before
+      → Happens event old before new after → Valid new → Reachable new after
+
+-- ---- The main promise
+
+-- This request reused the block at `k`, or it wrote this place of block `b`. The engine reads no other places.
+abbrev pub Written : World → (ticket k b place : ℕ) → Type 0
+Written w ticket k b place = (k < w.reused ticket) ⊎ (w.wrote ticket b place ≡ true)
+
+abbrev pub Allowed : (user operator : List ℕ) → Context → Type 0
+Allowed user operator context =
+    (context.user ≡ user) ⊎ (context.tokens ≡ take (length context.tokens) operator)
+
+-- All that work can read is context of its own user, or of the operator's public text.
+abbrev pub OnlyAllowed : Manager → World → Type 0
+OnlyAllowed m w =
+    (i k b place : ℕ) (job : Job) → get_elem? m.jobs i ≡ Some job → get_elem? job.blocks k ≡ Some b → place < m.size
+    → Written w job.request k b place → Allowed job.user m.public (w.cells b place)
