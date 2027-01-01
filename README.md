@@ -46,20 +46,18 @@ client.chat.completions.create(
 )
 ```
 
-## How the proof works
+## What is proved
 
-In Rattle, a language like Rust, functions state promises, and the compiler demands proofs. This one finds saved context for a request:
+In Rattle, a language like Rust, functions state promises, and the compiler demands proofs. These hold for every input and any sequence of events, also after cancels, failures, late messages and transfers:
 
-```rattle
-fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
-    ensures right {
-        (k b : ℕ) → get_elem? result k ≡ Some b
-        → (block : _) × (get_elem? self.now.blocks b ≡ Some block)
-          × specs.Right user.now tokens.now ((k + 1) * self.now.size) block
-    }
-```
+| Promise | In plain words |
+|---|---|
+| [Only allowed context](docs/proofs.md#the-main-promise) (the main promise) | Work reads only saved context of its own user, or the operator's public text |
+| [Only once](docs/proofs.md#the-main-promise) | No message between two vLLM processes starts two transfers |
+| [Right content](docs/proofs.md#what-else-is-proved) | A request reuses only context with exactly its own text, compared token by token |
+| [Safe reading](docs/proofs.md#what-else-is-proved) | No message makes the block manager panic or run forever |
 
-So each block that it returns is filled, public or this user's, and holds exactly this request's text. [The main promise](docs/proofs.md#the-main-promise) covers all events: also after cancels, failures, late messages and transfers, work reads only its own user's context or public text.
+They are about the block manager, and hold if vLLM does [what we trust it for](docs/proofs.md#what-the-main-promise-trusts-vllm-for).
 
 | Part | Status |
 |---|---|
