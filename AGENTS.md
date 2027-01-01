@@ -15,6 +15,7 @@ Never run another part of `verify.sh` on the working folder than `docs`. It edit
 ## Rules
 
 - Never make a contract, an invariant or a definition in `specs/` weaker to get a build. Ask first.
+- Make a promise general. It says what must be true for users, for every input and every order of events, and never names one bug. Before you add one, try to extend or replace an old one. [The rules](docs/structure.md#promises) are short, so read them first.
 - Never add axioms, `unsafe`, foreign code, `requires` clauses, `proved = False` or skipped proofs. A build with `proved = False` is no evidence for the code.
 - Never change a test or a planted bug only to get the expected result.
 - If you change code in a crate, make sure that its patches in `bugs/` still apply: `git apply --check -p1 bugs/NAME.patch`.

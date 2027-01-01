@@ -5,6 +5,8 @@ description: Write or repair a Rattle proof in NoTattle. Use when bazel build re
 
 # Write a proof
 
+Before you write a new contract, read [the rules for promises](../../../docs/structure.md#promises). If the contract would name one bug or one feature, make it more general first.
+
 1. Read the error. It names the function, the goal and the known facts. Decide first whether the goal is true. If it is false, the code or the contract is wrong, and no proof will help.
 2. If the goal is true, look for a missing loop invariant or a missing `ensures` clause on a function that is called. That is often simpler than a proof by hand.
 3. Otherwise answer the goal in `CRATE/proofs/Lib.antt`, in the form that the error message prints: `pub NAME {𝓁} : NAME-goal {𝓁}`. Import `NAME-goal` from `Rattle.CRATE.crate.needs`.
