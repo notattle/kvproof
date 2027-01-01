@@ -17,14 +17,14 @@ NoTattle is a plugin that gives [vLLM](https://github.com/vllm-project/vllm) a b
 
 vLLM saves what the model remembers of a prompt (the KV cache), and reuses it for the next prompt that starts with the same text. If a bug hands it to the wrong request, one user gets an answer from another user's data. Usually nobody notices: in a [study of 67 cache bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM, 59 raised no error.
 
-vLLM's own protection is `cache_salt`, a label for each user. But a label is only as good as the code behind it. Here, Ana and Ben each have their own. Ben asks for his door code, 9358, but our backend mixed up a message between two vLLM processes:
+vLLM's own protection is `cache_salt`, a label for each user. With one vLLM process, it kept users apart in all our tests. With two that share the work, one mistake in the backend was enough to break it. Here, Ben asks for his door code, 9358, but our backend mixed up a message:
 
 | With a `cache_salt` for each user | Ben's answer |
 |---|---|
 | vLLM | Your door code is **4071**, which is Ana's |
 | vLLM with NoTattle | Your door code is **9358** |
 
-The answers are real, and [you can repeat them](vllm_plugin/demo.py). We made the mistake on purpose. vLLM checks the salt in its own cache, but not when context comes from another process. NoTattle checks the same salt in both cases, and that check is proved.
+[You can repeat this](vllm_plugin/demo.py). We made the mistake on purpose. vLLM checks the salt in its own cache, but not when context comes from another process. NoTattle checks the same salt in both cases, and that check is proved.
 
 ## Quick start
 
