@@ -11,7 +11,7 @@ vLLM saves what the model remembers of a prompt (the KV cache), and reuses it fo
 - All users can still share a system prompt that you name.
 - About as fast as plain vLLM in [our tests](#tests-and-speed).
 
-Use it with caution. Rattle is a research preview with known holes, and [its authors](https://github.com/anthropics/rattle) advise against production use. The choice is yours, so read [what we trust](docs/proofs.md#what-we-trust) first.
+Use it with caution. Rattle is a research preview with known holes, and [its authors](https://github.com/anthropics/rattle) advise against production use. Read [what we trust](docs/proofs.md#what-we-trust) first.
 
 ## Quick start
 
@@ -33,9 +33,11 @@ The setup page also says [what your backend has to do](docs/vllm.md#what-you-hav
 
 ## Why Rattle
 
-A [study of 67 such bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM found that 59 of them raised no error. A test finds such a bug only if somebody thought of the right order of cancels, failures and late messages.
+vLLM already has `cache_salt`, a label that keeps users apart. But a label does not help if memory is reused too early, as in [one past bug](https://github.com/vllm-project/vllm/security/advisories/GHSA-4whr-rc7m-8h52). NoTattle uses the same label, and proves the code that gives out the memory.
 
-Rattle is a language like Rust in which a function states its promises, and the compiler demands a proof of each one. This one is about reusing blocks:
+A [study of 67 such bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM found that 59 of them raised no error.
+
+In Rattle, a language like Rust, each function states its promises, and the compiler demands a proof. This one is about reusing blocks:
 
 ```rattle
 pub fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
@@ -67,7 +69,7 @@ We test the rest with a real `vllm serve`, on CPUs and Tesla T4 GPUs:
 - Timing: from answer times, a user guessed another user's private text no better than a coin.
 - Speed: with a 1.7B model on one T4, 64 requests at once and a filled cache, both wrote 317 tokens per second. With an empty cache, the first token came 7% later.
 
-[All results](docs/results.md) also show where NoTattle is slower.
+[All results](docs/results.md)
 
 ## Check the proofs yourself
 
@@ -94,4 +96,4 @@ docker run --rm --shm-size 2g notattle
 
 Anybody can [open an issue](https://github.com/notattle/notattle/issues), and [CONTRIBUTING.md](CONTRIBUTING.md) says how to help. If you found a way to see another user's data, please [report it privately](SECURITY.md).
 
-NoTattle is under the [Apache License 2.0](LICENSE). The build [downloads other projects](docs/development.md#downloads) with their own licenses.
+NoTattle is under the [Apache License 2.0](LICENSE).
