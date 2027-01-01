@@ -15,26 +15,27 @@ Use it with caution. Rattle is a research preview with known holes, and [its aut
 
 ## Quick start
 
-You need Linux on x86-64, Python 3.11 or newer, and an NVIDIA GPU with a driver for CUDA 13. It also works [on a CPU](docs/vllm.md#set-it-up).
+You need Linux on x86-64, Python 3.11 or newer, and an NVIDIA GPU with a driver for CUDA 13. Without a GPU, vLLM needs another package, so follow [the setup page](docs/vllm.md#set-it-up).
 
 ```sh
 pip install notattle-vllm
+echo "You are a helpful assistant." > system.txt
 NOTATTLE_PUBLIC=system.txt vllm serve HuggingFaceTB/SmolLM2-135M-Instruct --scheduler-cls notattle_vllm.NoTattleScheduler
 ```
 
-`system.txt` has the system prompt that all users may share. Your backend sends the user's ID as `cache_salt` in each request:
+All users may share the text in `system.txt`. Your backend sends the user's ID as `cache_salt` in each request:
 
 ```python
 client.chat.completions.create(model=..., messages=..., extra_body={"cache_salt": "user-84213"})
 ```
 
-[The setup page](docs/vllm.md) has a complete example, and says [what your backend has to do](docs/vllm.md#what-you-have-to-do).
+The setup page also says [what your backend has to do](docs/vllm.md#what-you-have-to-do).
 
 ## Why Rattle
 
 A [study of 67 such bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM found that 59 of them raised no error. A test finds such a bug only if somebody thought of the right order of cancels, failures and late messages.
 
-Rattle is a language like Rust in which a function states its promises, and the compiler demands a proof of each one. This one is about the blocks that a request can reuse:
+Rattle is a language like Rust in which a function states its promises, and the compiler demands a proof of each one. This one is about reusing blocks:
 
 ```rattle
 pub fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
