@@ -158,6 +158,34 @@ fn receive(manager: &mut Manager, request: u64, to: usize, user: &[u8], tokens: 
     read::answer(manager, &message)
 }
 
+/// Whether a request of `user` may use this message, which another manager made `for_user`.
+#[partial]
+#[unconfined]
+fn accept(
+    manager: &mut Manager, user: &[u8], tokens: &[u32], for_user: &[u8], for_tokens: &[u32], sender: &[u8], number: u64,
+) -> bool {
+    let mut message = vec![12];
+    small(&mut message, user.len());
+    message.extend_from_slice(user);
+    words(&mut message, tokens);
+    small(&mut message, for_user.len());
+    message.extend_from_slice(for_user);
+    words(&mut message, for_tokens);
+    small(&mut message, sender.len());
+    message.extend_from_slice(sender);
+    message.extend_from_slice(&number.to_le_bytes());
+    let answer = read::answer(manager, &message);
+    assert!(answer == vec![DONE] || answer == vec![REFUSED]);
+    answer[0] == DONE
+}
+
+/// The same, if only the sender and the number matter.
+#[partial]
+#[unconfined]
+fn first_use(manager: &mut Manager, sender: &[u8], number: u64) -> bool {
+    accept(manager, ANA, &[1], ANA, &[1], sender, number)
+}
+
 #[partial]
 #[unconfined]
 fn end(manager: &mut Manager, work: u64, well: bool) -> u8 {
@@ -605,6 +633,77 @@ fn nobody_finds_a_block_after_a_transfer_that_failed_or_was_cancelled() {
     assert!(idle(&mut manager) == 4 && found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
 }
 
+#[test]
+#[partial]
+#[unconfined]
+fn a_message_is_used_only_once() {
+    let mut manager = manager(4);
+    assert!(first_use(&mut manager, b"one", 7));
+    assert!(!first_use(&mut manager, b"one", 7));
+    // Messages can come in another order than the sender made them, and two senders can use the same numbers.
+    assert!(first_use(&mut manager, b"one", 3) && first_use(&mut manager, b"two", 7) && first_use(&mut manager, b"one", 9));
+    // Nothing that happens in between makes the manager forget it.
+    let (request, _) = start(&mut manager, ANA, &[1, 2]);
+    grow(&mut manager, request, 1);
+    let work = ticket(&receive(&mut manager, request, 2, ANA, &[1, 2]), 1);
+    end(&mut manager, work, false);
+    stop(&mut manager, request);
+    assert!(read::answer(&mut manager, &[8]) == vec![DONE]);
+    for number in [3, 7, 9] {
+        assert!(!first_use(&mut manager, b"one", number));
+    }
+    assert!(!first_use(&mut manager, b"two", 7) && first_use(&mut manager, b"two", 3));
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_message_for_another_user_or_another_text_is_refused_and_not_used_up() {
+    let mut manager = manager(4);
+    assert!(!accept(&mut manager, BEN, &[1, 2], ANA, &[1, 2], b"one", 1));
+    assert!(!accept(&mut manager, ANA, &[1, 2], ANA, &[1, 3], b"one", 1));
+    assert!(!accept(&mut manager, ANA, &[1, 2], ANA, &[1, 2, 3], b"one", 1));
+    assert!(accept(&mut manager, ANA, &[1, 2], ANA, &[1, 2], b"one", 1));
+    assert!(!accept(&mut manager, ANA, &[1, 2], ANA, &[1, 2], b"one", 1));
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_used_message_stays_used_when_the_memory_is_full() {
+    // In order, backwards, and mixed.
+    for step in [1, 2999, 1201] {
+        let mut manager = manager(4);
+        let mut accepted = Vec::new();
+        for k in 0..3000 {
+            let number = 1 + (k * step) % 3000;
+            if first_use(&mut manager, b"one", number) {
+                accepted.push(number);
+            }
+        }
+        // With numbers in order, it accepts each one. The first 1024 always fit.
+        assert!(accepted.len() >= 1024 && (step != 1 || accepted.len() == 3000));
+        for &number in &accepted {
+            assert!(!first_use(&mut manager, b"one", number));
+        }
+        assert!(first_use(&mut manager, b"one", 3001));
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn too_many_senders_and_long_names_are_refused() {
+    let mut manager = manager(4);
+    assert!(!first_use(&mut manager, &[b'a'; 65], 1) && first_use(&mut manager, &[b'a'; 64], 1));
+    for k in 0..1023u32 {
+        assert!(first_use(&mut manager, &k.to_le_bytes(), 1));
+    }
+    assert!(!first_use(&mut manager, b"one more", 1));
+    // The senders that it knows still work.
+    assert!(first_use(&mut manager, &[b'a'; 64], 2) && !first_use(&mut manager, &[b'a'; 64], 1));
+}
+
 // ---- Random messages
 
 struct Dice(u64);
@@ -644,6 +743,8 @@ struct Seen {
     shared: usize,
     sent: usize,
     received: usize,
+    accepted: usize,
+    again: usize,
 }
 
 const USERS: [&[u8]; 3] = [b"ana", b"ben", b""];
@@ -868,6 +969,23 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
                 seen.waits += wait as usize;
             }
         }
+        if dice.roll(10) == 0 {
+            let mut user = USERS[dice.roll(3)].to_vec();
+            let mut text = dice.text(7);
+            let (own_user, own_text) = (user.to_vec(), text.to_vec());
+            if dice.roll(8) == 0 {
+                user = USERS[dice.roll(3)].to_vec();
+            }
+            if dice.roll(8) == 0 {
+                text = dice.text(7);
+            }
+            let sender = USERS[dice.roll(3)];
+            let number = 1 + dice.roll(6) as u64;
+            let expected = slow.accept(own_user == user && own_text == text, sender, number);
+            assert!(accept(&mut manager, &own_user, &own_text, &user, &text, sender, number) == expected);
+            seen.accepted += expected as usize;
+            seen.again += (!expected && own_user == user && own_text == text) as usize;
+        }
         assert!(idle(&mut manager) == slow.idle());
     }
     // Everything that is left to find.
@@ -886,17 +1004,17 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
 #[unconfined]
 fn the_slow_model_agrees_on_100000_random_sequences() {
     let mut dice = Dice(88172645463325252);
-    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0, waits: 0, shared: 0, sent: 0, received: 0 };
+    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0, waits: 0, shared: 0, sent: 0, received: 0, accepted: 0, again: 0 };
     for _ in 0..100000 {
         sequence(&mut dice, &mut seen);
     }
     println!(
-        "100000 sequences, {} messages: {} blocks reused ({} of them public), {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end, {} waits, {} sent, {} received",
-        seen.messages, seen.reused, seen.shared, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled, seen.waits, seen.sent, seen.received
+        "100000 sequences, {} messages: {} blocks reused ({} of them public), {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end, {} waits, {} sent, {} received, {} messages accepted, {} refused the second time",
+        seen.messages, seen.reused, seen.shared, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled, seen.waits, seen.sent, seen.received, seen.accepted, seen.again
     );
     assert!(seen.reused > 30000 && seen.full > 1000 && seen.cancelled > 1000 && seen.failed > 1000 && seen.late > 1000);
     assert!(seen.waits > 1000 && seen.shared > 1000 && seen.reused > seen.shared + 1000);
-    assert!(seen.sent > 1000 && seen.received > 1000);
+    assert!(seen.sent > 1000 && seen.received > 1000 && seen.accepted > 1000 && seen.again > 1000);
 }
 
 #[test]

@@ -6,9 +6,9 @@
      next_end, now_filled, one_writer_holds, or_assoc, or_false, place_inside, places_apart, pushed_at, requests_next,
 -    same_at, same_user_holds, set_at, start_ok, stop_ok, text_ok
 +    same_at, same_user_holds, set_ok, set_at, start_ok, stop_ok, text_ok
+ from Rattle.blocks.crate.proofs.Once use
+     knows_pushed, knows_replaced, limited_pushed, limited_set, used_pushed, used_set
  from Rattle.blocks.crate.proofs.Public use
-     PublicBlocks, PublicRequests, count_longest, count_right, public_filled, public_handed, public_left, public_longer,
-     public_pushed, public_set
 @@ -789,15 +789,21 @@
                  (public_set size old.public old.requests i (with_done request job.to) was.only_operator.1 public))
            ]

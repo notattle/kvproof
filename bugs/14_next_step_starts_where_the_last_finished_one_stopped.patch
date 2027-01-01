@@ -6,8 +6,8 @@
  from Rattle.blocks.specs use
 -    IsPublic, Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
 +    CanUse, IsPublic, JobOk, Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
-     with_done, with_tokens
- from Rattle.blocks.types use Block, Job, Request
+     Knows, Limited, StillUsed, Used, with_done, with_tokens
+ from Rattle.blocks.types use Block, Job, Request, once-Sender as Sender
  from Rattle.core.specs.Lemmas.Auto use with_elements
 @@ -658,8 +658,19 @@ impl-Manager-begin-invariant_of-self known =
      let fits : to ≤ length request.blocks * size = let a = known.if-to-room.is in omega in

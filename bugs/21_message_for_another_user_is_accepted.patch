@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -775,7 +775,7 @@ impl Manager {
+             × (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
+         }
+     {
+-        if user != for_user || tokens != for_tokens {
++        if tokens != for_tokens {
+             return false;
+         }
+         self.messages.use_once(sender, number)

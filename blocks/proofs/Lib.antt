@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Lemmas
+pub mod Once
 pub mod Public
 
 from Prim.Native.Nat use suc, zero
@@ -23,19 +24,26 @@ from Rattle.blocks.crate.needs use
     impl-Manager-used-requests-preserved-goal, impl-Manager-used-returns-clause-exact-goal, mark-each-preserved-goal,
     impl-Manager-wait-returns-clause-no_influence-goal, impl-Manager-wait-returns-clause-useful-goal,
     impl-Manager-wait-returns-then-will_fill-clause-right-goal, mark-returns-clause-marked-goal,
+    once-impl-Memory-use_once-in_bounds-value-goal, once-impl-Memory-use_once-invariant_of-self-goal,
+    once-impl-Memory-use_once-returns-clause-kept-goal, once-impl-Memory-use_once-returns-clause-once-goal,
+    once-knows-returns-clause-exact-goal, once-note-returns-clause-kept-goal, once-note-returns-clause-knows-goal,
+    once-note-returns-then-len-lt1024-clause-kept-goal, once-note-returns-then-len-lt1024-clause-knows-goal,
+    once-used-returns-clause-exact-goal,
     public_blocks-returns-clause-longest-goal, public_blocks-returns-clause-right-goal, public_blocks-same-preserved-goal
 from Rattle.blocks.crate.proofs.Lemmas use
     all_kept, all_marked, asked_ok, at_or, begin_ok, broken_ok, chosen_next, done_ok, either, ended_ok, ends_grow, fill_next,
     forget_next, forget_ok, handed_next, handed_ok, idle_is_unmarked, job_ok, jobs_next, less_or, made_is, mark_next,
     next_end, now_filled, one_writer_holds, or_assoc, or_false, place_inside, places_apart, pushed_at, requests_next,
     same_at, same_user_holds, set_at, start_ok, stop_ok, text_ok
+from Rattle.blocks.crate.proofs.Once use
+    knows_pushed, knows_replaced, limited_pushed, limited_set, used_pushed, used_set
 from Rattle.blocks.crate.proofs.Public use
     PublicBlocks, PublicRequests, count_longest, count_right, public_filled, public_handed, public_left, public_longer,
     public_pushed, public_set
 from Rattle.blocks.specs use
     IsPublic, Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
-    with_done, with_tokens
-from Rattle.blocks.types use Block, Job, Request
+    Knows, Limited, StillUsed, Used, with_done, with_tokens
+from Rattle.blocks.types use Block, Job, Request, once-Sender as Sender
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use AreClones, Equal
@@ -1033,3 +1041,158 @@ impl-Manager-clear-invariant_of-self known =
           ],
         was.only_operator.1);
     }
+
+-- ---- Messages of other managers
+
+pub once-knows-returns-clause-exact {𝓁} : once-knows-returns-clause-exact-goal {𝓁}
+once-knows-returns-clause-exact known =
+    (λ yes_. absurd grind_qf,
+      elim [
+        | inl low ↦ absurd (let a = known.if-number-floor.is in omega)
+        | inr (k, at) ↦
+          let bound = at_bound known.args.one.now.numbers k at in
+          absurd (known.scan.invariant k (let a = known.scan-test.is in let is = known.len.ensures.value in omega) at)
+      ])
+
+pub once-used-returns-clause-exact {𝓁} : once-used-returns-clause-exact-goal {𝓁}
+once-used-returns-clause-exact known =
+    (λ yes_. absurd grind_qf,
+      λ (i, one, at, called, knows_).
+        let bound = at_bound known.args.senders.now i at in
+        absurd (known.scan.invariant i one (let a = known.scan-test.is in let is = known.len.ensures.value in omega)
+          at called knows_))
+
+pub once-note-returns-then-len-lt1024-clause-knows {𝓁} : once-note-returns-then-len-lt1024-clause-knows-goal {𝓁}
+once-note-returns-then-len-lt1024-clause-knows known =
+    (knows_pushed known.args.one.old known.args.one.new known.args.number (ap (λ (it : Sender). it.floor) known.end-one)
+      (ap (λ (it : Sender). it.numbers) known.end-one ∙ known.push.ensures.value)).0
+
+pub once-note-returns-then-len-lt1024-clause-kept {𝓁} : once-note-returns-then-len-lt1024-clause-kept-goal {𝓁}
+once-note-returns-then-len-lt1024-clause-kept known =
+    (knows_pushed known.args.one.old known.args.one.new known.args.number (ap (λ (it : Sender). it.floor) known.end-one)
+      (ap (λ (it : Sender). it.numbers) known.end-one ∙ known.push.ensures.value)).1
+
+pub once-note-returns-clause-knows {𝓁} : once-note-returns-clause-knows-goal {𝓁}
+once-note-returns-clause-knows known =
+    let one = known.args.one.old in
+    let k = known.lowest-at.result in
+    let here : get_elem? one.numbers k ≡ Some known.element-value.value =
+      grind_qf only (known.element-value.is, known.deref-old.ensures.value) in
+    let numbers : known.args.one.new.numbers ≡ set one.numbers k known.args.number =
+      ap (λ (it : Sender). it.numbers) known.end-one
+      ∙ grind_qf only (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+    inr (k, ap (λ all. get_elem? all k) numbers ∙ set_at one.numbers k known.args.number here)
+
+pub once-note-returns-clause-kept {𝓁} : once-note-returns-clause-kept-goal {𝓁}
+once-note-returns-clause-kept known =
+    let one = known.args.one.old in
+    let k = known.lowest-at.result in
+    let low = known.element-value.value in
+    let here : get_elem? one.numbers k ≡ Some low =
+      grind_qf only (known.element-value.is, known.deref-old.ensures.value) in
+    let floor : known.args.one.new.floor ≡ known.if-old-floor.one-floor = ap (λ (it : Sender). it.floor) known.end-one in
+    let rises : (one.floor ≤ known.args.one.new.floor) × (low ≤ known.args.one.new.floor) =
+      elim known.if-old-floor.branch [
+        | inl way ↦ let a = way.if-old-floor.is in let b = way.one-floor-is in (omega, omega)
+        | inr way ↦ let a = way.if-old-floor.is in let b = way.one-floor-is in (omega, omega)
+      ] in
+    let numbers : known.args.one.new.numbers ≡ set one.numbers k known.args.number =
+      ap (λ (it : Sender). it.numbers) known.end-one
+      ∙ grind_qf only (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+    (knows_replaced one known.args.one.new known.args.number k low here rises.0 rises.1 numbers).1
+
+pub once-impl-Memory-use_once-in_bounds-value {𝓁} : once-impl-Memory-use_once-in_bounds-value-goal {𝓁}
+once-impl-Memory-use_once-in_bounds-value known =
+    let (one, at, called) = known.place.ensures.right known.in-Some.field-0 known.in-Some.is in
+    let same : known.deref-2.result.now ≡ known.deref_mut.result.old =
+      grind_qf only (known.deref-2.ensures.value, known.deref_mut.ensures.before) in
+    subst (λ all. known.in-Some.field-0 < length all) same (at_bound known.deref-2.result.now known.in-Some.field-0 at)
+
+pub once-impl-Memory-use_once-invariant_of-self {𝓁} : once-impl-Memory-use_once-invariant_of-self-goal {𝓁}
+once-impl-Memory-use_once-invariant_of-self known =
+    let old = known.args.self.old.senders in
+    let was = known.ranges.self-invariant.limited in
+    record {
+      limited = elim known.match-place.branch [
+        | inl way ↦
+          let i = way.in-Some.field-0 in
+          let here : get_elem? old i ≡ Some way.element-value.value =
+            grind_qf only (way.element-value.is, way.deref_mut.ensures.before) in
+          let is : known.match-place.self-senders ≡ set old i way.borrow-note.new =
+            way.self-senders-is
+            ∙ grind_qf only (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+          subst Limited (sym is)
+            (limited_set old i way.element-value.value way.borrow-note.new here was way.note.ensures.name way.note.ensures.limited)
+        | inr way ↦
+          let new : Sender = record { name = way.to_vec.result; floor = 0; numbers = way.borrow-push.new } in
+          let name : way.to_vec.result ≡ known.args.name.now = equal_clones _ _ way.to_vec.ensures.value in
+          let one_ : way.borrow-push.new ≡ [ known.args.number ] =
+            grind_qf only (way.push.ensures.value, way.new-numbers.ensures.value) in
+          subst Limited (sym (way.self-senders-is ∙ way.push-in-None.ensures.value))
+            (limited_pushed old new was
+              (let a = way.if-len-ge1024.is in let is = way.len-in-None.ensures.value in omega)
+              (let a = known.if-len-gt64.is in let is = known.len.ensures.value in let long = ap length name in omega)
+              (let long = ap length one_ in omega))
+      ];
+    }
+
+pub once-impl-Memory-use_once-returns-clause-once {𝓁} : once-impl-Memory-use_once-returns-clause-once-goal {𝓁}
+once-impl-Memory-use_once-returns-clause-once known _ =
+    let old = known.args.self.old.senders in
+    let name = known.args.name.now in
+    let number = known.args.number in
+    let same : known.deref.result.now ≡ old = grind_qf only (known.deref.ensures.value) in
+    let fresh_ : Used name number old → ⊥ = λ before.
+      let yes_ = known.used-again.ensures.exact.1 (subst (Used name number) (sym same) before) in
+      grind_qf only (yes_, known.if-again.is) in
+    let after : known.args.self.new.senders ≡ known.match-place.self-senders = ap (λ it. it.senders) known.end-self in
+    (fresh_, subst (Used name number) (sym after)
+      (elim known.match-place.branch [
+        | inl way ↦
+          let i = way.in-Some.field-0 in
+          let (one, at, called) = known.place.ensures.right i way.in-Some.is in
+          let here : get_elem? old i ≡ Some way.element-value.value =
+            grind_qf only (way.element-value.is, way.deref_mut.ensures.before) in
+          let there : get_elem? old i ≡ Some one = grind_qf only (at, known.deref-2.ensures.value) in
+          let called2 : way.element-value.value.name ≡ name =
+            ap (λ (it : Sender). it.name) (same_at old i here there) ∙ called in
+          let is : known.match-place.self-senders ≡ set old i way.borrow-note.new =
+            way.self-senders-is
+            ∙ grind_qf only (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+          subst (Used name number) (sym is) (subst (λ it. Used it number (set old i way.borrow-note.new)) called2
+            (used_set old i way.element-value.value way.borrow-note.new number here way.note.ensures.name
+              way.note.ensures.knows way.note.ensures.kept).0)
+        | inr way ↦
+          let new : Sender = record { name = way.to_vec.result; floor = 0; numbers = way.borrow-push.new } in
+          let called : way.to_vec.result ≡ name = equal_clones _ _ way.to_vec.ensures.value in
+          let one_ : way.borrow-push.new ≡ [ number ] =
+            grind_qf only (way.push.ensures.value, way.new-numbers.ensures.value) in
+          subst (Used name number) (sym (way.self-senders-is ∙ way.push-in-None.ensures.value))
+            (subst (λ it. Used it number (old ++ [ new ])) called
+              (used_pushed old new number (inr (0, ap (λ all. get_elem? all 0) one_))).0)
+      ]))
+
+pub once-impl-Memory-use_once-returns-clause-kept {𝓁} : once-impl-Memory-use_once-returns-clause-kept-goal {𝓁}
+once-impl-Memory-use_once-returns-clause-kept known =
+    let old = known.args.self.old.senders in
+    let number = known.args.number in
+    let after : known.args.self.new.senders ≡ known.match-place.self-senders = ap (λ it. it.senders) known.end-self in
+    subst (StillUsed old) (sym after)
+      (elim known.match-place.branch [
+        | inl way ↦
+          let i = way.in-Some.field-0 in
+          let here : get_elem? old i ≡ Some way.element-value.value =
+            grind_qf only (way.element-value.is, way.deref_mut.ensures.before) in
+          let is : known.match-place.self-senders ≡ set old i way.borrow-note.new =
+            way.self-senders-is
+            ∙ grind_qf only (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+          subst (StillUsed old) (sym is)
+            (used_set old i way.element-value.value way.borrow-note.new number here way.note.ensures.name
+              way.note.ensures.knows way.note.ensures.kept).1
+        | inr way ↦
+          let new : Sender = record { name = way.to_vec.result; floor = 0; numbers = way.borrow-push.new } in
+          let one_ : way.borrow-push.new ≡ [ number ] =
+            grind_qf only (way.push.ensures.value, way.new-numbers.ensures.value) in
+          subst (StillUsed old) (sym (way.self-senders-is ∙ way.push-in-None.ensures.value))
+            (used_pushed old new number (inr (0, ap (λ all. get_elem? all 0) one_))).1
+      ])

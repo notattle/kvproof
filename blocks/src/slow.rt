@@ -46,6 +46,8 @@ pub struct Slow {
     pub persons: Vec<Person>,
     pub tasks: Vec<Task>,
     pub tickets: u64,
+    /// Each message that was used: its sender and its number.
+    pub used: Vec<(Vec<u8>, u64)>,
 }
 
 #[partial]
@@ -65,7 +67,7 @@ impl Slow {
         for _ in 0..count {
             places.push(Place { holders: Vec::new(), text: None, reader: Some(Vec::new()) });
         }
-        Slow { size, public: public.to_vec(), places, persons: Vec::new(), tasks: Vec::new(), tickets: 0 }
+        Slow { size, public: public.to_vec(), places, persons: Vec::new(), tasks: Vec::new(), tickets: 0, used: Vec::new() }
     }
 
     #[partial]
@@ -249,6 +251,21 @@ impl Slow {
         }
         self.tasks.push(Task { ticket, person: self.persons[person].ticket, places });
         Some((ticket, self.persons[person].user.to_vec(), self.persons[person].text[..count].to_vec()))
+    }
+
+    /// Whether a message may be used.
+    #[partial]
+    #[unconfined]
+    pub fn accept(&mut self, same: bool, sender: &[u8], number: u64) -> bool {
+        for (name, used) in &self.used {
+            if name.as_slice() == sender && *used == number {
+                return false;
+            }
+        }
+        if same {
+            self.used.push((sender.to_vec(), number));
+        }
+        same
     }
 
     #[partial]

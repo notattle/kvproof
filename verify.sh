@@ -318,7 +318,7 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
   printf '\n--- %s (breaks: %s)\n' "$1" "$4"
   git apply -p1 "bugs/$1.patch" || stop "bugs/$1.patch does not apply"
   # The lines of code that change.
-  sed -n '\@^+++ b/blocks/src/lib.rt$@,$p' "bugs/$1.patch" | grep -E '^[-+] '
+  sed -n '\@^+++ b/blocks/src/@,$p' "bugs/$1.patch" | grep -E '^[-+] '
   if [ -z "${5:-}" ]; then
     refused "$1" "goal returns(-[A-Za-z0-9_-]+)?-clause-$3,"
     grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
@@ -378,6 +378,9 @@ plant 17_transfer_for_another_user_is_accepted     impl-Manager-receive right   
 plant 18_transfer_of_another_text_with_the_same_length_is_accepted impl-Manager-receive right "same transfer"
 plant 19_sender_frees_its_blocks_when_the_transfer_starts impl-Manager-send honest         "no early reuse"
 plant 20_sender_offers_tokens_that_are_not_written_yet    impl-Manager-send honest         "only written tokens"
+plant 21_message_for_another_user_is_accepted      impl-Manager-accept right             "same transfer"
+plant 22_message_is_used_a_second_time             once-impl-Memory-use_once once        "only once" yes_
+plant 23_full_memory_forgets_a_used_message        once-note          kept                "only once" rises
 fi
 
 step "Result"

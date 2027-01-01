@@ -1,0 +1,11 @@
+--- a/blocks/src/once.rt
++++ b/blocks/src/once.rt
+@@ -102,7 +102,7 @@ fn note(one: &mut Sender, number: u64)
+     let at = lowest(&one.numbers);
+     let old = one.numbers[at];
+     if old > one.floor {
+-        one.floor = old;
++        one.floor += 0;
+     }
+     one.numbers[at] = number;
+ }

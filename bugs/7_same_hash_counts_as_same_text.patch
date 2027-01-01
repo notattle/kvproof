@@ -2,16 +2,18 @@
 +++ b/blocks/specs/Lib.antt
 @@ -3,7 +3,7 @@
  from Prim.Native.Nat use suc, zero
- from Rattle.blocks.types use Block, Job, Request
+ from Rattle.blocks.types use Block, Job, Request, once-Sender as Sender
  from RattleGenerated.Prelude use
 -    Bool, List, Some, [], cond, eqb, false, length, ltb, take, true, ℕ, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 +    Bool, List, Some, [], bit_xor, cond, eqb, false, length, ltb, take, true, ℕ, ◌%◌, ◌^◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
  from native.List use get_elem?, get_or, set
  
  -- ---- Who may use a block
-@@ -151,6 +151,11 @@
-     × ((i : ℕ) (request : Request) → get_elem? requests i ≡ Some request
-       → IsPublic size operator request.tokens request.public)
+@@ -170,8 +170,13 @@
+ Limited senders =
+     (length senders ≤ 1024)
+     × ((i : ℕ) (one : Sender) → get_elem? senders i ≡ Some one
+       → (length one.name ≤ 64) × (length one.numbers ≤ 1024))
  
 +-- What the planted `hash` computes.
 +abbrev pub hash : ℕ → List ℕ → ℕ
@@ -31,10 +33,10 @@
 +    choose-given, count_idle-given, fill-given, find-given, forget-given, hand_out-given, hash-given, impl-Manager-job-given,
      impl-Manager-look-given, impl-Manager-new-given, impl-Manager-none_before-given, impl-Manager-request-given,
      impl-Manager-used-given, impl-Manager-wait-given, mark-given, pick-given,
-     public_blocks-given
--from Rattle.blocks.specs use CanUse, Right, WillFill, handed, has, in_jobs, in_requests, made, unmarked
+     once-knows-given, once-lowest-given, once-place-given, once-used-given, public_blocks-given
+-from Rattle.blocks.specs use CanUse, Knows, Right, WillFill, handed, has, in_jobs, in_requests, made, unmarked
 +from Rattle.blocks.specs use hash as hash_of,
-+    CanUse, Right, WillFill, handed, has, in_jobs, in_requests, made, unmarked
++    CanUse, Knows, Right, WillFill, handed, has, in_jobs, in_requests, made, unmarked
  from RattleGenerated.Prelude use
      None, Some, [], cond, drop, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
  from native.List use get_elem?, get_or

@@ -12,13 +12,14 @@ once, and the manager knows both. The tokens of a step are known only when it en
 
 Two vLLM processes can share the work: one reads the prompt (the sender), and the other gets the saved context and
 writes the answer (the receiver). A transfer is work for the manager too. The sender's answer has a message for the
-receiver, and it goes through the backend. This file adds the user and the tokens to that message, and the receiver's
-manager compares them.
+receiver, and it goes through the backend. This file adds the user, the tokens, a name for the sender and the number of
+the transfer to that message. The receiver's manager compares the user and the tokens, and accepts each number of a
+sender only once.
 """
 
 import struct
 import subprocess
-import time
+import uuid
 from collections import deque
 from pathlib import Path
 
@@ -31,7 +32,7 @@ from vllm.v1.metrics.stats import PrefixCacheStats
 from vllm.v1.request import RequestStatus
 
 import notattle_vllm
-from notattle_vllm.checks import TOKENS, USER, message_problem, refuse_arguments, refuse_request
+from notattle_vllm.checks import NUMBER, SENDER, TOKENS, USER, message_problem, refuse_arguments, refuse_request
 from notattle_vllm.public import public_tokens
 
 PLUG = Path(__file__).with_name("plug")
@@ -170,6 +171,20 @@ class Manager:
         self.next += 1
         return struct.unpack_from("<Q", answer, 1)[0]
 
+    def accept(
+        self, user: bytes, tokens: list[int], for_user: bytes, for_tokens: list[int], sender: bytes, number: int
+    ) -> bool:
+        """Whether a request of this user with these tokens may use a message. It never says yes twice for one message."""
+        answer = self.send(
+            struct.pack("<BI", 12, len(user)) + user + self._text(tokens)
+            + struct.pack("<I", len(for_user)) + for_user + self._text(for_tokens)
+            + struct.pack("<I", len(sender)) + sender + struct.pack("<Q", number)
+        )
+        if answer[0] == REFUSED:
+            return False
+        self._expect(answer, DONE)
+        return True
+
     def text(self, ticket: int, tokens: list[int]) -> None:
         self.later.append(struct.pack("<BQ", 4, ticket) + self._text(tokens))
 
@@ -256,6 +271,8 @@ class NoTattleCache:
         self.total = kv_cache_config.num_blocks - 1
         self.watermark = int(watermark * kv_cache_config.num_blocks)
         self.manager = Manager(self.total, self.size, self.public)
+        # A manager starts to count at 1 again after each start. So the name is a new random one too.
+        self.name = uuid.uuid4().hex
         self.held: dict[str, _Held] = {}
         # The blocks that the engine was told to use, for each request.
         self.sent: dict[str, list[int]] = {}
@@ -358,20 +375,18 @@ class NoTattleCache:
         """Whose context the sender saved, and of which tokens."""
         return request.kv_transfer_params[USER].encode(), request.kv_transfer_params[TOKENS]
 
-    def may_receive(self, request) -> bool:
-        """Asks the manager whether this context is for this request. For the question, it starts one without blocks."""
-        ticket, _, _ = self.manager.start(self._user(request), list(request.all_token_ids), 0, 0, 0)
-        job = self.manager.receive(ticket, 0, *self._facts(request))
-        if job is not None:
-            self.manager.end([job], True)
-        self.manager.stop(ticket)
-        return job is not None
+    def accept(self, request) -> bool:
+        """Asks the manager whether this message is for this request and was not used before. A yes uses it."""
+        message = request.kv_transfer_params
+        return self.manager.accept(
+            self._user(request), list(request.all_token_ids), *self._facts(request), message[SENDER].encode(), message[NUMBER]
+        )
 
     def start_sending(self, request) -> dict:
         """Reserves the blocks of a finished request until the transfer ended. The receiver needs what it returns."""
         job, user, tokens = self.manager.send_blocks(self.held[request.request_id].ticket, request.num_computed_tokens)
         self.transfers[request.request_id] = job
-        return {USER: user.decode(), TOKENS: tokens}
+        return {USER: user.decode(), TOKENS: tokens, SENDER: self.name, NUMBER: job}
 
     def end_transfer(self, request_id: str, well: bool) -> None:
         self.manager.end([self.transfers.pop(request_id)], well)
@@ -475,11 +490,7 @@ class NoTattleScheduler(AsyncScheduler):
         self._async = vllm_config.scheduler_config.async_scheduling
         # The steps that did not end yet, the oldest first, each with the manager's numbers for its work.
         self._running_steps: deque[tuple[object, list[int]]] = deque()
-        # The messages of senders that a request used already, the oldest first, each with the time and the request.
-        self._used_messages: dict[tuple[str, str], tuple[float, str]] = {}
         self._failed_transfers: set[str] = set()
-        transfer = vllm_config.kv_transfer_config
-        self._lease = transfer.get_from_extra_config("kv_lease_duration", 30) if transfer else 0
         cache = self.kv_cache_manager
         notattle_vllm.logger.info(
             "NoTattle %s is on: %d blocks of %d tokens. Users share the first %d tokens of a chat with the public text.",
@@ -500,26 +511,11 @@ class NoTattleScheduler(AsyncScheduler):
         super().add_request(request)
 
     def _accept_message(self, request) -> bool:
-        """Whether this context is for this request, and no request used the message before.
-
-        The sender frees the blocks after the first use. A second one could read what another user wrote there since then.
-        """
-        now, message = time.monotonic(), request.kv_transfer_params
+        """Whether this request may use the message. The manager decides it, and remembers the messages that were used."""
         # The server refused such a request already. Its sender frees the blocks when their time ran out.
-        if request.abort_immediately or message_problem(message):
+        if request.abort_immediately or message_problem(request.kv_transfer_params):
             return False
-        name = (message.get("remote_engine_id"), message.get("remote_request_id"))
-        # vLLM itself refuses a message whose time ran out. So the old ones can go, long after that.
-        while self._used_messages:
-            oldest = next(iter(self._used_messages))
-            since, user = self._used_messages[oldest]
-            if now - since < 10 * self._lease or user in self.requests:
-                break
-            del self._used_messages[oldest]
-        if name in self._used_messages or not self.kv_cache_manager.may_receive(request):
-            return False
-        self._used_messages[name] = (now, request.request_id)
-        return True
+        return self.kv_cache_manager.accept(request)
 
     def _connector_finished(self, request):
         keep, message = super()._connector_finished(request)

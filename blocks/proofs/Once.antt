@@ -1,0 +1,102 @@
+mod Once where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.blocks.specs use Knows, Limited, StillUsed, Used
+from Rattle.blocks.types use once-Sender as Sender
+from Rattle.blocks.crate.proofs.Lemmas use pushed_at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, at_set, at_set_other, at_set_same, same_or_not
+from RattleGenerated.Prelude use
+    List, Some, [], inl, inr, length, refl, ℕ, ⊤, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, length-append, length-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- One sender
+
+pub knows_pushed : (one new : Sender) (number : ℕ) → new.floor ≡ one.floor → new.numbers ≡ one.numbers ++ [ number ]
+    → Knows number new × ((other : ℕ) → Knows other one → Knows other new)
+knows_pushed one new number floor is =
+    (inr (length one.numbers, ap (λ all. get_elem? all (length one.numbers)) is ∙ at_end one.numbers number),
+      λ other. elim [
+        | inl low ↦ inl (omega (low, floor))
+        | inr (k, at) ↦
+          inr (k, ap (λ all. get_elem? all k) is ∙ at_front one.numbers [ number ] k (at_bound one.numbers k at) ∙ at)
+      ])
+
+-- The number at place `k` goes, and the floor is at least as high as it.
+pub knows_replaced : (one new : Sender) (number k low : ℕ) → get_elem? one.numbers k ≡ Some low
+    → one.floor ≤ new.floor → low ≤ new.floor → new.numbers ≡ set one.numbers k number
+    → Knows number new × ((other : ℕ) → Knows other one → Knows other new)
+knows_replaced one new number k low here rises above is =
+    (inr (k, ap (λ all. get_elem? all k) is ∙ at_set_same one.numbers k number (at_bound one.numbers k here)),
+      λ other. elim [
+        | inl under ↦ inl (omega (under, rises))
+        | inr (k2, at) ↦ elim (same_or_not k2 k) [
+          | inl same ↦
+            let low_ : other ≡ low = (let there = ap (get_elem? one.numbers) (sym same) ∙ at in grind_qf only (there, here)) in
+            inl (omega (low_, above))
+          | inr apart ↦ inr (k2, ap (λ all. get_elem? all k2) is ∙ at_set_other one.numbers k k2 number apart ∙ at)
+        ]
+      ])
+
+-- ---- All senders
+
+pub used_set : (senders : List Sender) (i : ℕ) (one new : Sender) (number : ℕ) → get_elem? senders i ≡ Some one
+    → new.name ≡ one.name → Knows number new → ((other : ℕ) → Knows other one → Knows other new)
+    → Used one.name number (set senders i new) × StillUsed senders (set senders i new)
+used_set senders i one new number here name knows kept =
+    let there = at_set_same senders i new (at_bound senders i here) in
+    ((i, new, there, name, knows),
+      λ name2 number2 (j, it, at, called, known_).
+        elim (same_or_not j i) [
+          | inl same ↦
+            let is : it ≡ one = (let at2 = ap (get_elem? senders) (sym same) ∙ at in grind_qf only (at2, here)) in
+            (i, new, there, name ∙ ap (λ (x : Sender). x.name) (sym is) ∙ called, kept number2 (subst (Knows number2) is known_))
+          | inr apart ↦ (j, it, at_set_other senders i j new apart ∙ at, called, known_)
+        ])
+
+pub used_pushed : (senders : List Sender) (new : Sender) (number : ℕ) → Knows number new
+    → Used new.name number (senders ++ [ new ]) × StillUsed senders (senders ++ [ new ])
+used_pushed senders new number knows =
+    ((length senders, new, at_end senders new, refl, knows),
+      λ name2 number2 (j, it, at, called, known_).
+        (j, it, at_front senders [ new ] j (at_bound senders j at) ∙ at, called, known_))
+
+pub limited_set : (senders : List Sender) (i : ℕ) (one new : Sender) → get_elem? senders i ≡ Some one → Limited senders
+    → new.name ≡ one.name → (length one.numbers ≤ 1024 → length new.numbers ≤ 1024) → Limited (set senders i new)
+limited_set senders i one new here old name few =
+    (subst (λ n. n ≤ 1024) (sym (length-set senders i new)) old.0,
+      λ j it at. elim (at_set senders i j new at) [
+        | inl is ↦
+          let was = old.1 i one here in
+          subst (λ (x : Sender). (length x.name ≤ 64) × (length x.numbers ≤ 1024)) (sym is.1)
+            (subst (λ all. length all ≤ 64) (sym name) was.0, few was.1)
+        | inr is ↦ old.1 j it is.1
+      ])
+
+pub limited_pushed : (senders : List Sender) (new : Sender) → Limited senders → length senders < 1024
+    → length new.name ≤ 64 → length new.numbers ≤ 1024 → Limited (senders ++ [ new ])
+limited_pushed senders new old room short few =
+    ((let long = length-append senders [ new ] in omega),
+      λ j it at. elim (pushed_at senders new j at) [
+        | inl is ↦ subst (λ (x : Sender). (length x.name ≤ 64) × (length x.numbers ≤ 1024)) (sym is.1) (short, few)
+        | inr before ↦ old.1 j it before
+      ])
+
+-- ---- After any number of calls
+
+-- Each of these memories came from the one before it, by a call that keeps what was used. By `kept` of `accept`
+-- and `remembers` of every other function, each call is such a call.
+abbrev pub Calls : List Sender → List (List Sender) → Type 0
+Calls _ [] = ⊤
+Calls now (next ∷ rest) = StillUsed now next × Calls next rest
+
+-- A message that was used once counts as used after every later call. So `once` of `accept` can never hold for it again.
+pub used_forever : (now : List Sender) (later : List (List Sender)) (n : ℕ) (then_ : List Sender)
+    (name : List ℕ) (number : ℕ) → Calls now later → get_elem? later n ≡ Some then_ → Used name number now
+    → Used name number then_
+used_forever now [] n then_ name number calls at used = absurd grind_qf
+used_forever now (next ∷ rest) zero then_ name number calls at used =
+    let same : next ≡ then_ = grind_qf in
+    subst (Used name number) same (calls.0 name number used)
+used_forever now (next ∷ rest) (suc n) then_ name number calls at used =
+    used_forever next rest n then_ name number calls.1 at (calls.0 name number used)
