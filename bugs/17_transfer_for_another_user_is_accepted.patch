@@ -1,11 +1,11 @@
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -761,7 +761,7 @@
-             return Begun::Unknown;
+@@ -759,7 +759,7 @@ impl Manager {
          };
          let request = &self.requests[at];
--        if request.user.as_slice() != user || request.tokens.as_slice() != tokens {
-+        if request.tokens.as_slice() != tokens {
+         let one = &self.accepted[which];
+-        if request.user.as_slice() != one.user.as_slice() || request.tokens.as_slice() != one.tokens.as_slice() {
++        if request.tokens.as_slice() != one.tokens.as_slice() {
              return Begun::Refused;
          }
-         self.begin(ticket, to)
+         match self.begin(ticket, to) {

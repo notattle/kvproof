@@ -99,13 +99,14 @@ pub struct Sent {
     pub tokens: Vec<u32>,
 }
 
-/// The fields are private, so other crates can use only the functions below.
+/// The fields and the functions are private. So other crates can use only `manager` and `answer` in read.rt, and
+/// `answer` promises that nothing but the events of specs/Lib.antt happens to a manager.
 ///
 /// Each `ghost` line is an invariant: every function that changes a manager has to keep it true. So it
 /// is true after every sequence of calls, of any length.
 ///
-/// The functions that change a manager promise in `happens` which event of specs/Lib.antt happened. The main promise
-/// about these events is at the end of that file: work reads only context of its own user or of the operator's
+/// The functions that change a manager promise in `happens` which event it was. The main promise about these events
+/// is at the end of specs/Lib.antt: work reads only context of its own user or of the operator's
 /// public text, and no message starts two transfers.
 ///
 /// - `ok`: each block of a request holds the right text, or is unfilled and the request's own.
@@ -366,7 +367,7 @@ impl Manager {
     /// A manager for `count` blocks of `size` tokens each. `size` can't be 0.
     ///
     /// `public` is the operator's text that all users share. No event changes it.
-    pub fn new(count: usize, size: usize, public: Vec<u32>) -> Option<Manager>
+    fn new(count: usize, size: usize, public: Vec<u32>) -> Option<Manager>
         ensures happens {
             (manager : _) → result ≡ Some manager
             → (length manager.blocks ≡ count) × (manager.size ≡ size) × (manager.public ≡ public) × specs.IsNew manager
@@ -399,7 +400,7 @@ impl Manager {
     ///   first `k + 1` blocks of this text.
     /// - `fits`: they are at most `most`, and not longer than the text.
     /// - `longest`: if it could be one more, no block with that text is there for this user.
-    pub fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
+    fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
         ensures right {
             (k b : ℕ) → get_elem? result k ≡ Some b
             → (block : _) × (get_elem? self.now.blocks b ≡ Some block)
@@ -434,7 +435,7 @@ impl Manager {
     /// - `useful`: if there is such a request, the answer is `true`.
     ///
     /// So private requests of other users can't change the answer (`no_influence` in proofs/Reads.antt).
-    pub fn wait(&self, user: &[u8], tokens: &[u32], place: usize) -> bool
+    fn wait(&self, user: &[u8], tokens: &[u32], place: usize) -> bool
         ensures right {
             result ≡ true
             → (i b : ℕ) × (request : _) × (block : _) × (get_elem? self.now.requests i ≡ Some request)
@@ -518,7 +519,7 @@ impl Manager {
     }
 
     /// How many blocks no request and no job uses.
-    pub fn idle(&self) -> usize
+    fn idle(&self) -> usize
         ensures { result ≡ specs.idle (length self.now.blocks) self.now.requests self.now.jobs }
     {
         count_idle(&self.used())
@@ -528,7 +529,7 @@ impl Manager {
     ///
     /// - `longest`: if it could be one more block, no block with that text is there for this user.
     /// - `unchanged`: after `None`, nothing changed. That happens only when no ticket is left.
-    pub fn start(&mut self, user: Vec<u8>, tokens: Vec<u32>, most: usize) -> Option<Started>
+    fn start(&mut self, user: Vec<u8>, tokens: Vec<u32>, most: usize) -> Option<Started>
         ensures happens {
             (started : _) → result ≡ Some started
             → specs.Starts user tokens started.ticket started.blocks self.old self.new
@@ -560,7 +561,7 @@ impl Manager {
     /// - `full`: it returns `Full` only when fewer than `count + reserve` blocks are idle.
     /// - `late`: it returns `Unknown` exactly when no running request has this ticket.
     /// - `unchanged`: after `Full` or `Unknown`, nothing changed.
-    pub fn grow(&mut self, ticket: u64, count: usize, reserve: usize) -> Grown
+    fn grow(&mut self, ticket: u64, count: usize, reserve: usize) -> Grown
         ensures happens { (given : _) → result ≡ types.Given given → specs.Grows ticket given self.old self.new }
         ensures count { (given : _) → result ≡ types.Given given → length given ≡ count }
         ensures full {
@@ -591,7 +592,7 @@ impl Manager {
     /// Adds tokens to the text of a request.
     ///
     /// - `late`: it returns `false` only when no running request has this ticket, and then nothing changes.
-    pub fn text(&mut self, ticket: u64, tokens: &[u32]) -> bool
+    fn text(&mut self, ticket: u64, tokens: &[u32]) -> bool
         ensures happens { result ≡ true → specs.Adds ticket tokens.now self.old self.new }
         ensures late {
             result ≡ false
@@ -610,7 +611,7 @@ impl Manager {
     ///
     /// - `late`: it returns `Unknown` only when no running request has this ticket.
     /// - `unchanged`: after `Refused` or `Unknown`, nothing changed.
-    pub fn begin(&mut self, ticket: u64, to: usize) -> Begun
+    fn begin(&mut self, ticket: u64, to: usize) -> Begun
         ensures happens { (work : _) → result ≡ types.Work work → specs.Begins ticket to work self.old self.new }
         ensures late {
             result ≡ types.Unknown
@@ -648,7 +649,7 @@ impl Manager {
     /// - `happens`: all these tokens are written. The user and the tokens that it returns are those of the request.
     ///   The work starts and ends at the same token, so it writes nothing.
     /// - `unchanged`: after `None`, nothing changed.
-    pub fn send(&mut self, ticket: u64, count: usize) -> Option<Sent>
+    fn send(&mut self, ticket: u64, count: usize) -> Option<Sent>
         ensures happens {
             (sent : _) → result ≡ Some sent
             → (i : ℕ) × (request : _) × (get_elem? self.old.requests i ≡ Some request) × (request.ticket ≡ ticket)
@@ -701,7 +702,7 @@ impl Manager {
     ///
     /// - `right`: after a yes, the message is for this user, and for exactly these tokens.
     /// - `useful`: it says no only to a wrong or used message, a name of more than 64 bytes, or too many senders.
-    pub fn accept(
+    fn accept(
         &mut self, user: &[u8], tokens: &[u32], for_user: &[u8], for_tokens: &[u32], sender: &[u8], number: u64,
     ) -> bool
         ensures happens {
@@ -728,7 +729,7 @@ impl Manager {
     /// Gives up a message that was accepted, because its request stopped before the transfer. Nobody can use it then.
     ///
     /// - `late`: it returns `false` only when no such message waits.
-    pub fn discard(&mut self, sender: &[u8], number: u64) -> bool
+    fn discard(&mut self, sender: &[u8], number: u64) -> bool
         ensures happens { result ≡ true → specs.Discards sender.now number self.old self.new }
         ensures late {
             result ≡ false
@@ -745,7 +746,7 @@ impl Manager {
 
     /// Starts a transfer that fills the blocks of a request up to `to` with what this message brings. Only a message
     /// that was accepted for the user and the tokens of this request can do that, and only once.
-    pub fn receive(&mut self, ticket: u64, to: usize, sender: &[u8], number: u64) -> Begun
+    fn receive(&mut self, ticket: u64, to: usize, sender: &[u8], number: u64) -> Begun
         ensures happens {
             (work : _) → result ≡ types.Work work → specs.Receives ticket to sender.now number work self.old self.new
         }
@@ -778,7 +779,7 @@ impl Manager {
     /// - `useful`: if the work went well, came right after the blocks that are done, and no other work still
     ///   writes before its end, then each block that it completed can be found.
     /// - `late`: it returns `false` only when no running work has this ticket, and then nothing changes.
-    pub fn end(&mut self, ticket: u64, well: bool) -> bool
+    fn end(&mut self, ticket: u64, well: bool) -> bool
         ensures happens { result ≡ true → specs.Ends ticket well self.old self.new }
         ensures useful {
             result ≡ true → well ≡ true
@@ -851,7 +852,7 @@ impl Manager {
     /// Stops a request, because it finished or was cancelled. Work that still runs keeps its blocks.
     ///
     /// - `late`: it returns `false` only when no running request has this ticket, and then nothing changes.
-    pub fn stop(&mut self, ticket: u64) -> bool
+    fn stop(&mut self, ticket: u64) -> bool
         ensures happens { result ≡ true → specs.Stops ticket self.old self.new }
         ensures late {
             result ≡ false
@@ -867,7 +868,7 @@ impl Manager {
     }
 
     /// Forgets the text of each block that no request and no job uses.
-    pub fn clear(&mut self)
+    fn clear(&mut self)
         ensures happens { specs.Clears self.old self.new }
     {
         let marks = self.used();

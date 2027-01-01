@@ -1,15 +1,15 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -33,7 +33,7 @@ from Rattle.blocks.crate.proofs.Public use
-     PublicBlocks, PublicRequests, count_longest, count_right, public_filled, public_handed, public_left, public_longer,
+@@ -46,7 +46,7 @@ from Rattle.blocks.crate.proofs.Public use
      public_pushed, public_set
  from Rattle.blocks.specs use
--    IsPublic, Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
-+    CanUse, IsPublic, JobOk, Ok, RequestOk, Right, WillFill, as_broken, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
+     Completes, Steps, accepts, adds, begins, clears, discards, ends, grows, none_yet, one_more, receives, starts, stops,
+-    IsPublic, Ok, RequestOk, Right, WillFill, as_broken, emptied, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
++    CanUse, IsPublic, JobOk, Ok, RequestOk, Right, WillFill, as_broken, emptied, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
      Knows, Limited, StillUsed, Used, with_done, with_tokens
  from Rattle.blocks.types use Block, Job, Request, once-Sender as Sender
  from Rattle.core.specs.Lemmas.Auto use with_elements
-@@ -658,8 +658,19 @@ impl-Manager-begin-invariant_of-self known =
+@@ -668,8 +668,19 @@ impl-Manager-begin-invariant_of-self known =
      let fits : to ≤ length request.blocks * size = let a = known.if-to-room.is in omega in
      let job : Job = record {
        ticket = old.next; request = known.args.ticket; user = known.to_vec.result; blocks = known.to_vec-2.result;
@@ -33,7 +33,7 @@
      let requests2 : known.borrow-deref_mut.new ≡ set old.requests i (with_asked request to) =
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -677,7 +677,7 @@ impl Manager {
+@@ -633,7 +633,7 @@ impl Manager {
              request: ticket,
              user: request.user.to_vec(),
              blocks: request.blocks.to_vec(),

@@ -1,46 +1,21 @@
---- a/blocks/specs/Lib.antt
-+++ b/blocks/specs/Lib.antt
-@@ -3,7 +3,7 @@
- from Prim.Native.Nat use suc, zero
- from Rattle.blocks.types use Block, Job, Request, once-Sender as Sender
- from RattleGenerated.Prelude use
--    Bool, List, Some, [], cond, eqb, false, length, ltb, take, true, ℕ, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-+    Bool, List, Some, [], bit_xor, cond, eqb, false, length, ltb, take, true, ℕ, ◌%◌, ◌^◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
- from native.List use get_elem?, get_or, set
- 
- -- ---- Who may use a block
-@@ -170,8 +170,13 @@
- Limited senders =
-     (length senders ≤ 1024)
-     × ((i : ℕ) (one : Sender) → get_elem? senders i ≡ Some one
-       → (length one.name ≤ 64) × (length one.numbers ≤ 1024))
- 
-+-- What the planted `hash` computes.
-+abbrev pub hash : ℕ → List ℕ → ℕ
-+hash mixed [] = mixed
-+hash mixed (token ∷ rest) = hash (bit_xor mixed token * 1099511628211 % 2 ^ 64) rest
-+
- -- ---- What the functions do
- 
- -- The block at place `k` of a request: `text` is `[]` as long as it isn't filled.
 --- a/blocks/proofs/Invariants.antt
 +++ b/blocks/proofs/Invariants.antt
-@@ -2,11 +2,12 @@
+@@ -2,11 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
  mod invariants ⦃this_target : ThisTarget⦄ where
  
  from Rattle.blocks.crate.given use
 -    choose-given, count_idle-given, fill-given, find-given, forget-given, hand_out-given, impl-Manager-job-given,
 +    choose-given, count_idle-given, fill-given, find-given, forget-given, hand_out-given, hash-given, impl-Manager-job-given,
      impl-Manager-look-given, impl-Manager-new-given, impl-Manager-none_before-given, impl-Manager-request-given,
-     impl-Manager-used-given, impl-Manager-wait-given, mark-given, pick-given,
-     once-knows-given, once-lowest-given, once-place-given, once-used-given, public_blocks-given
--from Rattle.blocks.specs use CanUse, Knows, Right, WillFill, handed, has, in_jobs, in_requests, made, unmarked
+     impl-Manager-used-given, impl-Manager-wait-given, impl-Manager-accepted-given, mark-given, pick-given,
+     once-knows-given, once-lowest-given, once-place-given, once-used-given, public_blocks-given, read-answer-given
+-from Rattle.blocks.specs use CanUse, Knows, Right, Steps, WillFill, emptied, handed, has, in_jobs, in_requests, made, unmarked
 +from Rattle.blocks.specs use hash as hash_of,
-+    CanUse, Knows, Right, WillFill, handed, has, in_jobs, in_requests, made, unmarked
++    CanUse, Knows, Right, Steps, WillFill, emptied, handed, has, in_jobs, in_requests, made, unmarked
  from RattleGenerated.Prelude use
      None, Some, [], cond, drop, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
  from native.List use get_elem?, get_or
-@@ -30,6 +31,11 @@
+@@ -37,6 +38,11 @@ impl-Manager-wait = record {
    scan-measure = λ now. length now.self.requests - now.at;
  }
  
@@ -52,9 +27,32 @@
  -- The first `at` blocks of the list are marked.
  abbrev pub mark {𝓁} : mark-given {𝓁, _}
  mark = record {
+--- a/blocks/specs/Lib.antt
++++ b/blocks/specs/Lib.antt
+@@ -3,7 +3,7 @@
+ from Prim.Native.Nat use suc, zero
+ from Rattle.blocks.types use Accepted, Block, Job, Manager, Request, once-Sender as Sender
+ from RattleGenerated.Prelude use
+-    Bool, List, Some, [], cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
++    Bool, List, Some, [], bit_xor, cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌%◌, ◌^◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+ from native.List use get_elem?, get_or, set
+ 
+ -- ---- Who may use a block
+@@ -172,6 +172,11 @@ Limited senders =
+     × ((i : ℕ) (one : Sender) → get_elem? senders i ≡ Some one
+       → (length one.name ≤ 64) × (length one.numbers ≤ 1024))
+ 
++-- What the planted `hash` computes.
++abbrev pub hash : ℕ → List ℕ → ℕ
++hash mixed [] = mixed
++hash mixed (token ∷ rest) = hash (bit_xor mixed token * 1099511628211 % 2 ^ 64) rest
++
+ -- ---- What the functions do
+ 
+ -- The block at place `k` of a request: `text` is `[]` as long as it isn't filled.
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -273,6 +273,17 @@
+@@ -299,6 +299,17 @@ fn fill(blocks: &mut Vec<Block>, request: &Request, to: usize, size: usize, cloc
      }
  }
  
@@ -72,7 +70,7 @@
  /// A filled block that `user` may read, with exactly these tokens from the start of a text.
  ///
  /// - `right`: the block that it finds is filled, for this user or for everybody, with these tokens.
-@@ -291,7 +302,7 @@
+@@ -317,7 +328,7 @@ fn find(blocks: &[Block], user: &[u8], tokens: &[u32]) -> Option<usize>
      let mut at = 0;
      'scan: while at < blocks.len() {
          let block = &blocks[at];

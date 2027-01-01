@@ -190,6 +190,13 @@ echo "no unsafe code, foreign code, axiom or unproved part"
 # Rattle puts the word at the end of the name of some goals, as in `admit-index-requires`. That is no clause.
 if text | grep -E '(^|[^-[:alnum:]_])requires($|[^[:alnum:]_])'; then stop "a function has a precondition"; fi
 echo "no function has a requires clause, so no input is ruled out"
+# The proof speaks about the events in blocks/specs/Lib.antt. `answer` promises that nothing else happens to a manager, so a
+# program has to change it only through `answer`. The functions of a manager are private, and these are the public ones:
+[ "$(text | grep '^blocks/src/' | grep -v '^blocks/src/\(once\|slow\|tests\).rt' | grep -oE 'pub fn [a-z_]+' | xargs)" = "pub fn manager pub fn answer" ] ||
+  stop "blocks has another public function than manager and answer"
+grep -A1 -E '^pub fn answer\(manager: &mut Manager, ' blocks/src/read.rt | grep -qxF '    ensures steps { specs.Steps manager.old manager.new }' ||
+  stop "answer does not promise that only events happen"
+echo "the only public functions of blocks are manager and answer, and answer promises that only events happen"
 echo "crates that ours depend on: $(grep -ohE '"(//|@rattle//library)[^"]*"' "${BUILDS[@]}" | grep -v visibility | sort -u | xargs)"
 
 if [ "$PART" = wheel ]; then
@@ -317,9 +324,9 @@ TABLE=$(mktemp)
 # A bug is refused at a goal that nothing proves, or at a step of a proof that we wrote by hand.
 # For the second kind, STEP names the step (a `let` in blocks/proofs/Lib.antt) that the bug makes false.
 # CLAUSE is a clause of an ensures, or with a step it can be the name of another goal, such as a loop's.
-# A bug that breaks two rules names the second CLAUSE and STEP too, and both have to fail. The second STEP is
-# "goal" if nobody wrote a proof for that rule by hand.
-plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
+# A bug that breaks more rules names each other CLAUSE and STEP too, in the order of the proofs, and all have to fail.
+# Such a STEP is "goal" if nobody wrote a proof for that rule by hand.
+plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]...]
   printf '\n--- %s (breaks: %s)\n' "$1" "$4"
   git apply -p1 "bugs/$1.patch" || stop "bugs/$1.patch does not apply"
   # The lines of code that change.
@@ -329,12 +336,15 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
     grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
   else
     local proofs=blocks/proofs/Lib.antt line place at=0
-    local wanted=("$3 $5") lines goals=0
-    if [ "${7:-}" = goal ]; then goals=1; elif [ -n "${6:-}" ]; then wanted+=("$6 $7"); fi
+    local wanted=("$3 $5") lines goals=0 goal="" rest=("${@:6}")
+    while [ "${#rest[@]}" -gt 0 ]; do
+      if [ "${rest[1]}" = goal ]; then goals=1 goal=${rest[0]}; else wanted+=("${rest[0]} ${rest[1]}"); fi
+      rest=("${rest[@]:2}")
+    done
     refused "$1" "^ *--> $proofs:[0-9]+:" "$((${#wanted[@]} + goals))"
     if [ "$goals" = 1 ]; then
-      grep -qE "^error: \`$2\` has goals" "$LOG" && grep -qE "goal returns(-[A-Za-z0-9_-]+)?-clause-$6," "$LOG" ||
-        { cat "$LOG"; stop "$1 did not break the clause $6"; }
+      grep -qE "^error: \`$2\` has goals" "$LOG" && grep -qE "goal returns(-[A-Za-z0-9_-]+)?-clause-$goal," "$LOG" ||
+        { cat "$LOG"; stop "$1 did not break the clause $goal"; }
     fi
     # In the order of the file.
     mapfile -t lines < <(grep -oE -- "--> $proofs:[0-9]+" "$LOG" | grep -oE '[0-9]+$' | sort -nu)
@@ -364,28 +374,31 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
 if part bugs; then
 step "8. The planted bugs, one at a time"
 plant 1_removing_one_holder_frees_a_shared_block  mark               each-preserved      "no early reuse"         next
-plant 2_cancel_leaves_unfilled_blocks_findable    impl-Manager-begin honest              "failure is not success"
+plant 2_cancel_leaves_unfilled_blocks_findable    impl-Manager-begin happens             "failure is not success"
 plant 3_cancel_frees_blocks_during_a_transfer     impl-Manager-used  jobs-preserved      "no early reuse"         holds_none
-plant 4_transfer_starts_from_released_blocks      impl-Manager-begin honest              "late messages"
+plant 4_transfer_starts_from_released_blocks      impl-Manager-begin happens             "late messages"
 plant 5_late_done_ends_newer_work                 impl-Manager-job   found               "late messages"
-plant 6_rejected_work_counts_as_filled            impl-Manager-end   invariant_of-self-3 "failure is not success" filled_before gives_up is
+plant 6_rejected_work_counts_as_filled            impl-Manager-end   invariant_of-self-3 "failure is not success" filled_before gives_up is happens completes
 plant 7_same_hash_counts_as_same_text             find               right               "right content"
 plant 8_lookup_drops_the_user                     find               right               "same user"
 plant 9_request_waits_for_another_user            will_fill          exact               "right wait"
 plant 10_request_waits_for_a_cancelled_one         impl-Manager-wait  right               "right wait"
 plant 11_unfilled_block_is_given_out               impl-Manager-look  right               "right content"
 plant 12_text_after_the_public_text_is_public      public_blocks     right               "only the operator's text"
-plant 13_request_makes_its_own_text_public         impl-Manager-start invariant_of-self  "only the operator's text" operator honest goal
-plant 14_next_step_starts_where_the_last_finished_one_stopped impl-Manager-begin honest "one writer"
-plant 15_end_of_a_later_step_counts_for_the_earlier_ones      impl-Manager-end invariant_of-self-3 "one writer" later
-plant 16_step_counts_as_done_before_its_tokens_are_known      impl-Manager-end invariant_of-self-3 "right content" known_ only_right known_
-plant 17_transfer_for_another_user_is_accepted     impl-Manager-receive right            "same transfer"
-plant 18_transfer_of_another_text_with_the_same_length_is_accepted impl-Manager-receive right "same transfer"
-plant 19_sender_frees_its_blocks_when_the_transfer_starts impl-Manager-send honest         "no early reuse"
-plant 20_sender_offers_tokens_that_are_not_written_yet    impl-Manager-send honest         "only written tokens"
+plant 13_request_makes_its_own_text_public         impl-Manager-start invariant_of-self  "only the operator's text" operator happens goal
+plant 14_next_step_starts_where_the_last_finished_one_stopped impl-Manager-begin happens "one writer"
+plant 15_end_of_a_later_step_counts_for_the_earlier_ones      impl-Manager-end invariant_of-self-3 "one writer" later happens completes
+plant 16_step_counts_as_done_before_its_tokens_are_known      impl-Manager-end invariant_of-self-3 "right content" known_ happens known_
+plant 17_transfer_for_another_user_is_accepted     impl-Manager-receive happens          "same transfer"
+plant 18_transfer_of_another_text_with_the_same_length_is_accepted impl-Manager-receive happens "same transfer"
+plant 19_sender_frees_its_blocks_when_the_transfer_starts impl-Manager-send happens        "no early reuse"
+plant 20_sender_offers_tokens_that_are_not_written_yet    impl-Manager-send happens        "only written tokens"
 plant 21_message_for_another_user_is_accepted      impl-Manager-accept right             "same transfer"
 plant 22_message_is_used_a_second_time             once-impl-Memory-use_once once        "only once" yes_
 plant 23_full_memory_forgets_a_used_message        once-note          kept                "only once" rises
+plant 24_new_function_forgets_the_used_messages    read-one           step                "only once" an_event
+plant 25_new_function_gives_away_blocks_that_work_still_reads impl-Manager-take_over happens "no early reuse"
+plant 26_transfer_starts_without_a_yes             impl-Manager-receive happens          "only once"
 fi
 
 step "Result"

@@ -1,0 +1,70 @@
+--- a/blocks/proofs/Lib.antt
++++ b/blocks/proofs/Lib.antt
+@@ -1304,10 +1304,16 @@ read-one-returns-clause-step known =
+         | inl it ↦ inr (accepts _ _ _ _, way.accept.ensures.happens it.if-accept.is)
+         | inr it ↦ inl (way.accept.ensures.unchanged it.if-accept.is)
+         ]
+-      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))))) ↦ elim way.if-discard.branch [
++      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦ elim way.if-discard.branch [
+         | inl it ↦ inr (discards _ _, way.discard.ensures.happens it.if-discard.is)
+         | inr it ↦ inl (way.discard.ensures.late it.if-discard.is).0
+         ]
++      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))))) ↦
++        elim way.match-take_over.branch [
++        | inl it ↦ inr (grows _ _, way.take_over.ensures.happens it.in-Given-take_over.field-0 it.in-Given-take_over.is)
++        | inr (inl it) ↦ inl (way.take_over.ensures.unchanged (λ _ is. let a = it.in-Full-take_over.is in grind_qf only (a, is)))
++        | inr (inr it) ↦ inl (way.take_over.ensures.unchanged (λ _ is. let a = it.in-Unknown-take_over.is in grind_qf only (a, is)))
++        ]
+     ]
+ 
+ pub read-answer-each-init {𝓁} : read-answer-each-init-goal {𝓁}
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -588,6 +588,26 @@ impl Manager {
+         Grown::Given(chosen)
+     }
+ 
++    /// Gives a request the blocks of a request that was cancelled, without waiting for its work.
++    fn take_over(&mut self, ticket: u64, work: u64) -> Grown
++        ensures happens { (given : _) → result ≡ types.Given given → specs.Grows ticket given self.old self.new }
++        ensures unchanged { ((given : _) → result ≢ types.Given given) → self.new ≡ self.old }
++    {
++        let Some(at) = self.request(ticket) else {
++            return Grown::Unknown;
++        };
++        let Some(of) = self.job(work) else {
++            return Grown::Unknown;
++        };
++        if self.request(self.jobs[of].request).is_some() {
++            return Grown::Full;
++        }
++        let blocks = self.jobs[of].blocks.to_vec();
++        hand_out(&mut self.blocks, &self.requests[at], &blocks, self.clock);
++        self.requests[at].blocks.extend_from_slice(&blocks);
++        Grown::Given(blocks)
++    }
++
+     /// Adds tokens to the text of a request.
+     ///
+     /// - `late`: it returns `false` only when no running request has this ticket, and then nothing changes.
+--- a/blocks/src/read.rt
++++ b/blocks/src/read.rt
+@@ -226,6 +226,18 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
+             let number = from.ticket()?;
+             out.push(if manager.discard(&sender, number) { DONE } else { UNKNOWN });
+         }
++        14 => {
++            let ticket = from.ticket()?;
++            let work = from.ticket()?;
++            match manager.take_over(ticket, work) {
++                Grown::Given(blocks) => {
++                    out.push(GIVEN);
++                    put_all(out, &blocks);
++                }
++                Grown::Full => out.push(FULL),
++                Grown::Unknown => out.push(UNKNOWN),
++            }
++        }
+         _ => return None,
+     }
+     Some(())

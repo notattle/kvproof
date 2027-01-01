@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -755,7 +755,7 @@ impl Manager {
+             return Begun::Unknown;
+         };
+         let Some(which) = self.accepted(sender, number) else {
+-            return Begun::Refused;
++            return self.begin(ticket, to);
+         };
+         let request = &self.requests[at];
+         let one = &self.accepted[which];
