@@ -81,22 +81,3 @@ limited_pushed senders new old room short few =
         | inl is ↦ subst (λ (x : Sender). (length x.name ≤ 64) × (length x.numbers ≤ 1024)) (sym is.1) (short, few)
         | inr before ↦ old.1 j it before
       ])
-
--- ---- After any number of calls
-
--- Each of these memories came from the one before it, by a call that keeps what was used. By `kept` of `accept`
--- and `remembers` of every other function, each call is such a call.
-abbrev pub Calls : List Sender → List (List Sender) → Type 0
-Calls _ [] = ⊤
-Calls now (next ∷ rest) = StillUsed now next × Calls next rest
-
--- A message that was used once counts as used after every later call. So `once` of `accept` can never hold for it again.
-pub used_forever : (now : List Sender) (later : List (List Sender)) (n : ℕ) (then_ : List Sender)
-    (name : List ℕ) (number : ℕ) → Calls now later → get_elem? later n ≡ Some then_ → Used name number now
-    → Used name number then_
-used_forever now [] n then_ name number calls at used = absurd grind_qf
-used_forever now (next ∷ rest) zero then_ name number calls at used =
-    let same : next ≡ then_ = grind_qf in
-    subst (Used name number) same (calls.0 name number used)
-used_forever now (next ∷ rest) (suc n) then_ name number calls at used =
-    used_forever next rest n then_ name number calls.1 at (calls.0 name number used)
