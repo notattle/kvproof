@@ -17,14 +17,14 @@ NoTattle is a plugin that gives [vLLM](https://github.com/vllm-project/vllm) a b
 
 vLLM saves what the model remembers of a prompt (the KV cache), and reuses it for the next prompt that starts with the same text. If a bug hands it to the wrong request, one user gets an answer from another user's data. Usually nobody notices: in a [study of 67 cache bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM, 59 raised no error.
 
-For example, Ana's door code is 4071, and Ben's is 9358. Ben asks for his own, but our backend mixed up a message between two vLLM processes:
+vLLM's own protection is `cache_salt`, a label for each user. But a label is only as good as the code behind it. Here, Ana and Ben each have their own. Ben asks for his door code, 9358, but our backend mixed up a message between two vLLM processes:
 
-| | Ben's answer |
+| With a `cache_salt` for each user | Ben's answer |
 |---|---|
-| vLLM | Your door code is **4071** |
+| vLLM | Your door code is **4071**, which is Ana's |
 | vLLM with NoTattle | Your door code is **9358** |
 
-The answers are real, and [you can repeat them](vllm_plugin/demo.py). We made the mistake on purpose. vLLM trusts such a message, and NoTattle checks it.
+The answers are real, and [you can repeat them](vllm_plugin/demo.py). We made the mistake on purpose. vLLM checks the salt in its own cache, but not when context comes from another process. NoTattle checks the same salt in both cases, and that check is proved.
 
 ## Quick start
 
@@ -66,10 +66,6 @@ In words: each block that it returns is filled, belongs to this user or is publi
 
 [The claims](docs/proofs.md) list every rule and every limit.
 
-## Why not just `cache_salt`?
-
-It keeps users apart, as long as the code that gives out the memory has no bug. A salt does not help if memory is reused too early, as in [one past bug](https://github.com/vllm-project/vllm/security/advisories/GHSA-4whr-rc7m-8h52). NoTattle uses the same salt, and proves that code.
-
 ## Tests and speed
 
 With a real `vllm serve`:
@@ -77,8 +73,6 @@ With a real `vllm serve`:
 - **Answers:** all 100 had the same tokens as with plain vLLM.
 - **Speed:** with 64 requests and a filled cache, both wrote 317 tokens per second. With an empty cache, the first token came 7% later.
 - **Timing:** from answer times, a user guessed another user's private text no better than a coin.
-
-See [all results](docs/results.md).
 
 ## Check it yourself
 
