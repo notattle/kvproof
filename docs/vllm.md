@@ -44,7 +44,7 @@ You need:
      --enable-prompt-tokens-details --dtype float32
    ```
 
-   vLLM prints a line that starts with `NoTattle 0.1.1 is on`. It is ready when it prints `Application startup complete`. On a CPU, the first start can take several minutes.
+   vLLM prints a line that starts with `NoTattle 0.1.2 is on`. It is ready when it prints `Application startup complete`. On a CPU, the first start can take several minutes.
 
 5. Send the user's ID as `cache_salt` in each request. Save this as `check.py`:
 
@@ -80,11 +80,11 @@ You need:
 You do not have to trust our upload. The same source always gives the same file, so you can make it yourself and compare. For this you need Docker. It checks the proofs of the program first, and that takes several minutes. Use the tag of your version:
 
 ```sh
-git clone --branch v0.1.1 https://github.com/notattle/notattle
+git clone --branch v0.1.2 https://github.com/notattle/notattle
 cd notattle
 docker build --target wheel -t notattle-wheel .
 docker run --rm -v "$PWD/dist":/out notattle-wheel
-pip download --no-deps --dest downloaded notattle-vllm==0.1.1
+pip download --no-deps --dest downloaded notattle-vllm==0.1.2
 sha256sum dist/*.whl downloaded/*.whl
 ```
 
