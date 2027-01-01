@@ -1,5 +1,7 @@
 # What is proved, and what is not
 
+The block manager of NoTattle is proved in Rattle. The code around it is tested, and vLLM is trusted. This page says exactly where each line is.
+
 | Part | Language | How we know that it works |
 |---|---|---|
 | The block manager: who may reuse which block, and when a block is free | Rattle | [Proved](#what-is-proved) for every input |
