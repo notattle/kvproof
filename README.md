@@ -4,11 +4,11 @@
 
 **Your KV cache shouldn't tattle on your users.**
 
-NoTattle is a plugin that gives [vLLM](https://github.com/vllm-project/vllm) a block manager proved in [Rattle](https://github.com/anthropics/rattle). The block manager decides which request may reuse which saved context, and a mathematical proof shows that it never hands one user's private context to another.
+NoTattle is a plugin that keeps the users of a [vLLM](https://github.com/vllm-project/vllm) server private from each other. Its block manager, proved in [Rattle](https://github.com/anthropics/rattle), decides which request may reuse which saved context. The proof shows that it never hands one user's private context to another.
 
 - **Proved for every input.** If a change breaks a rule, the program does not build.
 - **Tried with 20 planted bugs.** The compiler refused all 20.
-- **One argument for `vllm serve`.** There is no extra server and no list of users.
+- **One argument for `vllm serve`.** No extra server, no list of users.
 - **Almost free.** The throughput was within 1% of plain vLLM on [one Tesla T4](docs/results.md#speed-on-a-gpu).
 
 > Use it with caution. Rattle is a research preview with known holes, and its authors advise against production use. Read [what we trust](docs/proofs.md#what-we-trust) first.
@@ -17,7 +17,7 @@ NoTattle is a plugin that gives [vLLM](https://github.com/vllm-project/vllm) a b
 
 vLLM saves what the model remembers of a prompt (the KV cache), and reuses it for the next prompt that starts with the same text. If a bug hands it to the wrong request, one user gets an answer from another user's data. Usually nobody notices: in a [study of 67 cache bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM, 59 raised no error.
 
-vLLM's own protection is `cache_salt`, a label for each user. With one vLLM process, it kept users apart in all our tests. With two that share the work, one mistake in the backend was enough to break it. Here, Ben asks for his door code, 9358, but our backend mixed up a message:
+vLLM's own protection is `cache_salt`, a label for each user. But [several parts of vLLM lost it](https://github.com/vllm-project/vllm/issues/53194). With one vLLM process, it kept users apart in all our tests. With two that share the work, one mistake in the backend broke it. Here, Ben asks for his door code, 9358, but our backend mixed up a message:
 
 | With a `cache_salt` for each user | Ben's answer |
 |---|---|
@@ -28,7 +28,7 @@ vLLM's own protection is `cache_salt`, a label for each user. With one vLLM proc
 
 ## Quick start
 
-You need Linux on x86-64, Python 3.11 or newer, and an NVIDIA GPU with a driver for CUDA 13. Without a GPU, follow [the setup page](docs/vllm.md#set-it-up), because vLLM needs another package there.
+You need Linux on x86-64, Python 3.11 or newer, and an NVIDIA GPU with a driver for CUDA 13. Without a GPU, follow [the setup page](docs/vllm.md#set-it-up).
 
 ```sh
 pip install notattle-vllm
@@ -40,7 +40,10 @@ NOTATTLE_PUBLIC=system.txt vllm serve HuggingFaceTB/SmolLM2-135M-Instruct \
 All users share the saved context of `system.txt`, and nothing else. Your backend says who the user is, with `cache_salt` in each request:
 
 ```python
-client.chat.completions.create(model=..., messages=..., extra_body={"cache_salt": "user-84213"})
+client.chat.completions.create(
+    model=..., messages=...,
+    extra_body={"cache_salt": "user-84213"},
+)
 ```
 
 ## How the proof works
