@@ -104,7 +104,11 @@ pub fn manager(count: usize, size: usize, bytes: &[u8]) -> Option<Manager> {
 }
 
 /// Handles the next message. `None` means that the bytes are no message.
-fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()> {
+///
+/// - `step`: it changes nothing, or exactly one event of specs/Lib.antt happens to the manager.
+fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()>
+    ensures step { specs.Step manager.old manager.new }
+{
     match from.byte()? {
         1 => {
             let most = from.number()?;
@@ -195,9 +199,9 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
         11 => {
             let ticket = from.ticket()?;
             let to = from.number()?;
-            let user = from.name()?;
-            let tokens = from.tokens()?;
-            match manager.receive(ticket, to, &user, &tokens) {
+            let sender = from.name()?;
+            let number = from.ticket()?;
+            match manager.receive(ticket, to, &sender, number) {
                 Begun::Work(job) => {
                     out.push(BEGUN);
                     put_ticket(out, job);
@@ -215,16 +219,28 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
             let number = from.ticket()?;
             out.push(if manager.accept(&user, &tokens, &for_user, &for_tokens, &sender, number) { DONE } else { REFUSED });
         }
+        13 => {
+            let sender = from.name()?;
+            let number = from.ticket()?;
+            out.push(if manager.discard(&sender, number) { DONE } else { UNKNOWN });
+        }
         _ => return None,
     }
     Some(())
 }
 
 /// Handles all messages in these bytes, in order. After bytes that are no message, it stops.
-pub fn answer(manager: &mut Manager, bytes: &[u8]) -> Vec<u8> {
+///
+/// - `steps`: whatever the bytes are, only events of specs/Lib.antt happen to the manager. So what the proof says
+///   about any sequence of events holds for the manager of a program that only calls this function.
+pub fn answer(manager: &mut Manager, bytes: &[u8]) -> Vec<u8>
+    ensures steps { specs.Steps manager.old manager.new }
+{
     let mut from = Cursor { bytes, at: 0 };
     let mut out = Vec::new();
-    for _ in 0..bytes.len() {
+    // Each message has at least one byte.
+    let mut count = 0;
+    'each: while count < bytes.len() {
         if from.at >= bytes.len() {
             return out;
         }
@@ -232,6 +248,7 @@ pub fn answer(manager: &mut Manager, bytes: &[u8]) -> Vec<u8> {
             out.push(BAD);
             return out;
         }
+        count += 1;
     }
     out
 }
