@@ -24,7 +24,7 @@ Make a new crate only if it has promises that somebody can state without the res
 
 ## Files
 
-- All contracts that others rely on are in `src/lib.rt`, so that a person can review them in one place.
+- All contracts that others rely on are in `src/lib.rt`, so that a person can review them in one place. `src/once.rt` has the promises about messages that `accept` passes on.
 - `specs/Lib.antt` has the definitions that people have to read and trust. Keep it short, and give each definition a comment in plain words.
 - `proofs/` is for the machine. Nobody has to read it to trust the result.
 - All ordinary tests are in `src/tests.rt`. A model for tests, such as `blocks/src/slow.rt`, has its own file and shares no code with the crate.

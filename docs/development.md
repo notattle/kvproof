@@ -59,7 +59,7 @@ If every step gives the expected result, the exit status is 0. Otherwise it is n
 
 The titles of the steps in `verify.sh` say what it checks.
 
-To run one part, name it. The parts are `proofs`, `vllm`, `web`, `pair` and `bugs`. The start of the script also names a few small ones that are not in the full run. For example:
+To run one part, name it. The parts are `proofs`, `vllm`, `web`, `pair`, `demo` and `bugs`. The start of the script also names a few small ones that are not in the full run. For example:
 
 ```sh
 docker run --rm --shm-size 2g notattle bash verify.sh proofs
@@ -72,8 +72,8 @@ Test on your computer first. Choose the row that fits your change:
 | You changed | Run |
 |---|---|
 | Only documents | `bash verify.sh docs`, which needs no container |
-| `blocks` or `plug` | Build and test the crate, then `verify.sh bugs`, `verify.sh vllm`, `verify.sh web` and `verify.sh pair` in the image |
-| `vllm_plugin` | `verify.sh vllm`, `verify.sh web` and `verify.sh pair` in the image. For a change that a GPU can notice, also [the notebook](#test-on-a-gpu) |
+| `blocks` or `plug` | Build and test the crate, then `verify.sh bugs`, `verify.sh vllm`, `verify.sh web`, `verify.sh pair` and `verify.sh demo` in the image |
+| `vllm_plugin` | `verify.sh vllm`, `verify.sh web`, `verify.sh pair` and `verify.sh demo` in the image. For a change that a GPU can notice, also [the notebook](#test-on-a-gpu) |
 | A contract, an invariant or a file in `specs/` | The same as for `blocks`, and also `verify.sh proofs` in the image |
 | The commands in `docs/vllm.md` | `bash verify.sh page` on a Linux machine without a GPU, after you made the package. GitHub also runs it. |
 | `verify.sh`, `Dockerfile` or `.bazelrc` | Everything |

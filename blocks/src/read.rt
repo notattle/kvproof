@@ -206,6 +206,15 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
                 Begun::Unknown => out.push(UNKNOWN),
             }
         }
+        12 => {
+            let user = from.name()?;
+            let tokens = from.tokens()?;
+            let for_user = from.name()?;
+            let for_tokens = from.tokens()?;
+            let sender = from.name()?;
+            let number = from.ticket()?;
+            out.push(if manager.accept(&user, &tokens, &for_user, &for_tokens, &sender, number) { DONE } else { REFUSED });
+        }
         _ => return None,
     }
     Some(())

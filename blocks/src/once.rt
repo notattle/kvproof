@@ -1,0 +1,152 @@
+//! Remembers which messages of other managers were used, so that none is used twice.
+//!
+//! It has no clock, and it never needs more memory than its limits allow. If it isn't sure, it says no.
+
+ghost { from native.List use get_elem? };
+
+/// How many senders it can know, how many numbers of each, and how long the name of one can be.
+const SENDERS: usize = 1024;
+const NUMBERS: usize = 1024;
+const LETTERS: usize = 64;
+
+/// A sender gives each message a higher number than the one before. All numbers up to `floor` count as used,
+/// and so do these `numbers`.
+#[derive(Drop)]
+struct Sender {
+    name: Vec<u8>,
+    floor: u64,
+    numbers: Vec<u64>,
+}
+
+#[derive(Drop)]
+pub struct Memory {
+    senders: Vec<Sender>,
+    ghost limited: { specs.Limited senders },
+}
+
+fn knows(one: &Sender, number: u64) -> bool
+    ensures exact { result ≡ true ↔ specs.Knows number one.now }
+{
+    if number <= one.floor {
+        return true;
+    }
+    let mut at = 0;
+    'scan: while at < one.numbers.len() {
+        if one.numbers[at] == number {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+fn used(senders: &[Sender], name: &[u8], number: u64) -> bool
+    ensures exact { result ≡ true ↔ specs.Used name.now number senders.now }
+{
+    let mut at = 0;
+    'scan: while at < senders.len() {
+        let one = &senders[at];
+        if one.name.as_slice() == name && knows(one, number) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+fn place(senders: &[Sender], name: &[u8]) -> Option<usize>
+    ensures right {
+        (i : ℕ) → result ≡ Some i → (one : _) × (get_elem? senders.now i ≡ Some one) × (one.name ≡ name.now)
+    }
+{
+    let mut at = 0;
+    'scan: while at < senders.len() {
+        if senders[at].name.as_slice() == name {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The place of the lowest number.
+fn lowest(numbers: &[u64]) -> usize
+    ensures inside { 0 < length numbers.now → result < length numbers.now }
+{
+    let mut best = 0;
+    let mut at = 1;
+    'scan: while at < numbers.len() {
+        if numbers[at] < numbers[best] {
+            best = at;
+        }
+        at += 1;
+    }
+    best
+}
+
+/// Adds a number. If there is no room, the lowest one goes, and the floor rises to it. So the numbers below it
+/// count as used from then on, also if they never were.
+///
+/// - `knows`: the number counts as used now.
+/// - `kept`: each number that counted as used still does.
+fn note(one: &mut Sender, number: u64)
+    ensures knows { specs.Knows number one.new }
+    ensures kept { (other : ℕ) → specs.Knows other one.old → specs.Knows other one.new }
+    ensures name { one.new.name ≡ one.old.name }
+    ensures limited { length one.old.numbers ≤ 1024 → length one.new.numbers ≤ 1024 }
+{
+    if one.numbers.len() < NUMBERS {
+        one.numbers.push(number);
+        return;
+    }
+    let at = lowest(&one.numbers);
+    let old = one.numbers[at];
+    if old > one.floor {
+        one.floor = old;
+    }
+    one.numbers[at] = number;
+}
+
+impl Memory {
+    pub fn new() -> Memory
+        ensures empty { result.senders ≡ [] }
+    {
+        Memory { senders: Vec::new() }
+    }
+
+    /// Uses the message with this number from this sender, or says no.
+    ///
+    /// - `once`: after a yes, the message was never used before, and counts as used now.
+    /// - `kept`: each message that counted as used still does.
+    /// - `unchanged`: after a no, nothing changed.
+    /// - `useful`: it says no only if the message counts as used, the name is too long, or there are too many senders.
+    pub fn use_once(&mut self, name: &[u8], number: u64) -> bool
+        ensures once {
+            result ≡ true
+            → (specs.Used name.now number self.old.senders → ⊥) × specs.Used name.now number self.new.senders
+        }
+        ensures kept { specs.StillUsed self.old.senders self.new.senders }
+        ensures unchanged { result ≡ false → self.new ≡ self.old }
+        ensures useful {
+            result ≡ false
+            → specs.Used name.now number self.old.senders ⊎ (64 < length name.now) ⊎ (1024 ≤ length self.old.senders)
+        }
+    {
+        let again = used(&self.senders, name, number);
+        if name.len() > LETTERS || again {
+            return false;
+        }
+        match place(&self.senders, name) {
+            Some(at) => note(&mut self.senders[at], number),
+            None => {
+                if self.senders.len() >= SENDERS {
+                    return false;
+                }
+                let mut numbers = Vec::new();
+                numbers.push(number);
+                self.senders.push(Sender { name: name.to_vec(), floor: 0, numbers });
+            }
+        }
+        true
+    }
+}

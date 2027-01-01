@@ -3,13 +3,13 @@
 # It exits with 0 only if every step below gives the expected result.
 #
 #     verify.sh          runs everything
-#     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, web, pair or bugs
+#     verify.sh PART     runs steps 1 and 2 and one part: proofs, vllm, web, pair, demo or bugs
 #     verify.sh docs     checks only the documents. It changes nothing and needs no container.
 #     verify.sh wheel FOLDER   runs steps 1 and 2, and puts the package for vLLM in the folder
 #     verify.sh library FOLDER   runs steps 1 and 2, checks Rattle's own library, and saves these results in the folder.
 #                        If a later part finds the folder as /library, it does not check the library again. The parts
 #                        proofs and all never use it, so they check everything from zero.
-#     verify.sh try VERSION [PART]   runs the parts vllm, web and pair with another version of vLLM, or one of them, and goes
+#     verify.sh try VERSION [PART]   runs the parts vllm, web, pair and demo with another version of vLLM, or one of them, and goes
 #                        on after a failure. It needs Docker, and no container.
 #     verify.sh page     runs the commands of docs/vllm.md, on a GPU if there is one. It needs no container, only the
 #                        package in dist/, or its address in the variable PACKAGE. It makes a Python environment in
@@ -18,7 +18,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PART=${1:-all}
-case $PART in all | docs | proofs | vllm | web | pair | bugs | wheel | library | page | try) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
+case $PART in all | docs | proofs | vllm | web | pair | demo | bugs | wheel | library | page | try) ;; *) echo "verify: no part $PART" >&2; exit 2 ;; esac
 part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 BAZEL_FLAGS=(--curses=no --show_progress_rate_limit=60)
@@ -110,7 +110,7 @@ docker build -t "notattle-try:$version" --build-arg VLLM="$version" --build-arg 
   --build-arg PACKAGES=/dev/null . || stop "the image with vLLM $version"
 step "The parts of vLLM that the adapter needs"
 if docker run --rm "notattle-try:$version" python3 vllm_plugin/parts.py; then results+=("the parts of vLLM: as we know them"); else results+=("the parts of vLLM: changed"); fi
-for one in ${3:-vllm web pair}; do
+for one in ${3:-vllm web pair demo}; do
   if docker run --rm --shm-size 2g "notattle-try:$version" bash verify.sh "$one"; then results+=("$one: passed"); else results+=("$one: FAILED"); fi
 done
 step "The result with vLLM $version"
@@ -164,7 +164,7 @@ echo "verify: the page works"
 exit
 fi
 
-if { part vllm || part web || part pair; } && [ "$(df --output=size -m /dev/shm | tail -1)" -lt 1000 ]; then
+if { part vllm || part web || part pair || part demo; } && [ "$(df --output=size -m /dev/shm | tail -1)" -lt 1000 ]; then
   stop "vLLM needs more shared memory than Docker gives by itself: docker run --shm-size 2g"
 fi
 
@@ -240,7 +240,7 @@ refused() { # NAME PATTERN [REASONS]
   echo "bazel build exited with $status: refused, as expected"
 }
 
-if part vllm || part web || part pair; then
+if part vllm || part web || part pair || part demo; then
 VLLM=$(sed -n 's/^VLLM = "\(.*\)"/\1/p' vllm_plugin/src/notattle_vllm/__init__.py)
 step "6. The package for vLLM $VLLM"
 RUNS=$(mktemp -d)
@@ -284,16 +284,21 @@ grep '^memory' "$LOG"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/web.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "web.py"; }
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/timing.py "$CHAT" check 60 80 2>"$LOG" || { cat "$LOG"; stop "timing.py"; }
 fi
-if part pair; then
-step "6c. Two vLLM processes that share the work"
+if part pair || part demo; then
 # All parts before this one run without NIXL.
 pip install --root-user-action=ignore --no-deps --require-hashes --quiet -r vllm_plugin/nixl.txt || stop "the installation of NIXL"
+fi
+if part pair; then
+step "6c. Two vLLM processes that share the work"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/pair_memory.py "$CHAT" >"$LOG" 2>&1 || { tail -60 "$LOG"; stop "pair_memory.py"; }
 grep '^memory of both' "$LOG"
 echo "The same with --no-async-scheduling:"
 NOTATTLE_SYNC=1 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/pair_memory.py "$CHAT" >"$LOG" 2>&1 || { tail -60 "$LOG"; stop "pair_memory.py"; }
 grep '^memory of both' "$LOG"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/pair.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "pair.py"; }
+fi
+if part demo; then
+step "6d. The demo of the README"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/demo.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "demo.py"; }
 fi
 
@@ -318,7 +323,7 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]]
   printf '\n--- %s (breaks: %s)\n' "$1" "$4"
   git apply -p1 "bugs/$1.patch" || stop "bugs/$1.patch does not apply"
   # The lines of code that change.
-  sed -n '\@^+++ b/blocks/src/lib.rt$@,$p' "bugs/$1.patch" | grep -E '^[-+] '
+  sed -n '\@^+++ b/blocks/src/@,$p' "bugs/$1.patch" | grep -E '^[-+] '
   if [ -z "${5:-}" ]; then
     refused "$1" "goal returns(-[A-Za-z0-9_-]+)?-clause-$3,"
     grep -qE "^error: \`$2\` has goals" "$LOG" || stop "$1 was refused in another function"
@@ -378,6 +383,9 @@ plant 17_transfer_for_another_user_is_accepted     impl-Manager-receive right   
 plant 18_transfer_of_another_text_with_the_same_length_is_accepted impl-Manager-receive right "same transfer"
 plant 19_sender_frees_its_blocks_when_the_transfer_starts impl-Manager-send honest         "no early reuse"
 plant 20_sender_offers_tokens_that_are_not_written_yet    impl-Manager-send honest         "only written tokens"
+plant 21_message_for_another_user_is_accepted      impl-Manager-accept right             "same transfer"
+plant 22_message_is_used_a_second_time             once-impl-Memory-use_once once        "only once" yes_
+plant 23_full_memory_forgets_a_used_message        once-note          kept                "only once" rises
 fi
 
 step "Result"

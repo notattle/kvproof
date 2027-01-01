@@ -2,6 +2,13 @@
 
 Each version of the package works with exactly one version of vLLM.
 
+## Not released yet
+
+For vLLM 0.36.0:
+
+- The block manager now makes sure that a receiver uses each message of a sender only once, and this is proved. Before, a part in Python did it, with a clock and no proof.
+- If you use two vLLM processes, update the sender first. A receiver with this version answers a message of an older sender with the status 400. An older receiver still takes the messages of a new sender.
+
 ## 0.1.2
 
 For vLLM 0.36.0. Only the text changed: the quick start on the package page makes the file that it uses, and says what to do without a GPU.

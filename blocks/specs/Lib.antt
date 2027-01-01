@@ -1,7 +1,7 @@
 -- The words that the contracts in src/lib.rt use.
 
 from Prim.Native.Nat use suc, zero
-from Rattle.blocks.types use Block, Job, Request
+from Rattle.blocks.types use Block, Job, Request, once-Sender as Sender
 from RattleGenerated.Prelude use
     Bool, List, Some, [], cond, eqb, false, length, ltb, take, true, ℕ, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_or, set
@@ -150,6 +150,27 @@ OnlyOperator size operator blocks requests =
       → (length block.tokens ≤ length operator) × (block.tokens ≡ take (length block.tokens) operator))
     × ((i : ℕ) (request : Request) → get_elem? requests i ≡ Some request
       → IsPublic size operator request.tokens request.public)
+
+-- ---- Messages of other managers
+
+-- This number of a sender counts as used.
+abbrev pub Knows : (number : ℕ) → Sender → Type 0
+Knows number one = (number ≤ one.floor) ⊎ ((k : ℕ) × (get_elem? one.numbers k ≡ Some number))
+
+abbrev pub Used : (name : List ℕ) (number : ℕ) → List Sender → Type 0
+Used name number senders =
+    (i : ℕ) × (one : Sender) × (get_elem? senders i ≡ Some one) × (one.name ≡ name) × Knows number one
+
+-- Each message that counted as used still does.
+abbrev pub StillUsed : (old new : List Sender) → Type 0
+StillUsed old new = (name : List ℕ) (number : ℕ) → Used name number old → Used name number new
+
+-- There are at most 1024 senders, with names of at most 64 bytes and at most 1024 numbers each.
+abbrev pub Limited : List Sender → Type 0
+Limited senders =
+    (length senders ≤ 1024)
+    × ((i : ℕ) (one : Sender) → get_elem? senders i ≡ Some one
+      → (length one.name ≤ 64) × (length one.numbers ≤ 1024))
 
 -- ---- What the functions do
 

@@ -10,12 +10,15 @@
 
 ghost { from native.List use get_elem?, get_or, set };
 
+mod once;
 pub mod read;
 
 #[cfg(test)]
 mod slow;
 #[cfg(test)]
 mod tests;
+
+use once::Memory;
 
 /// What we know about one block of the engine's memory.
 ///
@@ -105,6 +108,7 @@ pub struct Manager {
     jobs: Vec<Job>,
     next: u64,
     clock: u64,
+    messages: Memory,
     ghost sized: { 1 ≤ size },
     ghost ok: { specs.Ok size blocks requests jobs next },
     ghost same_user: { specs.SameUser blocks requests jobs },
@@ -352,7 +356,7 @@ impl Manager {
         ensures empty {
             (manager : _) → result ≡ Some manager
             → (length manager.blocks ≡ count) × (manager.size ≡ size) × (manager.requests ≡ []) × (manager.jobs ≡ [])
-              × (manager.public ≡ public)
+              × (manager.public ≡ public) × (manager.messages.senders ≡ [])
         }
         ensures nothing_filled {
             (manager : _) (b : ℕ) (block : _) → result ≡ Some manager → get_elem? manager.blocks b ≡ Some block
@@ -374,7 +378,7 @@ impl Manager {
                 last: 0,
             });
         }
-        Some(Manager { size, public, blocks, requests: Vec::new(), jobs: Vec::new(), next: 1, clock: 0 })
+        Some(Manager { size, public, blocks, requests: Vec::new(), jobs: Vec::new(), next: 1, clock: 0, messages: Memory::new() })
     }
 
     /// The blocks that a request with this text can reuse, at most `most` of them.
@@ -522,7 +526,9 @@ impl Manager {
     /// - `honest`: the request is the only change. Of its blocks, exactly those are for everybody whose text
     ///   from the start is also the start of the operator's public text.
     /// - `unchanged`: after `None`, nothing changed. That happens only when no ticket is left.
+    /// - `remembers`: the same messages of other managers count as used.
     pub fn start(&mut self, user: Vec<u8>, tokens: Vec<u32>, most: usize) -> Option<Started>
+        ensures remembers { self.new.messages ≡ self.old.messages }
         ensures right {
             (started : _) → result ≡ Some started → (k b : ℕ) → get_elem? started.blocks k ≡ Some b
             → (block : _) × (get_elem? self.old.blocks b ≡ Some block)
@@ -572,7 +578,9 @@ impl Manager {
     /// - `full`: it returns `Full` only when fewer than `count + reserve` blocks are idle.
     /// - `late`: it returns `Unknown` exactly when no running request has this ticket.
     /// - `unchanged`: after `Full` or `Unknown`, nothing changed.
+    /// - `remembers`: the same messages of other managers count as used.
     pub fn grow(&mut self, ticket: u64, count: usize, reserve: usize) -> Grown
+        ensures remembers { self.new.messages ≡ self.old.messages }
         ensures unused {
             (given : _) → result ≡ types.Given given → (k b : ℕ) → get_elem? given k ≡ Some b
             → (b < length self.old.blocks) × (specs.in_use b self.old.requests self.old.jobs ≡ false)
@@ -620,7 +628,9 @@ impl Manager {
     /// - `honest`: they come after the tokens that it has, and nothing else changes.
     /// - `late`: it returns `false` only when no running request has this ticket, and then nothing changes.
     /// - `steady`: the next ticket doesn't change, so no ticket is used twice. The public text doesn't either.
+    /// - `remembers`: the same messages of other managers count as used.
     pub fn text(&mut self, ticket: u64, tokens: &[u32]) -> bool
+        ensures remembers { self.new.messages ≡ self.old.messages }
         ensures steady {
             (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
         }
@@ -650,7 +660,9 @@ impl Manager {
     /// - `new_ticket`: the ticket of the work is one that no request and no work had before.
     /// - `late`: it returns `Unknown` only when no running request has this ticket.
     /// - `unchanged`: after `Refused` or `Unknown`, nothing changed.
+    /// - `remembers`: the same messages of other managers count as used.
     pub fn begin(&mut self, ticket: u64, to: usize) -> Begun
+        ensures remembers { self.new.messages ≡ self.old.messages }
         ensures honest {
             (ticket2 : _) → result ≡ types.Work ticket2
             → (i : ℕ) × (request : _) × (job : _) × (get_elem? self.old.requests i ≡ Some request)
@@ -701,7 +713,9 @@ impl Manager {
     ///   The work holds all blocks of the request and writes nothing. No block changes.
     /// - `new_ticket`: the ticket of the work is one that no request and no work had before.
     /// - `unchanged`: after `None`, nothing changed.
+    /// - `remembers`: the same messages of other managers count as used.
     pub fn send(&mut self, ticket: u64, count: usize) -> Option<Sent>
+        ensures remembers { self.new.messages ≡ self.old.messages }
         ensures honest {
             (sent : _) → result ≡ Some sent
             → (i : ℕ) × (request : _) × (job : _) × (get_elem? self.old.requests i ≡ Some request)
@@ -731,13 +745,51 @@ impl Manager {
         }
     }
 
+    /// Whether a request of `user` with these `tokens` may use a message of another manager, which was saved
+    /// `for_user` and `for_tokens`. `number` is the work that this `sender` named in it.
+    ///
+    /// - `right`: after a yes, the message is for this user, and for exactly these tokens.
+    /// - `once`: after a yes, no request used the message before, and it counts as used now.
+    /// - `kept`: each message that counted as used still does. So it never says yes to a message twice.
+    /// - `unchanged`: after a no, nothing changed. So the right request can still use the message.
+    /// - `useful`: it says no only to a wrong or used message, a name of more than 64 bytes, or too many senders.
+    /// - `steady`: nothing else changes.
+    pub fn accept(
+        &mut self, user: &[u8], tokens: &[u32], for_user: &[u8], for_tokens: &[u32], sender: &[u8], number: u64,
+    ) -> bool
+        ensures right { result ≡ true → (user.now ≡ for_user.now) × (tokens.now ≡ for_tokens.now) }
+        ensures once {
+            result ≡ true
+            → (specs.Used sender.now number self.old.messages.senders → ⊥)
+              × specs.Used sender.now number self.new.messages.senders
+        }
+        ensures kept { specs.StillUsed self.old.messages.senders self.new.messages.senders }
+        ensures unchanged { result ≡ false → self.new ≡ self.old }
+        ensures useful {
+            result ≡ false → user.now ≡ for_user.now → tokens.now ≡ for_tokens.now
+            → specs.Used sender.now number self.old.messages.senders ⊎ (64 < length sender.now)
+              ⊎ (1024 ≤ length self.old.messages.senders)
+        }
+        ensures steady {
+            (self.new.blocks ≡ self.old.blocks) × (self.new.requests ≡ self.old.requests) × (self.new.jobs ≡ self.old.jobs)
+            × (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
+        }
+    {
+        if user != for_user || tokens != for_tokens {
+            return false;
+        }
+        self.messages.use_once(sender, number)
+    }
+
     /// Starts work that fills the blocks of a request up to `to` with what another manager sent for `user` and `tokens`.
     ///
     /// - `right`: it starts only if the request is of this user, and its tokens are exactly the tokens that were sent.
     /// - `honest`: then it is the same work as `begin` starts.
     /// - `new_ticket`: the ticket of the work is one that no request and no work had before.
     /// - `unchanged`: after `Refused` or `Unknown`, nothing changed.
+    /// - `remembers`: the same messages of other managers count as used.
     pub fn receive(&mut self, ticket: u64, to: usize, user: &[u8], tokens: &[u32]) -> Begun
+        ensures remembers { self.new.messages ≡ self.old.messages }
         ensures right {
             (work : _) → result ≡ types.Work work
             → (i : ℕ) × (request : _) × (get_elem? self.old.requests i ≡ Some request) × (request.ticket ≡ ticket)
@@ -780,7 +832,9 @@ impl Manager {
     ///   writes before its end, then each block that it completed can be found.
     /// - `late`: it returns `false` only when no running work has this ticket, and then nothing changes.
     /// - `steady`: the next ticket doesn't change, so no ticket is used twice. The public text doesn't either.
+    /// - `remembers`: the same messages of other managers count as used.
     pub fn end(&mut self, ticket: u64, well: bool) -> bool
+        ensures remembers { self.new.messages ≡ self.old.messages }
         ensures steady {
             (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
         }
@@ -884,7 +938,9 @@ impl Manager {
     ///   holds them.
     /// - `late`: it returns `false` only when no running request has this ticket, and then nothing changes.
     /// - `steady`: the next ticket doesn't change, so no ticket is used twice. The public text doesn't either.
+    /// - `remembers`: the same messages of other managers count as used.
     pub fn stop(&mut self, ticket: u64) -> bool
+        ensures remembers { self.new.messages ≡ self.old.messages }
         ensures steady {
             (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
         }
@@ -912,7 +968,9 @@ impl Manager {
     /// - `forgotten`: no such block is filled.
     /// - `kept`: the other blocks don't change, and no request and no job does.
     /// - `steady`: the next ticket doesn't change, so no ticket is used twice. The public text doesn't either.
+    /// - `remembers`: the same messages of other managers count as used.
     pub fn clear(&mut self)
+        ensures remembers { self.new.messages ≡ self.old.messages }
         ensures steady {
             (self.new.next ≡ self.old.next) × (self.new.size ≡ self.old.size) × (self.new.public ≡ self.old.public)
         }

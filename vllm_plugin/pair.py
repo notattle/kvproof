@@ -278,13 +278,18 @@ def wrong_messages() -> None:
         "a token below 0": {"notattle_tokens": [-1] * len(good["notattle_tokens"])}, "no blocks": {"remote_block_ids": []},
         "blocks as text": {"remote_block_ids": [["a"]]}, "no sender": {"remote_engine_id": None}, "no port": {"remote_port": None},
         "no time": {"remote_blocks_expiry_time": None}, "the wrong way": {"do_remote_decode": True},
+        "no name of the sender's manager": {"notattle_sender": None}, "no number": {"notattle_number": None},
+        "the number 0": {"notattle_number": 0}, "a number as text": {"notattle_number": "1"}, "a number that is too large": {"notattle_number": 2**64},
     }
     for name, change in wrong.items():
         status, answer = ask(RECEIVER, "ana", text, 4, {**good, **change})
         assert status == 400, f"{name}: status {status}, {answer}"
     for message, tokens in ((good, 1), (ASK, 5)):
         assert ask(SENDER, "ana", text, tokens, message)[0] == 400
-    assert write("ana", text, good)[0] == write("alone-6", text, None)[0]
+    right, count = write("alone-6", text, None)[0], received()
+    # A name that is too long is no error, but the manager cannot remember it. So it refuses.
+    assert write("ana", text, {**good, "notattle_sender": "a" * 65})[0] == right and received() == count
+    assert write("ana", text, good)[0] == right and received() > count
     print(f"{len(wrong) + 2} wrong messages all got the status 400, and the servers went on")
 
 
@@ -319,6 +324,14 @@ def deaths(pair: Pair) -> None:
     assert (middle, late) == (write("alone-8", prompt("apple", 702), None)[0], write("alone-9", prompt("apple", 703), None)[0])
     all_free(RECEIVER)
     print("the sender died before and during a transfer: the receiver gave the right answers and went on")
+    # The manager of a new sender counts from 1 again, like the one before it.
+    pair.start(SENDER)
+    pair.ready(SENDER)
+    count = received()
+    texts = [prompt("apple", 710 + n) for n in range(8)]
+    assert all(write("ana", text, read("ana", text))[0] == write(f"alone-{text[:20]}", text, None)[0] for text in texts)
+    assert received() - count > 8 * BLOCK, "the receiver refuses the messages of the new sender"
+    print("a new sender in its place: the receiver uses its messages")
 
 
 def through_normal_memory(folder: str) -> None:
