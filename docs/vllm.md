@@ -164,13 +164,13 @@ The second request is a mistake of the backend. The receiver does not use the me
 
 What you have to do for this:
 
-- Give the message to the receiver unchanged, and only to one receiver. The receiver uses each message once, and [that is proved](proofs.md#the-main-promise). It cannot know what another receiver did with it.
+- Give the message to the receiver unchanged, and only to one receiver. If two get it, at most one of them can use it, because the sender says yes only once. The other one reads the prompt itself, which is right but slower.
 - Ask the sender again if you ask for a new answer, for example after an error. With `n` above 1, one of the answers uses the message, and the others read the prompt again or reuse what the receiver saved by then.
 - Delete `kv_transfer_params` from what your users send. Whoever can write this field can name any block of the sender.
 - Let only the two processes reach the ports of each other. NIXL gives everybody who can reach them the cache memory.
 - The message has the prompt in it, as tokens. So treat it like the prompt, and expect it to be larger than without NoTattle.
 - Use the same version of NoTattle on both sides. The receiver refuses a message without the name and the number that this version adds.
-- Set the same `kv_lease_duration` on both sides if you change it. After this time (30 seconds, and longer while the receiver gives signs of life) the sender frees the blocks. [What we have to trust then](proofs.md#what-we-trust) is on the page with the claims.
+- Set the same `kv_lease_duration` on both sides if you change it. After this time (30 seconds, and longer while the receiver gives signs of life) the sender frees the blocks. If the receiver still copies then, the sender says no to it, and the receiver reads the prompt itself.
 
 The package refuses the push mode, other connectors, `kv_both`, transfers back to the sender, checksums of vLLM for the transfer, and more than one GPU for each process.
 

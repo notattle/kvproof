@@ -33,7 +33,13 @@ class Watch:
         self.wrong, self.aimed, self.moved, self.early = [], 0, 0, 0
         self.arrived = self.sent = self.looks = self.failed = self.bad = 0
 
+    def confirmed(self) -> None:
+        """After the yes for a receiver, the manager can give the blocks away. vLLM hears about it only later."""
+        for name in [name for name in self.sends if self.cache.transfers.get(name) in self.cache.confirmed]:
+            del self.sends[name]
+
     def look(self) -> None:
+        self.confirmed()
         now = self.memory.now()
         may = set().union(*(own for _, own in self.steps), *self.loads.values())
         # vLLM uses its block 0 as a place for padding.
@@ -44,6 +50,7 @@ class Watch:
 
     def busy(self, name: str) -> set[int]:
         """The blocks of all transfers of other requests."""
+        self.confirmed()
         return set().union(*(b for n, b in self.loads.items() if n != name), *(b for n, (b, _) in self.sends.items() if n != name))
 
     def step(self, new: dict[str, set[int]]) -> None:
@@ -122,7 +129,7 @@ def run_side(role: str, pipe, blocks: int) -> None:
     memory = whole.Memory(core.model_executor.driver_worker.worker.model_runner)
     watch = Watch(scheduler, memory)
     schedule, update, finished = scheduler.schedule, scheduler.update_from_output, scheduler._update_from_kv_xfer_finished
-    allocate, start_sending, end_transfer = cache.allocate_slots, cache.start_sending, cache.end_transfer
+    allocate, start_sending = cache.allocate_slots, cache.start_sending
     mistakes: set[str] = set()
 
     def loading(name: str) -> list[int]:
@@ -164,8 +171,8 @@ def run_side(role: str, pipe, blocks: int) -> None:
         watch.send(name, [b + 1 for b in cache.held[name].blocks[: -(-request.num_computed_tokens // size)]])
         if "free too early" in mistakes:
             # The adapter says at once that the transfer ended, and that the request stopped.
-            cache.end_transfer = lambda *_: None
-            end_transfer(name, True)
+            cache.end_sending = cache.transfers.pop
+            cache.manager.end([cache.transfers[name]], True)
             cache.free(request)
         return facts
 

@@ -10,8 +10,7 @@
 - [A test](results.md#what-the-time-of-an-answer-tells) of what a user can learn about others from the time that an answer takes
 - Two steps of a request at once in vLLM ("async scheduling"), which is how vLLM starts by default
 - [Transfers](vllm.md#two-vllm-processes-that-share-the-work) of saved context between two vLLM processes, one that reads the prompt and one that writes the answer, tested on two GPUs, with [the speed](results.md#speed-with-two-gpus)
-- A proof that a receiver never uses a message of a sender twice
-- [One main promise](proofs.md#the-main-promise) over all events: work reads only context of its own user or of the operator's public text. A function that does something else cannot be added by mistake, because the build refuses it
+- [One main promise](proofs.md#the-main-promise) over all events: work reads only context of its own user or of the operator's public text, also if that context came from another vLLM process. After each transfer, the sender's manager says once whether it still held the blocks. A function that does something else cannot be added by mistake, because the build refuses it
 
 ## Next
 
@@ -23,7 +22,6 @@ We want everybody who runs vLLM for many customers to be able to reuse saved con
 
 - A memory limit for each user, so that one user cannot push out the saved context of all others
 - Entries that expire, for companies with rules about how long they keep data
-- Messages that name their receiver, so that a second receiver refuses them too. For this, your backend has to tell the sender which receiver it chose. Another way is a sender that hands out its blocks itself (vLLM's push mode), which the package refuses today
 - Less delay before the first token with small models and two processes, which [misses our target](results.md#speed-with-two-gpus) today
 - More of what [the package refuses](vllm.md#limits) today, such as several GPUs for one model
 - Tests with larger models and other GPUs

@@ -1,24 +1,24 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -45,7 +45,7 @@ from Rattle.blocks.crate.proofs.Public use
+@@ -50,7 +50,7 @@
      PublicBlocks, PublicRequests, count_longest, count_right, public_filled, public_handed, public_left, public_longer,
      public_pushed, public_set
  from Rattle.blocks.specs use
--    Completes, Steps, accepts, adds, begins, clears, discards, ends, grows, none_yet, one_more, receives, starts, stops,
-+    Completes, Step, Steps, accepts, adds, begins, clears, discards, ends, grows, none_yet, one_more, receives, starts, stops,
+-    Completes, Steps, accepts, adds, arrives, begins, clears, confirms, discards, sends, ends, grows, none_yet, one_more, receives, starts, stops,
++    Completes, Step, Steps, accepts, adds, arrives, begins, clears, confirms, discards, sends, ends, grows, none_yet, one_more, receives, starts, stops,
      IsPublic, Ok, RequestOk, Right, WillFill, as_broken, emptied, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
      Knows, Limited, StillUsed, Used, with_done, with_tokens
- from Rattle.blocks.types use Block, Job, Request, once-Sender as Sender
-@@ -1304,10 +1304,14 @@ read-one-returns-clause-step known =
-         | inl it ↦ inr (accepts _ _ _ _, way.accept.ensures.happens it.if-accept.is)
-         | inr it ↦ inl (way.accept.ensures.unchanged it.if-accept.is)
+ from Rattle.blocks.types use Block, Job, Letter, Request, once-Sender as Sender
+@@ -1380,10 +1380,14 @@
+         | inl it ↦ inr (confirms _, way.confirm.ensures.happens it.if-confirm.is)
+         | inr it ↦ inl (way.confirm.ensures.late it.if-confirm.is).0
          ]
--      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))))) ↦ elim way.if-discard.branch [
-+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦ elim way.if-discard.branch [
-         | inl it ↦ inr (discards _ _, way.discard.ensures.happens it.if-discard.is)
-         | inr it ↦ inl (way.discard.ensures.late it.if-discard.is).0
+-      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))))))) ↦ elim way.if-arrive.branch [
++      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))))) ↦ elim way.if-arrive.branch [
+         | inl it ↦ let did = way.arrive.ensures.happens it.if-arrive.is in inr (arrives _ did.4.request _ _, (did, refl))
+         | inr it ↦ inl (way.arrive.ensures.unchanged it.if-arrive.is)
          ]
-+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))))) ↦
++      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))))))) ↦
 +        -- The new function would have to be one of the events.
 +        let an_event : Step known.args.manager.old known.args.manager.new = grind_qf in
 +        an_event
@@ -27,7 +27,7 @@
  pub read-answer-each-init {𝓁} : read-answer-each-init-goal {𝓁}
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -866,6 +866,11 @@ impl Manager {
+@@ -988,6 +988,11 @@
          true
      }
  
@@ -41,14 +41,14 @@
          ensures happens { specs.Clears self.old self.new }
 --- a/blocks/src/read.rt
 +++ b/blocks/src/read.rt
-@@ -226,6 +226,10 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
+@@ -237,6 +237,10 @@
+             let sender = from.name()?;
              let number = from.ticket()?;
-             out.push(if manager.discard(&sender, number) { DONE } else { UNKNOWN });
-         }
-+        14 => {
+             out.push(if manager.arrive(job, &sender, number) { DONE } else { UNKNOWN });
++        }
++        16 => {
 +            manager.forget_messages();
 +            out.push(DONE);
-+        }
+         }
          _ => return None,
      }
-     Some(())

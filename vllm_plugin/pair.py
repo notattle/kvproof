@@ -232,6 +232,68 @@ def twice(own: bool) -> None:
         print("NoTattle, a message that comes a second time: the receiver reads the prompt again and gives the right answer")
 
 
+NO = "did not confirm"
+
+
+def refusals(pair: Pair, port: int) -> int:
+    """How often the sender did not confirm a copy for this receiver."""
+    return pair.servers[port][1].read_text(errors="replace").count(NO)
+
+
+def too_late(folder: str, ours: bool) -> None:
+    """The sender's time runs out while the receiver copies, and Ben gets the blocks. The receiver's clock does not help."""
+    pair = Pair(folder, "late-ours" if ours else "late-own", ours, (SENDER, RECEIVER), lease=5)
+    try:
+        text = prompt("apple", 321)
+        right = write("alone-10", text, None)[0]
+        message = read("ana", text)
+        pair.order(**{"hold": True, "no clock": True})
+        with ThreadPoolExecutor(1) as one, ThreadPoolExecutor(8) as many:
+            answer = one.submit(write, "ana", text, message)
+            try:
+                time.sleep(13)
+                jobs = [prompt("bread", 800 + n) + prompt("bread", 900 + n) for n in range(CACHE // 12)]
+                assert all(status == 200 for status, _ in many.map(lambda job: ask(SENDER, "ben", job, 1), jobs))
+                assert not answer.done(), "the receiver did not wait"
+            finally:
+                pair.order(**{"no clock": True})
+            got = answer.result()[0]
+        pair.order()
+        if not ours:
+            print(f"plain vLLM, the sender gave the blocks to Ben before the copy: {'another' if got != right else 'the right'} answer, "
+                  f"{'with' if 'bread' in got else 'without'} words of Ben")
+            assert got != right, "the test does not notice blocks that came too late"
+            return
+        assert got == right and refusals(pair, RECEIVER) == 1, "the receiver used blocks that the sender did not hold any more"
+        assert write("ana", text, None)[0] == right
+        all_free(SENDER)
+        all_free(RECEIVER)
+        print("NoTattle, the sender gave the blocks to Ben before the copy: the sender said no, and the receiver gave the right answer")
+    except BaseException:
+        print(pair.logs(), file=sys.stderr)
+        raise
+    finally:
+        pair.close()
+
+
+def two_receivers(pair: Pair) -> None:
+    """A backend sends one message to two receivers at once."""
+    texts = [prompt("apple", 330 + n) for n in range(12)]
+    right = [write(f"alone-{n}", text, None)[0] for n, text in enumerate(texts)]
+    before = sum(refusals(pair, port) for port in (RECEIVER, STRICT))
+    for text, answer in zip(texts, right, strict=True):
+        message = read("ana", text)
+        with ThreadPoolExecutor(2) as pool:
+            both = [pool.submit(write, "ana", text, message, port) for port in (RECEIVER, STRICT)]
+            assert [one.result()[0] for one in both] == [answer, answer]
+    count = sum(refusals(pair, port) for port in (RECEIVER, STRICT)) - before
+    # Each message gets one yes, and no request failed. So the other receiver heard a no.
+    assert count == len(texts), f"{count} refusals for {len(texts)} messages"
+    all_free(SENDER)
+    print(f"NoTattle, {len(texts)} messages that each went to two receivers at once: {count} times one of them got a no and read the "
+          "prompt itself. All answers were right")
+
+
 def cancels(pair: Pair) -> None:
     for name, slow, seconds in (("before", 0, 0.0), ("during", 4, 1.5), ("after", 0, 1.5)):
         texts = [prompt("apple", 400 + 10 * int(slow) + int(10 * seconds) + 100 * n) for n in range(4)]
@@ -279,7 +341,7 @@ def wrong_messages() -> None:
         "blocks as text": {"remote_block_ids": [["a"]]}, "no sender": {"remote_engine_id": None}, "no port": {"remote_port": None},
         "no time": {"remote_blocks_expiry_time": None}, "the wrong way": {"do_remote_decode": True},
         "no name of the sender's manager": {"notattle_sender": None}, "no number": {"notattle_number": None},
-        "the number 0": {"notattle_number": 0}, "a number as text": {"notattle_number": "1"}, "a number that is too large": {"notattle_number": 2**64},
+        "no number of public blocks": {"notattle_public": None}, "no block size": {"notattle_block_size": None}, "the number 0": {"notattle_number": 0}, "a number as text": {"notattle_number": "1"}, "a number that is too large": {"notattle_number": 2**64},
     }
     for name, change in wrong.items():
         status, answer = ask(RECEIVER, "ana", text, 4, {**good, **change})
@@ -289,6 +351,8 @@ def wrong_messages() -> None:
     right, count = write("alone-6", text, None)[0], received()
     # A name that is too long is no error, but the manager cannot remember it. So it refuses.
     assert write("ana", text, {**good, "notattle_sender": "a" * 65})[0] == right and received() == count
+    # A sender with blocks of another size means other blocks with the same numbers.
+    assert write("ana", text, {**good, "notattle_block_size": 2 * BLOCK})[0] == right and received() == count
     assert write("ana", text, good)[0] == right and received() > count
     print(f"{len(wrong) + 2} wrong messages all got the status 400, and the servers went on")
 
@@ -384,6 +448,7 @@ def main() -> None:
             assert same == len(answers)
             swapped(False)
             twice(False)
+            two_receivers(pair)
             wrong_messages()
             cancels(pair)
             failures(pair)
@@ -393,6 +458,8 @@ def main() -> None:
             raise
         finally:
             pair.close()
+        too_late(folder, False)
+        too_late(folder, True)
         if GPU:
             through_normal_memory(folder)
         managers_end()

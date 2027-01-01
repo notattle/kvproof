@@ -1,11 +1,11 @@
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -715,7 +715,7 @@ impl Manager {
-               ⊎ (1024 ≤ length self.old.messages.senders)
+@@ -806,7 +806,7 @@
+               ⊎ ((count : ℕ) × (for_public < count) × specs.IsPublic self.old.size self.old.public tokens.now count)
          }
      {
 -        if user != for_user || tokens != for_tokens {
 +        if tokens != for_tokens {
              return false;
          }
-         if !self.messages.use_once(sender, number) {
+         if public_blocks(&self.public, tokens, self.size) > for_public || !self.messages.use_once(sender, number) {

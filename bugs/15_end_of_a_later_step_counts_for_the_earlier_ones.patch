@@ -1,6 +1,6 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -755,6 +755,11 @@ impl-Manager-end-invariant_of-self-3 known =
+@@ -770,6 +770,11 @@
                  (b : ℕ) → ((k : ℕ) → get_elem? it.blocks k ≡ Some b → it.done < (k + 1) * size → job.to < (k + 1) * size)
                  → get_elem? way.borrow-fill.new b ≡ get_elem? old.blocks b)
                same way.fill.ensures.others in
@@ -12,7 +12,7 @@
              let ok3 = done_ok size old.blocks old.requests jobs2 old.next ok1 i request here way.borrow-fill.new clock job.to
                (let a = known.if-from-to.is in let b = all.if-from-done.is in omega)
                all.if-to-asked.is known_
-@@ -762,7 +767,7 @@ impl-Manager-end-invariant_of-self-3 known =
+@@ -777,7 +782,7 @@
                  filled (places_apart size old.blocks old.requests jobs2 old.next ok1 i request here) k b at
                    (place_inside size old.blocks old.requests jobs2 old.next ok1 i request here k b at) new now_ known_)
                others
@@ -21,16 +21,16 @@
              let change : (b : ℕ) (block : Block) → get_elem? way.borrow-fill.new b ≡ Some block → block.filled ≡ true
                  → (get_elem? old.blocks b ≡ Some block)
                    ⊎ ((k : ℕ) × (block.public ≡ ltb k request.public)
-@@ -975,7 +980,7 @@ impl-Manager-end-returns-clause-useful known _ well =
-               | inr not_ ↦ elim not_.not-then-well.branch [
-                 | inl one ↦ let a = one.if-well.is in grind_qf only (a, well)
-                 | inr (inl one) ↦ let a = one.if-not-broken.is in grind_qf only (a, unbroken2)
--                | inr (inr (inl one)) ↦ one.if-from-done.is from2
-+                | inr (inr (inl one)) ↦ let a = one.if-from-done.is in omega (a, from2)
-                 | inr (inr (inr (inl one))) ↦ let a = one.if-to-asked.is in omega (a, fits2)
-                 | inr (inr (inr (inr (inl one)))) ↦
+@@ -1030,7 +1035,7 @@
+                 | inr (inl one) ↦
+                   let a = one.if-same_letter.is in let b = one.same_letter.ensures.useful letter in grind_qf only (a, b)
+                 | inr (inr (inl one)) ↦ let a = one.if-not-broken.is in grind_qf only (a, unbroken2)
+-                | inr (inr (inr (inl one))) ↦ one.if-from-done.is from2
++                | inr (inr (inr (inl one))) ↦ let a = one.if-from-done.is in omega (a, from2)
+                 | inr (inr (inr (inr (inl one)))) ↦ let a = one.if-to-asked.is in omega (a, fits2)
+                 | inr (inr (inr (inr (inr (inl one))))) ↦
                    let a = one.if-to-len.is in let is = one.len.ensures.value in omega (a, is, long2)
-@@ -983,7 +988,7 @@ impl-Manager-end-returns-clause-useful known _ well =
+@@ -1038,7 +1043,7 @@
                    let bad = one.none_before.ensures.one one.if-none_before.is in
                    let past2 = alone bad.0 bad.1 (ap (λ all. get_elem? all.jobs bad.0) known.end-self ∙ bad.2) bad.3 bad.4 in
                    let early = bad.5 in
@@ -41,13 +41,13 @@
          ])
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -764,8 +764,8 @@ impl Manager {
+@@ -936,8 +936,8 @@
              return true;
          };
          let request = &self.requests[of];
--        let whole = well && !request.broken && job.from == request.done && job.to <= request.asked
+-        let whole = well && same_letter(&job.letter, letter) && !request.broken && job.from == request.done && job.to <= request.asked
 -            && job.to <= request.tokens.len() && self.none_before(job.request, job.to);
-+        let whole = well && !request.broken && job.from >= request.done && job.to <= request.asked
++        let whole = well && same_letter(&job.letter, letter) && !request.broken && job.from >= request.done && job.to <= request.asked
 +            && job.to <= request.tokens.len() && self.none_before(job.request, request.done);
          if whole {
              self.clock = self.clock.saturating_add(1);

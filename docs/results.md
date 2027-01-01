@@ -53,7 +53,9 @@ This is one kind of GPU. [How to run the tests](development.md#test-on-a-gpu) is
 
 - All 24 answers of Ana and Ben were the same as with plain vLLM, and 7,872 tokens came from the sender.
 - A message for another user, for another text, or used a second time was not accepted. The receiver read the prompt again and gave the right answer.
-- 17 wrong messages all got the status 400.
+- 19 wrong messages all got the status 400.
+- The sender's time ran out before the copy, its blocks went to Ben, and we switched off the receiver's own clock. With plain vLLM, Ana's answer then had words of Ben. With NoTattle the sender said no, and the receiver gave the right answer.
+- 12 messages went to two receivers at once. Each time, one of them got the yes, and the other one read the prompt itself. All answers were right.
 - The receiver used the messages of a new sender that took the place of a dead one.
 - Cancels, failed and slow transfers, and the death of one process gave no wrong answer, and all blocks became free again.
 - In 24 of 24 transfers between the GPUs, the receiver got exactly what the sender had. No block changed that a running step or transfer did not own.

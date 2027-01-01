@@ -12,13 +12,20 @@ once, and the manager knows both. The tokens of a step are known only when it en
 
 Two vLLM processes can share the work: one reads the prompt (the sender), and the other gets the saved context and
 writes the answer (the receiver). A transfer is work for the manager too. The sender's answer has a message for the
-receiver, and it goes through the backend. This file adds the user, the tokens, a name for the sender and the number of
-the transfer to that message. The receiver's manager compares the user and the tokens, and accepts each number of a
-sender only once. Later, a transfer can start only with a message that the manager accepted for the same request.
+receiver, and it goes through the backend. This file adds the user, the tokens, how many blocks are public, a name for
+the sender and the number of the transfer to that message. The receiver's manager compares the user and the tokens, and
+accepts each number of a sender only once. Later, a transfer can start only with a message that the manager accepted for
+the same request.
+
+After the copy, the receiver asks the sender's manager whether it held the blocks until now (see confirm.py). Only with
+its yes, the receiver's manager counts the blocks as filled. Without one, the request reads its prompt itself.
 """
 
+import copy
 import struct
 import subprocess
+import threading
+import time
 import uuid
 from collections import deque
 from pathlib import Path
@@ -29,12 +36,18 @@ from vllm.v1.core.sched import scheduler as vllm_scheduler
 from vllm.v1.core.sched.async_scheduler import AsyncScheduler
 from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from vllm.v1.metrics.stats import PrefixCacheStats
+from vllm.v1.outputs import KVConnectorOutput
 from vllm.v1.request import RequestStatus
 
 import notattle_vllm
-from notattle_vllm.checks import NUMBER, SENDER, TOKENS, USER, message_problem, refuse_arguments, refuse_request
+from notattle_vllm.checks import (
+    NUMBER, PUBLIC, SENDER, SIZE, TOKENS, USER, message_problem, refuse_arguments, refuse_request,
+)
+from notattle_vllm.confirm import Questions, listener
 from notattle_vllm.public import public_tokens
 
+# vLLM frees a sender's blocks when it hears that the copy ended. The question of the receiver comes a little later.
+GRACE = 5.0
 PLUG = Path(__file__).with_name("plug")
 BAD, STARTED, FOUND, GIVEN, FULL, DONE, BEGUN, UNKNOWN, REFUSED, IDLE, SENT = range(11)
 
@@ -54,12 +67,19 @@ class Manager:
             start_new_session=True,
         )
         self._write(self._text(public))
+        # The thread that answers receivers talks to the manager too.
+        self.lock = threading.RLock()
         self.later: list[bytes] = []
         self.next = 1
 
+    def _add(self, *messages: bytes) -> None:
+        with self.lock:
+            self.later += messages
+
     def send(self, message: bytes) -> bytes:
-        waiting, self.later = self.later, []
-        answer = self._exchange(b"".join([*waiting, message]))
+        with self.lock:
+            waiting, self.later = self.later, []
+            answer = self._exchange(b"".join([*waiting, message]))
         if answer[: len(waiting)] != bytes([DONE]) * len(waiting):
             raise RuntimeError("the block manager does not know this work or this request")
         return answer[len(waiting) :]
@@ -153,14 +173,28 @@ class Manager:
         self.next += len(jobs)
         return jobs
 
-    def send_blocks(self, ticket: int, count: int) -> tuple[int, bytes, list[int]]:
-        """Reserves the blocks of a request for a transfer: the number of this work, the user, the first `count` tokens."""
+    def send_blocks(self, ticket: int, count: int) -> tuple[int, bytes, list[int], int]:
+        """Reserves the blocks of a request for a transfer: the number of this work, the user, the first `count` tokens, and
+        how many of the blocks are public."""
         answer = self.send(struct.pack("<BQI", 10, ticket, count))
         self._expect(answer, SENT)
         self.next += 1
         job, length = struct.unpack_from("<QI", answer, 1)
         (tokens,) = struct.unpack_from("<I", answer, 13 + length)
-        return job, answer[13 : 13 + length], list(struct.unpack_from(f"<{tokens}I", answer, 17 + length))
+        *text, public = struct.unpack_from(f"<{tokens + 1}I", answer, 17 + length)
+        return job, answer[13 : 13 + length], text, public
+
+    def confirm(self, number: int) -> bool:
+        """Whether a transfer still holds its blocks. A yes ends it. This is the only call from another thread."""
+        answer = self.send(struct.pack("<BQ", 14, number))
+        if answer[0] == REFUSED:
+            return False
+        self._expect(answer, DONE)
+        return True
+
+    def arrive(self, job: int, sender: bytes, number: int) -> None:
+        """The sender said yes, so the blocks of this transfer count as filled."""
+        self._add(struct.pack("<BQI", 15, job, len(sender)) + sender + struct.pack("<Q", number))
 
     def receive(self, ticket: int, to: int, sender: bytes, number: int) -> int | None:
         """Starts a transfer into the blocks of a request. `None` means that no such message was accepted for it."""
@@ -172,13 +206,14 @@ class Manager:
         return struct.unpack_from("<Q", answer, 1)[0]
 
     def accept(
-        self, user: bytes, tokens: list[int], for_user: bytes, for_tokens: list[int], sender: bytes, number: int
+        self, user: bytes, tokens: list[int], for_user: bytes, for_tokens: list[int], public: int, sender: bytes,
+        number: int,
     ) -> bool:
         """Whether a request of this user with these tokens may use a message. It never says yes twice for one message."""
         answer = self.send(
             struct.pack("<BI", 12, len(user)) + user + self._text(tokens)
             + struct.pack("<I", len(for_user)) + for_user + self._text(for_tokens)
-            + struct.pack("<I", len(sender)) + sender + struct.pack("<Q", number)
+            + struct.pack("<II", public, len(sender)) + sender + struct.pack("<Q", number)
         )
         if answer[0] == REFUSED:
             return False
@@ -187,16 +222,16 @@ class Manager:
 
     def discard(self, sender: bytes, number: int) -> None:
         """Gives up a message that was accepted, and that no transfer took."""
-        self.later.append(struct.pack("<BI", 13, len(sender)) + sender + struct.pack("<Q", number))
+        self._add(struct.pack("<BI", 13, len(sender)) + sender + struct.pack("<Q", number))
 
     def text(self, ticket: int, tokens: list[int]) -> None:
-        self.later.append(struct.pack("<BQ", 4, ticket) + self._text(tokens))
+        self._add(struct.pack("<BQ", 4, ticket) + self._text(tokens))
 
     def end(self, jobs: list[int], well: bool) -> None:
-        self.later += [struct.pack("<BQB", 6, job, well) for job in jobs]
+        self._add(*(struct.pack("<BQB", 6, job, well) for job in jobs))
 
     def stop(self, ticket: int) -> None:
-        self.later.append(struct.pack("<BQ", 7, ticket))
+        self._add(struct.pack("<BQ", 7, ticket))
 
     def clear(self) -> None:
         self._expect(self.send(bytes([8])), DONE)
@@ -286,6 +321,9 @@ class NoTattleCache:
         self.waits = False
         # The manager's number for the transfer of each request, until vLLM says that the transfer ended.
         self.transfers: dict[str, int] = {}
+        # The transfers that got a yes, until vLLM says that they ended. Only under the manager's lock.
+        self.confirmed: set[int] = set()
+        self.questions = Questions()
         # The sender and the number of each message that the manager accepted for a request, until its transfer starts.
         self.accepted: dict[str, tuple[bytes, int]] = {}
         self.coordinator = _Coordinator(self)
@@ -376,15 +414,34 @@ class NoTattleCache:
                 raise RuntimeError("vLLM wants to fill blocks with context that was not accepted for this request")
             del self.accepted[request.request_id]
             self.transfers[request.request_id] = job
+        elif request.request_id in self.accepted:
+            self.unneeded(request)
         return self._blocks(given)
+
+    def unneeded(self, request) -> None:
+        """The request has all context itself, or it stopped. So the sender does not have to wait for it."""
+        self.manager.discard(*self.accepted.pop(request.request_id))
+        # Its yes ends the transfer there, and nobody here uses it.
+        self.ask(request)
+
+    def ask(self, request) -> None:
+        """Asks the sender whether it held the blocks of this request's transfer until now."""
+        message = request.kv_transfer_params
+        self.questions.ask(
+            request.request_id, message["remote_host"], message["remote_port"], message[SENDER], message[NUMBER]
+        )
 
     def accept(self, request) -> bool:
         """Asks the manager whether this message is for this request and was not used before. A yes uses it."""
         message = request.kv_transfer_params
+        # The manager counts the public blocks, and both sides have to mean the same blocks.
+        if message[SIZE] != self.size:
+            return False
         name = message[SENDER].encode(), message[NUMBER]
         # The message says whose context the sender saved, and of which tokens.
         yes = self.manager.accept(
-            self._user(request), list(request.all_token_ids), message[USER].encode(), message[TOKENS], *name
+            self._user(request), list(request.all_token_ids), message[USER].encode(), message[TOKENS],
+            message[PUBLIC], *name
         )
         if yes:
             self.accepted[request.request_id] = name
@@ -392,12 +449,40 @@ class NoTattleCache:
 
     def start_sending(self, request) -> dict:
         """Reserves the blocks of a finished request until the transfer ended. The receiver needs what it returns."""
-        job, user, tokens = self.manager.send_blocks(self.held[request.request_id].ticket, request.num_computed_tokens)
+        job, user, tokens, public = self.manager.send_blocks(
+            self.held[request.request_id].ticket, request.num_computed_tokens
+        )
         self.transfers[request.request_id] = job
-        return {USER: user.decode(), TOKENS: tokens, SENDER: self.name, NUMBER: job}
+        return {USER: user.decode(), TOKENS: tokens, PUBLIC: public, SIZE: self.size, SENDER: self.name, NUMBER: job}
 
-    def end_transfer(self, request_id: str, well: bool) -> None:
-        self.manager.end([self.transfers.pop(request_id)], well)
+    def confirm(self, name: str, number: int) -> bool:
+        """Answers a receiver that copied the blocks of a transfer. Another thread calls this."""
+        # After a restart, another manager uses the same numbers.
+        if name != self.name:
+            return False
+        with self.manager.lock:
+            yes = self.manager.confirm(number)
+            if yes:
+                self.confirmed.add(number)
+        return yes
+
+    def end_sending(self, request_id: str) -> None:
+        """vLLM frees the blocks. If no receiver got a yes until now, nobody gets one."""
+        number = self.transfers.pop(request_id)
+        with self.manager.lock:
+            if number in self.confirmed:
+                self.confirmed.remove(number)
+            else:
+                self.manager.end([number], True)
+
+    def end_transfer(self, request, well: bool) -> None:
+        """A transfer to this process ended. It went well only if the sender said yes."""
+        job = self.transfers.pop(request.request_id)
+        if well:
+            message = request.kv_transfer_params
+            self.manager.arrive(job, message[SENDER].encode(), message[NUMBER])
+        else:
+            self.manager.end([job], False)
 
     def tell(self, request) -> None:
         """Gives the manager the tokens that it does not know yet. It fills no block whose tokens it does not know."""
@@ -410,9 +495,8 @@ class NoTattleCache:
         held = self.held.pop(request.request_id, None)
         self.sent.pop(request.request_id, None)
         # vLLM asks for a transfer only the first time that a request gets blocks. So nobody needs the message now.
-        message = self.accepted.pop(request.request_id, None)
-        if message is not None:
-            self.manager.discard(*message)
+        if request.request_id in self.accepted:
+            self.unneeded(request)
         if held is not None:
             self.manager.stop(held.ticket)
 
@@ -503,7 +587,12 @@ class NoTattleScheduler(AsyncScheduler):
         # The steps that did not end yet, the oldest first, each with the manager's numbers for its work.
         self._running_steps: deque[tuple[object, list[int]]] = deque()
         self._failed_transfers: set[str] = set()
+        # Received context that waits for its sender's yes, and sent context that waits for the receiver's question.
+        self._unconfirmed: set[str] = set()
+        self._unasked: dict[str, float] = {}
         cache = self.kv_cache_manager
+        if self.connector is not None:
+            self.connector.connector_scheduler._nixl_handshake_listener = listener(cache.confirm)
         notattle_vllm.logger.info(
             "NoTattle %s is on: %d blocks of %d tokens. Users share the first %d tokens of a chat with the public text.",
             notattle_vllm.__version__, cache.total, cache.size, len(cache.public) // cache.size * cache.size,
@@ -539,11 +628,12 @@ class NoTattleScheduler(AsyncScheduler):
         cache = self.kv_cache_manager
         for request_id in kv_connector_output.finished_recving or ():
             # After a cancel, the transfer only ended. Nobody finds its blocks.
-            waits = self.requests[request_id].status == RequestStatus.WAITING_FOR_REMOTE_KVS
-            cache.end_transfer(request_id, waits and request_id not in self._failed_transfers)
+            request = self.requests[request_id]
+            waits = request.status == RequestStatus.WAITING_FOR_REMOTE_KVS
+            cache.end_transfer(request, waits and request_id not in self._failed_transfers)
         self._failed_transfers.clear()
         for request_id in kv_connector_output.finished_sending or ():
-            cache.end_transfer(request_id, True)
+            cache.end_sending(request_id)
         super()._update_from_kv_xfer_finished(kv_connector_output)
 
     def _update_waiting_for_remote_kv(self, request) -> None:
@@ -615,8 +705,53 @@ class NoTattleScheduler(AsyncScheduler):
                 name for name in transfers.finished_recving or ()
                 if name in cache.held and broken & set(cache.held[name].blocks)
             }
+        if self.connector is not None:
+            model_runner_output = self._confirm(model_runner_output)
         return super().update_from_output(scheduler_output, model_runner_output)
+
+    def _confirm(self, output):
+        """vLLM hears that a transfer ended only after the two managers agreed about it."""
+        cache, found, now = self.kv_cache_manager, output.kv_connector_output, time.monotonic()
+        if not found and not self._unconfirmed and not self._unasked:
+            return output
+        found = copy.copy(found) if found else KVConnectorOutput()
+        received = set()
+        for name in found.finished_recving or ():
+            # The sender frees its blocks after this question, also if nobody here needs them now.
+            cache.ask(self.requests[name])
+            waits = self.requests[name].status == RequestStatus.WAITING_FOR_REMOTE_KVS
+            (self._unconfirmed if waits and name not in self._failed_transfers else received).add(name)
+        for name, yes in cache.questions.answers(wait=bool(found.finished_recving)).items():
+            if name in self._unconfirmed:
+                self._unconfirmed.remove(name)
+                received.add(name)
+                if not yes:
+                    self._read_again(name)
+        for name in found.finished_sending or ():
+            self._unasked[name] = now + GRACE
+        sent = {name for name, end in self._unasked.items() if end < now or cache.transfers[name] in cache.confirmed}
+        for name in sent:
+            del self._unasked[name]
+        found.finished_recving, found.finished_sending = received, sent
+        output = copy.copy(output)
+        output.kv_connector_output = found
+        return output
+
+    def _read_again(self, name: str) -> None:
+        """The sender did not say yes. So the request reads its prompt, also if vLLM gives an error after a failed copy.
+
+        With `n`=2, two requests share one message, and only one of them can get the yes.
+        """
+        notattle_vllm.logger.warning("NoTattle: the sender did not confirm the context for %s, so vLLM reads the prompt.", name)
+        self._failed_transfers.add(name)
+        request = self.requests[name]
+        if request.status == RequestStatus.WAITING_FOR_REMOTE_KVS:
+            request.num_computed_tokens = 0
+            self._refresh_queued_workload(request)
+            self.failed_recving_kv_req_ids.add(name)
+            request.has_failed_kv_load = True
 
     def shutdown(self) -> None:
         super().shutdown()
+        self.kv_cache_manager.questions.close()
         self.kv_cache_manager.manager.close()

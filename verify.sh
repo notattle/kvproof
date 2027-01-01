@@ -374,11 +374,11 @@ plant() { # PATCH FUNCTION CLAUSE RULE [STEP [CLAUSE STEP]...]
 if part bugs; then
 step "8. The planted bugs, one at a time"
 plant 1_removing_one_holder_frees_a_shared_block  mark               each-preserved      "no early reuse"         next
-plant 2_cancel_leaves_unfilled_blocks_findable    impl-Manager-begin happens             "failure is not success"
+plant 2_cancel_leaves_unfilled_blocks_findable    impl-Manager-work  happens             "failure is not success"
 plant 3_cancel_frees_blocks_during_a_transfer     impl-Manager-used  jobs-preserved      "no early reuse"         holds_none
-plant 4_transfer_starts_from_released_blocks      impl-Manager-begin happens             "late messages"
+plant 4_transfer_starts_from_released_blocks      impl-Manager-work  happens             "late messages"
 plant 5_late_done_ends_newer_work                 impl-Manager-job   found               "late messages"
-plant 6_rejected_work_counts_as_filled            impl-Manager-end   invariant_of-self-3 "failure is not success" filled_before gives_up is happens completes
+plant 6_rejected_work_counts_as_filled            impl-Manager-finish   invariant_of-self-3 "failure is not success" filled_before gives_up is happens completes
 plant 7_same_hash_counts_as_same_text             find               right               "right content"
 plant 8_lookup_drops_the_user                     find               right               "same user"
 plant 9_request_waits_for_another_user            will_fill          exact               "right wait"
@@ -386,9 +386,9 @@ plant 10_request_waits_for_a_cancelled_one         impl-Manager-wait  right     
 plant 11_unfilled_block_is_given_out               impl-Manager-look  right               "right content"
 plant 12_text_after_the_public_text_is_public      public_blocks     right               "only the operator's text"
 plant 13_request_makes_its_own_text_public         impl-Manager-start invariant_of-self  "only the operator's text" operator happens goal
-plant 14_next_step_starts_where_the_last_finished_one_stopped impl-Manager-begin happens "one writer"
-plant 15_end_of_a_later_step_counts_for_the_earlier_ones      impl-Manager-end invariant_of-self-3 "one writer" later happens completes
-plant 16_step_counts_as_done_before_its_tokens_are_known      impl-Manager-end invariant_of-self-3 "right content" known_ happens known_
+plant 14_next_step_starts_where_the_last_finished_one_stopped impl-Manager-work happens "one writer"
+plant 15_end_of_a_later_step_counts_for_the_earlier_ones      impl-Manager-finish invariant_of-self-3 "one writer" later happens completes
+plant 16_step_counts_as_done_before_its_tokens_are_known      impl-Manager-finish invariant_of-self-3 "right content" known_ happens known_
 plant 17_transfer_for_another_user_is_accepted     impl-Manager-receive happens          "same transfer"
 plant 18_transfer_of_another_text_with_the_same_length_is_accepted impl-Manager-receive happens "same transfer"
 plant 19_sender_frees_its_blocks_when_the_transfer_starts impl-Manager-send happens        "no early reuse"
@@ -399,6 +399,9 @@ plant 23_full_memory_forgets_a_used_message        once-note          kept      
 plant 24_new_function_forgets_the_used_messages    read-one           step                "only once" an_event
 plant 25_new_function_gives_away_blocks_that_work_still_reads impl-Manager-take_over happens "no early reuse"
 plant 26_transfer_starts_without_a_yes             impl-Manager-receive happens          "only once"
+plant 27_sender_says_yes_after_it_freed_the_blocks impl-Manager-confirm happens          "the sender's yes"
+plant 28_sender_says_yes_twice                     impl-Manager-confirm happens          "the sender's yes"
+plant 29_receiver_uses_blocks_without_a_yes        impl-Manager-end    happens           "the sender's yes"
 fi
 
 step "Result"

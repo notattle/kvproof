@@ -1,13 +1,13 @@
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -726,7 +726,10 @@
-         let tokens = request.tokens[..count].to_vec();
+@@ -731,7 +731,10 @@
+         let public = shared(&self.blocks, &request.blocks);
          let asked = request.asked;
-         match self.begin(ticket, asked) {
--            Begun::Work(work) => Some(Sent { work, user, tokens }),
+         match self.work(ticket, asked, true, None) {
+-            Begun::Work(work) => Some(Sent { work, user, tokens, public }),
 +            Begun::Work(work) => {
 +                self.end(work, true);
-+                Some(Sent { work, user, tokens })
++                Some(Sent { work, user, tokens, public })
 +            }
              _ => None,
          }

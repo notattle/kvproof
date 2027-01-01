@@ -1,23 +1,28 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Copies
 pub mod Lemmas
+pub mod Messages
 pub mod Once
 pub mod Public
 pub mod Reads
+pub mod System
 
 from Prim.Native.Nat use suc, zero
 from Rattle.blocks.crate.needs use
+    impl-Manager-accept-returns-then-not-use_once-clause-useful-goal, impl-Manager-confirm-invariant_of-self-goal,
+    impl-Manager-confirm-returns-then-not-sends-clause-late-goal, shared-each-preserved-goal,
     impl-Manager-accepted-returns-clause-none-goal, impl-Manager-clear-returns-clause-happens-goal,
-    impl-Manager-end-returns-clause-happens-goal, read-answer-each-init-goal, read-answer-each-preserved-goal,
+    impl-Manager-finish-returns-clause-happens-goal, read-answer-each-init-goal, read-answer-each-preserved-goal,
     read-answer-returns-then-is_none-clause-steps-goal, read-one-returns-clause-step-goal,
     choose-each-preserved-goal, choose-returns-in-None-clause-none-goal, fill-each-preserved-goal,
-    impl-Manager-end-returns-clause-gives_up-goal, impl-Manager-end-returns-clause-useful-goal,
+    impl-Manager-finish-returns-clause-gives_up-goal, impl-Manager-finish-returns-clause-useful-goal,
     fill-returns-clause-filled-goal, find-returns-clause-useful-goal, forget-each-preserved-goal,
-    forget-returns-clause-forgotten-goal, hand_out-give-preserved-goal, impl-Manager-begin-invariant_of-self-goal,
+    forget-returns-clause-forgotten-goal, hand_out-give-preserved-goal, impl-Manager-work-invariant_of-self-goal,
     impl-Manager-clear-invariant_of-self-goal, 
-    impl-Manager-end-invariant_of-self-2-goal, impl-Manager-end-invariant_of-self-3-goal,
-    impl-Manager-end-invariant_of-self-goal, 
+    impl-Manager-finish-invariant_of-self-2-goal, impl-Manager-finish-invariant_of-self-3-goal,
+    impl-Manager-finish-invariant_of-self-goal, 
      impl-Manager-grow-invariant_of-self-goal,
     impl-Manager-grow-returns-then-idle-reserve-clause-full-goal, impl-Manager-idle-returns-goal,
     impl-Manager-job-returns-clause-none-goal, impl-Manager-look-grow-preserved-goal,
@@ -45,16 +50,16 @@ from Rattle.blocks.crate.proofs.Public use
     PublicBlocks, PublicRequests, count_longest, count_right, public_filled, public_handed, public_left, public_longer,
     public_pushed, public_set
 from Rattle.blocks.specs use
-    Completes, Steps, accepts, adds, begins, clears, discards, ends, grows, none_yet, one_more, receives, starts, stops,
+    Completes, Steps, accepts, adds, arrives, begins, clears, confirms, discards, sends, ends, grows, none_yet, one_more, receives, starts, stops,
     IsPublic, Ok, RequestOk, Right, WillFill, as_broken, emptied, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
     Knows, Limited, StillUsed, Used, with_done, with_tokens
-from Rattle.blocks.types use Block, Job, Request, once-Sender as Sender
+from Rattle.blocks.types use Block, Job, Letter, Request, once-Sender as Sender
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.core.specs.Traits.Clone use AreClones, Equal
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, has_some, same_or_not, take_next
 from RattleGenerated.Prelude use
-    Bool, List, None, Some, [], drop, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌,
+    Bool, List, None, Option, Some, [], drop, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌,
     ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_elem?-eq-none, get_or, length-append, length-set, lengths, set, take_of_length-le
 from std.List use append-nil
@@ -643,8 +648,8 @@ impl-Manager-stop-invariant_of-self known =
           (public_left old.size old.public old.requests i was.only_operator.1));
     }
 
-pub impl-Manager-begin-invariant_of-self {𝓁} : impl-Manager-begin-invariant_of-self-goal {𝓁}
-impl-Manager-begin-invariant_of-self known =
+pub impl-Manager-work-invariant_of-self {𝓁} : impl-Manager-work-invariant_of-self-goal {𝓁}
+impl-Manager-work-invariant_of-self known =
     let old = known.args.self.old in
     let was = known.ranges.self-invariant in
     let size = old.size in
@@ -668,7 +673,7 @@ impl-Manager-begin-invariant_of-self known =
     let fits : to ≤ length request.blocks * size = let a = known.if-to-room.is in omega in
     let job : Job = record {
       ticket = old.next; request = known.args.ticket; user = known.to_vec.result; blocks = known.to_vec-2.result;
-      from = request.asked; to = to } in
+      from = request.asked; to = to; sends = known.args.sends; letter = known.args.letter } in
     let work = job_ok size old.blocks old.requests old.jobs old.next was.ok i request here job (sym ticket) user blocks_ refl in
     let older = was.ok.request_tickets i request here in
     let ok1 = asked_ok size old.blocks old.requests old.jobs old.next was.ok i request here to known.if-to-asked.is fits in
@@ -697,8 +702,8 @@ left_ok : (size : ℕ) (blocks : List Block) (requests : List Request) (jobs job
 left_ok size blocks requests jobs jobs2 next i ok is =
     subst (λ all. Ok size blocks requests all next) (sym is) (ended_ok size blocks requests jobs next ok i)
 
-pub impl-Manager-end-invariant_of-self {𝓁} : impl-Manager-end-invariant_of-self-goal {𝓁}
-impl-Manager-end-invariant_of-self known =
+pub impl-Manager-finish-invariant_of-self {𝓁} : impl-Manager-finish-invariant_of-self-goal {𝓁}
+impl-Manager-finish-invariant_of-self known =
     let old = known.args.self.old in
     let was = known.ranges.self-invariant in
     let ok2 = left_ok old.size old.blocks old.requests old.jobs known.borrow-remove.new old.next known.in-Some.field-0 was.ok
@@ -710,8 +715,8 @@ impl-Manager-end-invariant_of-self known =
       only_operator = was.only_operator;
     }
 
-pub impl-Manager-end-invariant_of-self-2 {𝓁} : impl-Manager-end-invariant_of-self-2-goal {𝓁}
-impl-Manager-end-invariant_of-self-2 known =
+pub impl-Manager-finish-invariant_of-self-2 {𝓁} : impl-Manager-finish-invariant_of-self-2-goal {𝓁}
+impl-Manager-finish-invariant_of-self-2 known =
     let old = known.args.self.old in
     let was = known.ranges.self-invariant in
     let ok2 = left_ok old.size old.blocks old.requests old.jobs known.borrow-remove.new old.next known.in-Some.field-0 was.ok
@@ -723,8 +728,8 @@ impl-Manager-end-invariant_of-self-2 known =
       only_operator = was.only_operator;
     }
 
-pub impl-Manager-end-invariant_of-self-3 {𝓁} : impl-Manager-end-invariant_of-self-3-goal {𝓁}
-impl-Manager-end-invariant_of-self-3 known =
+pub impl-Manager-finish-invariant_of-self-3 {𝓁} : impl-Manager-finish-invariant_of-self-3-goal {𝓁}
+impl-Manager-finish-invariant_of-self-3 known =
     let old = known.args.self.old in
     let was = known.ranges.self-invariant in
     let size = old.size in
@@ -818,8 +823,8 @@ impl-Manager-end-invariant_of-self-3 known =
     }
 
 -- Failed work never takes the way that fills blocks, so its request becomes broken.
-pub impl-Manager-end-returns-clause-gives_up {𝓁} : impl-Manager-end-returns-clause-gives_up-goal {𝓁}
-impl-Manager-end-returns-clause-gives_up known _ failed =
+pub impl-Manager-finish-returns-clause-gives_up {𝓁} : impl-Manager-finish-returns-clause-gives_up-goal {𝓁}
+impl-Manager-finish-returns-clause-gives_up known _ failed =
     let old = known.args.self.old in
     let job = known.remove-job.result in
     let at = known.in-Some.field-0 in
@@ -859,27 +864,28 @@ impl-Manager-end-returns-clause-gives_up known _ failed =
         ])
 
 -- What `Ends` says about the requests and the blocks.
-abbrev EndedRequests : (well : Bool) → Job → (old new : List Request) → Type 0
-EndedRequests well job old new =
+abbrev EndedRequests : (well : Bool) → Option Letter → Job → (old new : List Request) → Type 0
+EndedRequests well letter job old new =
     (j : ℕ) (request : Request) → get_elem? new j ≡ Some request
     → (was : Request) × (get_elem? old j ≡ Some was) × (request.ticket ≡ was.ticket) × (request.user ≡ was.user)
-      × (request.tokens ≡ was.tokens) × (request.blocks ≡ was.blocks)
-      × ((request.done ≡ was.done) ⊎ (Completes well job was × (request.done ≡ job.to)))
+      × (request.tokens ≡ was.tokens) × (request.blocks ≡ was.blocks) × (request.asked ≡ was.asked)
+      × ((request.done ≡ was.done) ⊎ (Completes well letter job was × (request.done ≡ job.to)))
 
-abbrev EndedBlocks : (size : ℕ) (well : Bool) → Job → List Request → (old new : List Block) → Type 0
-EndedBlocks size well job requests old new =
+abbrev EndedBlocks : (size : ℕ) (well : Bool) → Option Letter → Job → List Request → (old new : List Block) → Type 0
+EndedBlocks size well letter job requests old new =
     (b : ℕ) (block : Block) → get_elem? new b ≡ Some block
     → (get_elem? old b ≡ Some block)
-      ⊎ ((j k : ℕ) × (request : Request) × (get_elem? requests j ≡ Some request) × Completes well job request
+      ⊎ ((j k : ℕ) × (request : Request) × (get_elem? requests j ≡ Some request) × Completes well letter job request
         × (get_elem? request.blocks k ≡ Some b) × (request.done < (k + 1) * size) × ((k + 1) * size ≤ job.to)
         × (block ≡ made request k true (take ((k + 1) * size) request.tokens) block.last))
 
-pub impl-Manager-end-returns-clause-happens {𝓁} : impl-Manager-end-returns-clause-happens-goal {𝓁}
-impl-Manager-end-returns-clause-happens known _ =
+pub impl-Manager-finish-returns-clause-happens {𝓁} : impl-Manager-finish-returns-clause-happens-goal {𝓁}
+impl-Manager-finish-returns-clause-happens known _ =
     let old = known.args.self.old in
     let was = known.ranges.self-invariant in
     let size = old.size in
     let well = known.args.well in
+    let letter = known.args.letter.now in
     let job = known.remove-job.result in
     let at = known.in-Some.field-0 in
     let i = known.in-Some-request.field-0 in
@@ -893,8 +899,8 @@ impl-Manager-end-returns-clause-happens known _ =
       ap (λ (it : Request). it.ticket) (same_at old.requests i here theirs.1) ∙ theirs.2 in
     let parts : (length known.if-whole.self-requests ≡ length old.requests)
         × (length known.if-whole.self-blocks ≡ length old.blocks)
-        × EndedRequests well job old.requests known.if-whole.self-requests
-        × EndedBlocks size well job old.requests old.blocks known.if-whole.self-blocks =
+        × EndedRequests well letter job old.requests known.if-whole.self-requests
+        × EndedBlocks size well letter job old.requests old.blocks known.if-whole.self-blocks =
       elim known.if-whole.branch [
         | inr way ↦
           let after = as_broken request in
@@ -903,13 +909,13 @@ impl-Manager-end-returns-clause-happens known _ =
               way.end-value, way.element-value-2.is, here) in
           (ap length requests2 ∙ length-set old.requests i after,
             ap length way.self-blocks-is,
-            subst (EndedRequests well job old.requests) (sym requests2)
+            subst (EndedRequests well letter job old.requests) (sym requests2)
               (λ j it at2. elim (at_set old.requests i j after at2) [
                 | inl now ↦
                   (request, ap (get_elem? old.requests) now.0 ∙ here, ap (λ (one : Request). one.ticket) now.1,
                     ap (λ (one : Request). one.user) now.1, ap (λ (one : Request). one.tokens) now.1,
-                    ap (λ (one : Request). one.blocks) now.1, inl (ap (λ (one : Request). one.done) now.1))
-                | inr other ↦ (it, other.1, refl, refl, refl, refl, inl refl)
+                    ap (λ (one : Request). one.blocks) now.1, ap (λ (one : Request). one.asked) now.1, inl (ap (λ (one : Request). one.done) now.1))
+                | inr other ↦ (it, other.1, refl, refl, refl, refl, refl, inl refl)
               ]),
             λ b block there. inl (ap (λ all. get_elem? all b) (sym way.self-blocks-is) ∙ there))
         | inl way ↦ elim known.after-if-well.branch [
@@ -921,8 +927,8 @@ impl-Manager-end-returns-clause-happens known _ =
             let requests2 : known.if-whole.self-requests ≡ set old.requests i after =
               grind_qf only (way.self-requests-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value,
                 way.element-value-3.is, here) in
-            let completes : Completes well job request =
-              (all.if-well.is, all.if-not-broken.is, ticket, all.if-from-done.is, all.if-to-asked.is) in
+            let completes : Completes well letter job request =
+              (all.if-well.is, all.same_letter.ensures.same all.if-same_letter.is, all.if-not-broken.is, ticket, all.if-from-done.is, all.if-to-asked.is) in
             let others = subst (λ (it : Request).
                 (b : ℕ) → ((k : ℕ) → get_elem? it.blocks k ≡ Some b → it.done < (k + 1) * size → job.to < (k + 1) * size)
                 → get_elem? way.borrow-fill.new b ≡ get_elem? old.blocks b)
@@ -937,14 +943,14 @@ impl-Manager-end-returns-clause-happens known _ =
               same way.fill.ensures.filled in
             (ap length requests2 ∙ length-set old.requests i after,
               ap length way.self-blocks-is ∙ way.fill.ensures.length,
-              subst (EndedRequests well job old.requests) (sym requests2)
+              subst (EndedRequests well letter job old.requests) (sym requests2)
                 (λ j it at2. elim (at_set old.requests i j after at2) [
                   | inl now ↦
                     (request, ap (get_elem? old.requests) now.0 ∙ here, ap (λ (one : Request). one.ticket) now.1,
                       ap (λ (one : Request). one.user) now.1, ap (λ (one : Request). one.tokens) now.1,
-                      ap (λ (one : Request). one.blocks) now.1,
+                      ap (λ (one : Request). one.blocks) now.1, ap (λ (one : Request). one.asked) now.1,
                       inr (completes, ap (λ (one : Request). one.done) now.1))
-                  | inr other ↦ (it, other.1, refl, refl, refl, refl, inl refl)
+                  | inr other ↦ (it, other.1, refl, refl, refl, refl, refl, inl refl)
                 ]),
               λ b block there.
                 let there3 : get_elem? way.borrow-fill.new b ≡ Some block =
@@ -975,13 +981,13 @@ impl-Manager-end-returns-clause-happens known _ =
       ap (λ (it : Job). it.ticket) (same_at old.jobs at gone found.1) ∙ found.2,
       ap (λ it. it.jobs) known.end-self ∙ known.remove-job.ensures.rest,
       ap length requests_ ∙ parts.0, ap length blocks_ ∙ parts.1,
-      subst (EndedRequests well job old.requests) (sym requests_) parts.2,
-      subst (EndedBlocks size well job old.requests old.blocks) (sym blocks_) parts.3)
+      subst (EndedRequests well letter job old.requests) (sym requests_) parts.2,
+      subst (EndedBlocks size well letter job old.requests old.blocks) (sym blocks_) parts.3)
 
 -- If the work came right after the blocks that are done, `end` took the way that fills them. So the
 -- rules for the new state say that each completed block holds the right text.
-pub impl-Manager-end-returns-clause-useful {𝓁} : impl-Manager-end-returns-clause-useful-goal {𝓁}
-impl-Manager-end-returns-clause-useful known _ well =
+pub impl-Manager-finish-returns-clause-useful {𝓁} : impl-Manager-finish-returns-clause-useful-goal {𝓁}
+impl-Manager-finish-returns-clause-useful known _ well =
     let old = known.args.self.old in
     let size = old.size in
     let job = known.remove-job.result in
@@ -993,12 +999,12 @@ impl-Manager-end-returns-clause-useful known _ well =
     let theirs = known.request-of.ensures.found i known.in-Some-request.is in
     let ticket : request.ticket ≡ job.request =
       ap (λ (it : Request). it.ticket) (same_at old.requests i here theirs.1) ∙ theirs.2 in
-    let after = (impl-Manager-end-invariant_of-self-3 known.at-invariant_of-self-3).ok in
+    let after = (impl-Manager-finish-invariant_of-self-3 known.at-invariant_of-self-3).ok in
     let was = known.ranges.self-invariant.ok in
     let found = known.job-at.ensures.found at known.in-Some.is in
     let gone : get_elem? old.jobs at ≡ Some job = known.remove-job.ensures.value in
     (at, job, gone, ap (λ (it : Job). it.ticket) (same_at old.jobs at gone found.1) ∙ found.2,
-      λ j mine at2 of unbroken from less fits long alone k b at3 past.
+      λ j mine at2 of unbroken from less fits long letter alone k b at3 past.
         let which : i ≡ j = was.one_ticket i j request mine here at2 (ticket ∙ sym of) in
         let same : request ≡ mine = same_at old.requests i here (ap (get_elem? old.requests) which ∙ at2) in
         elim known.if-whole.branch [
@@ -1021,12 +1027,14 @@ impl-Manager-end-returns-clause-useful known _ well =
               | inl all ↦ let a = way.if-whole.is in let c = all.whole-is in grind_qf only (a, c)
               | inr not_ ↦ elim not_.not-then-well.branch [
                 | inl one ↦ let a = one.if-well.is in grind_qf only (a, well)
-                | inr (inl one) ↦ let a = one.if-not-broken.is in grind_qf only (a, unbroken2)
-                | inr (inr (inl one)) ↦ one.if-from-done.is from2
-                | inr (inr (inr (inl one))) ↦ let a = one.if-to-asked.is in omega (a, fits2)
-                | inr (inr (inr (inr (inl one)))) ↦
+                | inr (inl one) ↦
+                  let a = one.if-same_letter.is in let b = one.same_letter.ensures.useful letter in grind_qf only (a, b)
+                | inr (inr (inl one)) ↦ let a = one.if-not-broken.is in grind_qf only (a, unbroken2)
+                | inr (inr (inr (inl one))) ↦ one.if-from-done.is from2
+                | inr (inr (inr (inr (inl one)))) ↦ let a = one.if-to-asked.is in omega (a, fits2)
+                | inr (inr (inr (inr (inr (inl one))))) ↦
                   let a = one.if-to-len.is in let is = one.len.ensures.value in omega (a, is, long2)
-                | inr (inr (inr (inr (inr one)))) ↦
+                | inr (inr (inr (inr (inr (inr one))))) ↦
                   let bad = one.none_before.ensures.one one.if-none_before.is in
                   let past2 = alone bad.0 bad.1 (ap (λ all. get_elem? all.jobs bad.0) known.end-self ∙ bad.2) bad.3 bad.4 in
                   let early = bad.5 in
@@ -1100,7 +1108,66 @@ impl-Manager-clear-invariant_of-self known =
         was.only_operator.1);
     }
 
+-- ---- Blocks for other managers
+
+pub shared-each-preserved {𝓁} : shared-each-preserved-goal {𝓁}
+shared-each-preserved known k less =
+    elim (same_or_not k known.each.count) [
+      | inl same ↦
+        let last : (b : ℕ) × (block : Block) × (get_elem? known.args.list.now known.each.count ≡ Some b)
+            × (get_elem? known.args.blocks.now b ≡ Some block) × (block.public ≡ true) =
+          (known.element-list.value, known.element-blocks.value, known.element-list.is, known.element-blocks.is,
+            known.if-not-public.is) in
+        subst (λ n. (b : ℕ) × (block : Block) × (get_elem? known.args.list.now n ≡ Some b)
+          × (get_elem? known.args.blocks.now b ≡ Some block) × (block.public ≡ true)) (sym same) last
+      | inr apart ↦ known.each.invariant k (let is = known.count.is in omega (less, is, apart))
+    ]
+
+-- The list of work has each number once.
+pub impl-Manager-confirm-returns-then-not-sends-clause-late {𝓁}
+    : impl-Manager-confirm-returns-then-not-sends-clause-late-goal {𝓁}
+impl-Manager-confirm-returns-then-not-sends-clause-late known _ =
+    (known.end-self, λ i job at ticket.
+      let old = known.args.self.old in
+      let j = known.in-Some.field-0 in
+      let found = known.job-at.ensures.found j known.in-Some.is in
+      let here : get_elem? old.jobs j ≡ Some known.element-value.value =
+        grind_qf only (known.element-value.is, known.deref.ensures.value) in
+      let which : j ≡ i =
+        known.ranges.self-invariant.ok.one_job j i found.0 job found.1 at (found.2 ∙ sym ticket) in
+      let same : known.element-value.value ≡ job = same_at old.jobs j here (ap (get_elem? old.jobs) which ∙ at) in
+      ap (λ (it : Job). it.sends) (sym same) ∙ known.if-not-sends.is)
+
+pub impl-Manager-confirm-invariant_of-self {𝓁} : impl-Manager-confirm-invariant_of-self-goal {𝓁}
+impl-Manager-confirm-invariant_of-self known =
+    let old = known.args.self.old in
+    let was = known.ranges.self-invariant in
+    let ok2 = left_ok old.size old.blocks old.requests old.jobs known.borrow-remove.new old.next known.in-Some.field-0 was.ok
+      known.remove.ensures.rest in
+    record {
+      sized = was.sized; ok = ok2;
+      same_user = same_user_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
+      one_writer = one_writer_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
+      only_operator = was.only_operator;
+    }
+
 -- ---- Messages of other managers
+
+pub impl-Manager-accept-returns-then-not-use_once-clause-useful {𝓁}
+    : impl-Manager-accept-returns-then-not-use_once-clause-useful-goal {𝓁}
+impl-Manager-accept-returns-then-not-use_once-clause-useful known _ _ _ =
+    elim known.after-if-public_blocks-for_public-2.branch [
+      | inl way ↦
+        let public : known.deref.result.now ≡ known.args.self.old.public = grind_qf only (known.deref.ensures.value) in
+        inr (inr (inr (known.public_blocks.result, way.if-public_blocks-for_public.is,
+          subst (λ all. IsPublic known.args.self.old.size all known.args.tokens.now known.public_blocks.result) public
+            known.public_blocks.ensures.right)))
+      | inr way ↦ elim (way.use_once.ensures.useful way.if-not-use_once.is) [
+        | inl used ↦ inl used
+        | inr (inl long) ↦ inr (inl long)
+        | inr (inr full) ↦ inr (inr (inl full))
+        ]
+    ]
 
 pub once-knows-returns-clause-exact {𝓁} : once-knows-returns-clause-exact-goal {𝓁}
 once-knows-returns-clause-exact known =
@@ -1292,7 +1359,8 @@ read-one-returns-clause-step known =
       | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ inl way.end-manager
       | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ elim way.match-send.branch [
         | inl it ↦
-          inr (begins _ _ _, (way.send.ensures.happens it.in-Some-send.field-0 it.in-Some-send.is).7)
+          let did = way.send.ensures.happens it.in-Some-send.field-0 it.in-Some-send.is in
+          inr (sends _ _ _ _ did.2.blocks _, (did, refl))
         | inr it ↦ inl (way.send.ensures.unchanged it.in-None-send.is)
         ]
       | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦ elim way.match-receive.branch [
@@ -1301,12 +1369,20 @@ read-one-returns-clause-step known =
         | inr (inr it) ↦ inl (way.receive.ensures.unchanged (λ _ is. let a = it.in-Unknown-receive.is in grind_qf only (a, is)))
         ]
       | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦ elim way.if-accept.branch [
-        | inl it ↦ inr (accepts _ _ _ _, way.accept.ensures.happens it.if-accept.is)
+        | inl it ↦ inr (accepts _ _ _ _ _, way.accept.ensures.happens it.if-accept.is)
         | inr it ↦ inl (way.accept.ensures.unchanged it.if-accept.is)
         ]
-      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))))) ↦ elim way.if-discard.branch [
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦ elim way.if-discard.branch [
         | inl it ↦ inr (discards _ _, way.discard.ensures.happens it.if-discard.is)
         | inr it ↦ inl (way.discard.ensures.late it.if-discard.is).0
+        ]
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦ elim way.if-confirm.branch [
+        | inl it ↦ inr (confirms _, way.confirm.ensures.happens it.if-confirm.is)
+        | inr it ↦ inl (way.confirm.ensures.late it.if-confirm.is).0
+        ]
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))))))) ↦ elim way.if-arrive.branch [
+        | inl it ↦ let did = way.arrive.ensures.happens it.if-arrive.is in inr (arrives _ did.4.request _ _, (did, refl))
+        | inr it ↦ inl (way.arrive.ensures.unchanged it.if-arrive.is)
         ]
     ]
 

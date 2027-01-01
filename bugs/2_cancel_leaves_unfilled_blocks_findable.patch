@@ -1,13 +1,13 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -631,52 +631,6 @@
+@@ -646,52 +646,6 @@
        only_operator = (was.only_operator.0,
          subst (PublicRequests old.size old.public) (sym known.remove.ensures.rest)
            (public_left old.size old.public old.requests i was.only_operator.1));
 -    }
 -
--pub impl-Manager-begin-invariant_of-self {𝓁} : impl-Manager-begin-invariant_of-self-goal {𝓁}
--impl-Manager-begin-invariant_of-self known =
+-pub impl-Manager-work-invariant_of-self {𝓁} : impl-Manager-work-invariant_of-self-goal {𝓁}
+-impl-Manager-work-invariant_of-self known =
 -    let old = known.args.self.old in
 -    let was = known.ranges.self-invariant in
 -    let size = old.size in
@@ -31,7 +31,7 @@
 -    let fits : to ≤ length request.blocks * size = let a = known.if-to-room.is in omega in
 -    let job : Job = record {
 -      ticket = old.next; request = known.args.ticket; user = known.to_vec.result; blocks = known.to_vec-2.result;
--      from = request.asked; to = to } in
+-      from = request.asked; to = to; sends = known.args.sends; letter = known.args.letter } in
 -    let work = job_ok size old.blocks old.requests old.jobs old.next was.ok i request here job (sym ticket) user blocks_ refl in
 -    let older = was.ok.request_tickets i request here in
 -    let ok1 = asked_ok size old.blocks old.requests old.jobs old.next was.ok i request here to known.if-to-asked.is fits in
@@ -55,7 +55,7 @@
  -- The rules after work left the list.
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -683,6 +683,7 @@
+@@ -689,6 +689,7 @@
          let begun = self.next;
          self.next += 1;
          self.requests[at].asked = to;

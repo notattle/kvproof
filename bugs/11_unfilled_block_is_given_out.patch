@@ -1,13 +1,13 @@
 --- a/blocks/proofs/Invariants.antt
 +++ b/blocks/proofs/Invariants.antt
-@@ -4,13 +4,19 @@ mod invariants ⦃this_target : ThisTarget⦄ where
+@@ -4,13 +4,19 @@
  from Rattle.blocks.crate.given use
      choose-given, count_idle-given, fill-given, find-given, forget-given, hand_out-given, impl-Manager-job-given,
      impl-Manager-look-given, impl-Manager-new-given, impl-Manager-none_before-given, impl-Manager-request-given,
 -    impl-Manager-used-given, impl-Manager-wait-given, impl-Manager-accepted-given, mark-given, pick-given,
 +    impl-Manager-unfilled-given, impl-Manager-used-given, impl-Manager-wait-given, impl-Manager-accepted-given, mark-given, pick-given,
-     once-knows-given, once-lowest-given, once-place-given, once-used-given, public_blocks-given, read-answer-given
- from Rattle.blocks.specs use CanUse, Knows, Right, Steps, WillFill, emptied, handed, has, in_jobs, in_requests, made, unmarked
+     once-knows-given, once-lowest-given, once-place-given, once-used-given, public_blocks-given, read-answer-given, shared-given
+ from Rattle.blocks.specs use CanUse, FirstPublic, Knows, Right, Steps, WillFill, emptied, handed, has, in_jobs, in_requests, made, unmarked
  from RattleGenerated.Prelude use
      None, Some, [], cond, drop, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
  from native.List use get_elem?, get_or
@@ -23,7 +23,7 @@
  public_blocks = record {
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -418,13 +418,30 @@ impl Manager {
+@@ -465,13 +465,30 @@
              let next = end + self.size;
              match find(&self.blocks, user, &tokens[..next]) {
                  Some(block) => found.push(block),

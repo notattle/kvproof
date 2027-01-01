@@ -1,0 +1,118 @@
+mod Messages where
+
+from Rattle.blocks.specs use Message, StillUsed, Used, without
+from Rattle.blocks.types use Accepted, once-Sender as Sender
+from Rattle.blocks.crate.proofs.Copies use same_place
+from Rattle.blocks.crate.proofs.Lemmas use left_at, pushed_at
+from RattleGenerated.Prelude use List, Some, [], inl, inr, ℕ, ◌++◌, ◌≡◌, ◌∷◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- No message starts two transfers
+
+pub record Counted (accepted : List Accepted) (senders : List Sender)
+    (transfers : List Message) : Type 0 where
+  pub used : (i : ℕ) (one : Accepted) → get_elem? accepted i ≡ Some one → Used one.sender one.number senders
+  pub used_too : (i : ℕ) (one : Message) → get_elem? transfers i ≡ Some one → Used one.sender one.number senders
+  pub one_place : (i j : ℕ) (one other : Accepted) → get_elem? accepted i ≡ Some one → get_elem? accepted j ≡ Some other
+      → one.sender ≡ other.sender → one.number ≡ other.number → i ≡ j
+  pub apart : (i j : ℕ) (one : Accepted) (other : Message) → get_elem? accepted i ≡ Some one
+      → get_elem? transfers j ≡ Some other → one.sender ≡ other.sender → one.number ≡ other.number → ⊥
+  pub once : (i j : ℕ) (one other : Message) → get_elem? transfers i ≡ Some one → get_elem? transfers j ≡ Some other
+      → one.sender ≡ other.sender → one.number ≡ other.number → i ≡ j
+
+pub used_as : {senders : List Sender} {name name2 : List ℕ} {number number2 : ℕ} → name ≡ name2 → number ≡ number2
+    → Used name number senders → Used name2 number2 senders
+used_as {senders} {name} {name2} {number} {number2} a b it =
+    subst (λ n. Used name2 n senders) b (subst (λ list. Used list number senders) a it)
+
+mod _ (accepted : List Accepted) (senders : List Sender) (transfers : List Message)
+    (counted : Counted accepted senders transfers) where
+  pub accepted_one : (new : Accepted) (senders2 : List Sender) → (Used new.sender new.number senders → ⊥)
+      → Used new.sender new.number senders2 → StillUsed senders senders2
+      → Counted (accepted ++ [ new ]) senders2 transfers
+  accepted_one new senders2 fresh now_ still = record {
+    used = λ i one at. elim (pushed_at accepted new i at) [
+      | inl last ↦ subst (λ (it : Accepted). Used it.sender it.number senders2) (sym last.1) now_
+      | inr old ↦ still one.sender one.number (counted.used i one old)
+    ];
+    used_too = λ i one at. still one.sender one.number (counted.used_too i one at);
+    one_place = λ i j one other at at2 same same2. elim (pushed_at accepted new i at) [
+      | inl last ↦ elim (pushed_at accepted new j at2) [
+        | inl last2 ↦ last.0 ∙ sym last2.0
+        | inr old2 ↦
+          absurd (fresh (used_as (sym same ∙ ap (λ (it : Accepted). it.sender) last.1)
+            (sym same2 ∙ ap (λ (it : Accepted). it.number) last.1) (counted.used j other old2)))
+        ]
+      | inr old ↦ elim (pushed_at accepted new j at2) [
+        | inl last2 ↦
+          absurd (fresh (used_as (same ∙ ap (λ (it : Accepted). it.sender) last2.1)
+            (same2 ∙ ap (λ (it : Accepted). it.number) last2.1) (counted.used i one old)))
+        | inr old2 ↦ counted.one_place i j one other old old2 same same2
+        ]
+    ];
+    apart = λ i j one other at at2 same same2. elim (pushed_at accepted new i at) [
+      | inl last ↦
+        fresh (used_as (sym same ∙ ap (λ (it : Accepted). it.sender) last.1)
+          (sym same2 ∙ ap (λ (it : Accepted). it.number) last.1) (counted.used_too j other at2))
+      | inr old ↦ counted.apart i j one other old at2 same same2
+    ];
+    once = counted.once;
+  }
+
+  pub gone_one : (i : ℕ) → Counted (without i accepted) senders transfers
+  gone_one i = record {
+    used = λ j one at. counted.used (left_at accepted i j at).0 one (left_at accepted i j at).1;
+    used_too = counted.used_too;
+    one_place = λ j j2 one other at at2 same same2.
+      let a = left_at accepted i j at in
+      let b = left_at accepted i j2 at2 in
+      same_place i j j2 a.0 b.0 a.2 b.2 (counted.one_place a.0 b.0 one other a.1 b.1 same same2);
+    apart = λ j j2 one other at. counted.apart (left_at accepted i j at).0 j2 one other (left_at accepted i j at).1;
+    once = counted.once;
+  }
+
+  pub taken_one : (i : ℕ) (one : Accepted) (new : Message) → get_elem? accepted i ≡ Some one → one.sender ≡ new.sender
+      → one.number ≡ new.number → Counted (without i accepted) senders (transfers ++ [ new ])
+  taken_one i one new here name number =
+      let less = gone_one i in
+      record {
+        used = less.used; one_place = less.one_place;
+        used_too = λ j it at. elim (pushed_at transfers new j at) [
+          | inl last ↦
+            subst (λ (it : Message). Used it.sender it.number senders) (sym last.1) (used_as name number (counted.used i one here))
+          | inr old ↦ counted.used_too j it old
+        ];
+        apart = λ j j2 it other at at2 same same2. elim (pushed_at transfers new j2 at2) [
+          | inl last ↦
+            let was = left_at accepted i j at in
+            let is = counted.one_place was.0 i it one was.1 here
+              (same ∙ ap (λ (m : Message). m.sender) last.1 ∙ sym name)
+              (same2 ∙ ap (λ (m : Message). m.number) last.1 ∙ sym number) in
+            elim was.2 [ | inl x ↦ omega (x.0, x.1, is) | inr x ↦ omega (x.0, x.1, is) ]
+          | inr old ↦ less.apart j j2 it other at old same same2
+        ];
+        once = λ j j2 it other at at2 same same2. elim (pushed_at transfers new j at) [
+          | inl last ↦ elim (pushed_at transfers new j2 at2) [
+            | inl last2 ↦ last.0 ∙ sym last2.0
+            | inr old2 ↦
+              absurd (counted.apart i j2 one other here old2
+                (name ∙ sym (ap (λ (m : Message). m.sender) last.1) ∙ same)
+                (number ∙ sym (ap (λ (m : Message). m.number) last.1) ∙ same2))
+            ]
+          | inr old ↦ elim (pushed_at transfers new j2 at2) [
+            | inl last2 ↦
+              absurd (counted.apart i j one it here old
+                (name ∙ sym (ap (λ (m : Message). m.sender) last2.1) ∙ sym same)
+                (number ∙ sym (ap (λ (m : Message). m.number) last2.1) ∙ sym same2))
+            | inr old2 ↦ counted.once j j2 it other old old2 same same2
+            ]
+        ];
+      }
+
+pub recounted : {accepted accepted2 : List Accepted} {senders senders2 : List Sender}
+    {transfers : List Message} → accepted2 ≡ accepted → senders2 ≡ senders → Counted accepted senders transfers
+    → Counted accepted2 senders2 transfers
+recounted {accepted} {accepted2} {senders} {senders2} {transfers} a b it =
+    subst (λ all. Counted accepted2 all transfers) (sym b) (subst (λ all. Counted all senders transfers) (sym a) it)
+

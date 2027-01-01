@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -750,7 +750,7 @@
+         }
+     {
+         let Some(at) = self.job(number) else {
+-            return false;
++            return number < self.next;
+         };
+         if !self.jobs[at].sends {
+             return false;

@@ -1,0 +1,41 @@
+--- a/blocks/proofs/Lib.antt
++++ b/blocks/proofs/Lib.antt
+@@ -11,7 +11,7 @@
+ 
+ from Prim.Native.Nat use suc, zero
+ from Rattle.blocks.crate.needs use
+-    impl-Manager-accept-returns-then-not-use_once-clause-useful-goal, impl-Manager-confirm-invariant_of-self-goal,
++    impl-Manager-accept-returns-then-not-use_once-clause-useful-goal,
+     impl-Manager-confirm-returns-then-not-sends-clause-late-goal, shared-each-preserved-goal,
+     impl-Manager-accepted-returns-clause-none-goal, impl-Manager-clear-returns-clause-happens-goal,
+     impl-Manager-finish-returns-clause-happens-goal, read-answer-each-init-goal, read-answer-each-preserved-goal,
+@@ -1138,19 +1138,6 @@
+       let same : known.element-value.value ≡ job = same_at old.jobs j here (ap (get_elem? old.jobs) which ∙ at) in
+       ap (λ (it : Job). it.sends) (sym same) ∙ known.if-not-sends.is)
+ 
+-pub impl-Manager-confirm-invariant_of-self {𝓁} : impl-Manager-confirm-invariant_of-self-goal {𝓁}
+-impl-Manager-confirm-invariant_of-self known =
+-    let old = known.args.self.old in
+-    let was = known.ranges.self-invariant in
+-    let ok2 = left_ok old.size old.blocks old.requests old.jobs known.borrow-remove.new old.next known.in-Some.field-0 was.ok
+-      known.remove.ensures.rest in
+-    record {
+-      sized = was.sized; ok = ok2;
+-      same_user = same_user_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
+-      one_writer = one_writer_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
+-      only_operator = was.only_operator;
+-    }
+-
+ -- ---- Messages of other managers
+ 
+ pub impl-Manager-accept-returns-then-not-use_once-clause-useful {𝓁}
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -755,7 +755,6 @@
+         if !self.jobs[at].sends {
+             return false;
+         }
+-        self.jobs.remove(at);
+         true
+     }
+ 

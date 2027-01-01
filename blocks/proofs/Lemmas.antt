@@ -229,6 +229,7 @@ set_ok size blocks blocks2 requests jobs next i request request2 ok at ticket ne
         let old = was j it at2 in
         subst (λ n. n < next) (sym old.2) (ok.request_tickets j old.0 old.1);
       job_tickets = ok.job_tickets;
+      one_job = ok.one_job;
       one_ticket = λ j j2 one other at2 at3 same.
         let old = was j one at2 in
         let old2 = was j2 other at3 in
@@ -252,6 +253,7 @@ mod _ (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List 
       | inr old ↦ let less = ok.request_tickets i it old in omega
     ];
     job_tickets = λ i job at. let less = ok.job_tickets i job at in (omega (less.0), omega (less.1));
+    one_job = ok.one_job;
     one_ticket = λ i j one other at at2 same.
       elim (pushed_at requests request i at) [
         | inl last ↦ elim (pushed_at requests request j at2) [
@@ -287,6 +289,23 @@ mod _ (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List 
         (omega (is), omega (is2, of))
       | inr old ↦ let less = ok.job_tickets i it old in (omega (less.0), omega (less.1))
     ];
+    one_job = λ i j one other at at2 same.
+      elim (pushed_at jobs job i at) [
+        | inl last ↦ elim (pushed_at jobs job j at2) [
+          | inl last2 ↦ last.0 ∙ sym last2.0
+          | inr old2 ↦
+            let less = (ok.job_tickets j other old2).0 in
+            let is = ap (λ (it : Job). it.ticket) last.1 ∙ ticket in
+            absurd omega
+          ]
+        | inr old ↦ elim (pushed_at jobs job j at2) [
+          | inl last2 ↦
+            let less = (ok.job_tickets i one old).0 in
+            let is = ap (λ (it : Job). it.ticket) last2.1 ∙ ticket in
+            absurd omega
+          | inr old2 ↦ ok.one_job i j one other old old2 same
+          ]
+      ];
     one_ticket = ok.one_ticket;
   }
 
@@ -296,6 +315,7 @@ mod _ (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List 
     jobs_ok = ok.jobs_ok;
     request_tickets = λ j it at. let old = left_at requests i j at in ok.request_tickets old.0 it old.1;
     job_tickets = ok.job_tickets;
+    one_job = ok.one_job;
     one_ticket = λ j j2 one other at at2 same.
       let old = left_at requests i j at in
       let old2 = left_at requests i j2 at2 in
@@ -318,6 +338,20 @@ mod _ (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List 
     jobs_ok = λ j it at. let old = left_at jobs i j at in ok.jobs_ok old.0 it old.1;
     request_tickets = ok.request_tickets;
     job_tickets = λ j it at. let old = left_at jobs i j at in ok.job_tickets old.0 it old.1;
+    one_job = λ j j2 one other at at2 same.
+      let old = left_at jobs i j at in
+      let old2 = left_at jobs i j2 at2 in
+      let is : old.0 ≡ old2.0 = ok.one_job old.0 old2.0 one other old.1 old2.1 same in
+      elim old.2 [
+        | inl before ↦ elim old2.2 [
+          | inl before2 ↦ omega (is, before.1, before2.1)
+          | inr after2 ↦ absurd (omega (is, before.0, before.1, after2.0, after2.1))
+          ]
+        | inr after ↦ elim old2.2 [
+          | inl before2 ↦ absurd (omega (is, after.0, after.1, before2.0, before2.1))
+          | inr after2 ↦ omega (is, after.1, after2.1)
+          ]
+      ];
     one_ticket = ok.one_ticket;
   }
 
@@ -335,6 +369,7 @@ mod _ (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List 
     request_tickets = ok.request_tickets;
     job_tickets = ok.job_tickets;
     one_ticket = ok.one_ticket;
+    one_job = ok.one_job;
   }
 
   mod _ (i : ℕ) (request : Request) (at : get_elem? requests i ≡ Some request) where

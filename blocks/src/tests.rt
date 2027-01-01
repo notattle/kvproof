@@ -127,10 +127,10 @@ fn begin(manager: &mut Manager, request: u64, to: usize) -> u64 {
     ticket(&answer, 1)
 }
 
-/// The work, the user and the tokens. `None` if the manager refuses.
+/// The work, the user, the tokens, and how many of the blocks are for everybody. `None` if the manager refuses.
 #[partial]
 #[unconfined]
-fn send(manager: &mut Manager, request: u64, count: usize) -> Option<(u64, Vec<u8>, Vec<u32>)> {
+fn send(manager: &mut Manager, request: u64, count: usize) -> Option<(u64, Vec<u8>, Vec<u32>, usize)> {
     let mut message = ticket_message(10, request);
     small(&mut message, count);
     let answer = read::answer(manager, &message);
@@ -140,10 +140,11 @@ fn send(manager: &mut Manager, request: u64, count: usize) -> Option<(u64, Vec<u
     assert!(answer[0] == SENT);
     let at = 13 + number(&answer, 9);
     let mut tokens = Vec::new();
-    for token in list(&answer, at) {
+    let public = answer.len() - 4;
+    for token in list(&answer[..public], at) {
         tokens.push(token as u32);
     }
-    Some((ticket(&answer, 1), answer[13..at].to_vec(), tokens))
+    Some((ticket(&answer, 1), answer[13..at].to_vec(), tokens, number(&answer, public)))
 }
 
 /// The answer to `receive`, as bytes.
@@ -171,11 +172,43 @@ fn discard(manager: &mut Manager, sender: &[u8], number: u64) -> u8 {
     answer[0]
 }
 
+/// The sender's answer to a receiver that copied the blocks.
+#[partial]
+#[unconfined]
+fn confirm(manager: &mut Manager, number: u64) -> bool {
+    let answer = read::answer(manager, &ticket_message(14, number));
+    assert!(answer == vec![DONE] || answer == vec![REFUSED]);
+    answer[0] == DONE
+}
+
+/// Ends a transfer after the sender's yes.
+#[partial]
+#[unconfined]
+fn arrive(manager: &mut Manager, work: u64, sender: &[u8], number: u64) -> u8 {
+    let mut message = ticket_message(15, work);
+    small(&mut message, sender.len());
+    message.extend_from_slice(sender);
+    message.extend_from_slice(&number.to_le_bytes());
+    let answer = read::answer(manager, &message);
+    assert!(answer == vec![DONE] || answer == vec![UNKNOWN]);
+    answer[0]
+}
+
 /// Whether a request of `user` may use this message, which another manager made `for_user`.
 #[partial]
 #[unconfined]
 fn accept(
     manager: &mut Manager, user: &[u8], tokens: &[u32], for_user: &[u8], for_tokens: &[u32], sender: &[u8], number: u64,
+) -> bool {
+    accept_public(manager, user, tokens, for_user, for_tokens, 0, sender, number)
+}
+
+/// The same, if the first `public` blocks of the sender are for everybody.
+#[partial]
+#[unconfined]
+fn accept_public(
+    manager: &mut Manager, user: &[u8], tokens: &[u32], for_user: &[u8], for_tokens: &[u32], public: usize, sender: &[u8],
+    number: u64,
 ) -> bool {
     let mut message = vec![12];
     small(&mut message, user.len());
@@ -184,6 +217,7 @@ fn accept(
     small(&mut message, for_user.len());
     message.extend_from_slice(for_user);
     words(&mut message, for_tokens);
+    small(&mut message, public);
     small(&mut message, sender.len());
     message.extend_from_slice(sender);
     message.extend_from_slice(&number.to_le_bytes());
@@ -590,8 +624,8 @@ fn a_transfer_carries_the_context_of_one_user_to_the_same_user() {
     assert!(send(&mut sender, from, 4).is_none());
     let step = begin(&mut sender, from, 4);
     end(&mut sender, step, true);
-    let (sending, user, tokens) = send(&mut sender, from, 4).unwrap();
-    assert!(user == ANA.to_vec() && tokens == vec![1, 2, 3, 4]);
+    let (sending, user, tokens, public) = send(&mut sender, from, 4).unwrap();
+    assert!(public == 0 && user == ANA.to_vec() && tokens == vec![1, 2, 3, 4]);
     let (to, _) = start(&mut receiver, ANA, &[1, 2, 3, 4]);
     grow(&mut receiver, to, 2);
     assert!(accept(&mut receiver, ANA, &[1, 2, 3, 4], &user, &tokens, b"one", sending));
@@ -599,13 +633,81 @@ fn a_transfer_carries_the_context_of_one_user_to_the_same_user() {
     assert!(answer[0] == BEGUN);
     // Nobody finds a block that is still on its way.
     assert!(found(&mut receiver, ANA, &[1, 2, 3, 4]) == 0);
-    end(&mut receiver, ticket(&answer, 1), true);
+    assert!(confirm(&mut sender, sending));
+    assert!(arrive(&mut receiver, ticket(&answer, 1), b"one", sending) == DONE);
     assert!(found(&mut receiver, ANA, &[1, 2, 3, 4]) == 2 && found(&mut receiver, BEN, &[1, 2, 3, 4]) == 0);
     // The sender's blocks stay reserved until the transfer ended, also after the request stopped.
+    let (other, _, _, _) = send(&mut sender, from, 4).unwrap();
     stop(&mut sender, from);
     assert!(idle(&mut sender) == 2);
-    end(&mut sender, sending, true);
+    end(&mut sender, other, true);
     assert!(idle(&mut sender) == 4);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn the_sender_says_yes_once_and_only_while_it_holds_the_blocks() {
+    let mut manager = manager(4);
+    let (request, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    grow(&mut manager, request, 2);
+    let step = begin(&mut manager, request, 4);
+    // A step is no transfer.
+    assert!(!confirm(&mut manager, step));
+    end(&mut manager, step, true);
+    let (one, _, _, _) = send(&mut manager, request, 4).unwrap();
+    let (two, _, _, _) = send(&mut manager, request, 4).unwrap();
+    stop(&mut manager, request);
+    // The time of the second transfer ran out.
+    assert!(end(&mut manager, two, false) == DONE && !confirm(&mut manager, two));
+    assert!(idle(&mut manager) == 2 && confirm(&mut manager, one) && idle(&mut manager) == 4);
+    assert!(!confirm(&mut manager, one) && end(&mut manager, one, true) == UNKNOWN && !confirm(&mut manager, 99));
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_transfer_ends_well_only_with_the_yes_for_its_own_message() {
+    let mut manager = manager(4);
+    let (one, _) = start(&mut manager, ANA, &[1, 2, 3, 4]);
+    grow(&mut manager, one, 2);
+    assert!(accept(&mut manager, ANA, &[1, 2, 3, 4], ANA, &[1, 2, 3, 4], b"one", 1));
+    let work = ticket(&receive(&mut manager, one, 4, b"one", 1), 1);
+    // The yes for another message changes nothing.
+    assert!(arrive(&mut manager, work, b"two", 1) == UNKNOWN && arrive(&mut manager, work, b"one", 2) == UNKNOWN);
+    assert!(arrive(&mut manager, work, b"one", 1) == DONE && arrive(&mut manager, work, b"one", 1) == UNKNOWN);
+    assert!(found(&mut manager, ANA, &[1, 2, 3, 4]) == 2);
+    // Without a yes, nobody finds the blocks, also if the copy itself went well.
+    let (two, _) = start(&mut manager, BEN, &[1, 2, 3, 4]);
+    grow(&mut manager, two, 2);
+    assert!(accept(&mut manager, BEN, &[1, 2, 3, 4], BEN, &[1, 2, 3, 4], b"one", 2));
+    let work = ticket(&receive(&mut manager, two, 4, b"one", 2), 1);
+    assert!(end(&mut manager, work, true) == DONE && found(&mut manager, BEN, &[1, 2, 3, 4]) == 0);
+    // A step needs no yes, and takes none.
+    let (three, _) = start(&mut manager, BEN, &[5, 6]);
+    stop(&mut manager, two);
+    grow(&mut manager, three, 1);
+    let step = begin(&mut manager, three, 2);
+    assert!(arrive(&mut manager, step, b"one", 2) == UNKNOWN && end(&mut manager, step, true) == DONE);
+    assert!(found(&mut manager, BEN, &[5, 6]) == 1);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn a_receiver_shares_no_block_that_is_private_at_the_sender() {
+    let mut sender = manager_for(4, 2, &[1, 2]);
+    let (from, _) = start(&mut sender, ANA, &[1, 2, 3, 4]);
+    grow(&mut sender, from, 2);
+    let step = begin(&mut sender, from, 4);
+    end(&mut sender, step, true);
+    let (sending, user, tokens, public) = send(&mut sender, from, 4).unwrap();
+    assert!(public == 1);
+    // This manager would share both blocks.
+    let mut wider = manager_for(4, 2, &[1, 2, 3, 4]);
+    assert!(!accept_public(&mut wider, ANA, &[1, 2, 3, 4], &user, &tokens, public, b"one", sending));
+    let mut same = manager_for(4, 2, &[1, 2]);
+    assert!(accept_public(&mut same, ANA, &[1, 2, 3, 4], &user, &tokens, public, b"one", sending));
 }
 
 #[test]
@@ -687,7 +789,7 @@ fn nobody_finds_a_block_after_a_transfer_that_failed_or_was_cancelled() {
     stop(&mut manager, two);
     // Its blocks can still change, so nobody else gets them.
     assert!(idle(&mut manager) == 2);
-    end(&mut manager, cancelled, true);
+    assert!(arrive(&mut manager, cancelled, b"one", 2) == DONE);
     assert!(idle(&mut manager) == 4 && found(&mut manager, ANA, &[1, 2, 3, 4]) == 0);
 }
 
@@ -804,6 +906,8 @@ struct Seen {
     accepted: usize,
     again: usize,
     given_up: usize,
+    confirmed: usize,
+    arrived: usize,
 }
 
 const USERS: [&[u8]; 3] = [b"ana", b"ben", b""];
@@ -839,6 +943,14 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
             }
             if kind == 7 && !slow.tasks.is_empty() {
                 task = slow.tasks[slow.tasks.len() - 1].ticket;
+            }
+        }
+        // Work mostly ends in its own way: a step alone, and a transfer with the sender's yes.
+        let (mut sends, mut receives) = (dice.roll(16) == 0, dice.roll(16) == 0);
+        if let Some(at) = slow.task(task) {
+            if dice.roll(3) > 0 {
+                sends = slow.tasks[at].sends;
+                receives = slow.tasks[at].letter.is_some();
             }
         }
         match kind {
@@ -930,6 +1042,29 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
                     },
                 }
             }
+            7 | 8 if sends => {
+                // The sender's yes, mostly for a transfer that runs.
+                let expected = slow.confirm(task);
+                assert!(confirm(&mut manager, task) == expected);
+                seen.confirmed += expected as usize;
+            }
+            7 | 8 if receives => {
+                // The yes reaches the receiver, mostly for the right message.
+                let mut sender = USERS[dice.roll(3)].to_vec();
+                let mut number = 1 + dice.roll(20) as u64;
+                let mut expected = false;
+                if let Some(at) = slow.task(task) {
+                    if let Some((name, own)) = &slow.tasks[at].letter {
+                        if dice.roll(6) > 0 {
+                            sender = name.to_vec();
+                            number = *own;
+                        }
+                    }
+                    expected = slow.arrive(at, &sender, number);
+                }
+                assert!(arrive(&mut manager, task, &sender, number) == if expected { DONE } else { UNKNOWN });
+                seen.arrived += expected as usize;
+            }
             7 | 8 => {
                 let well = dice.roll(5) > 0;
                 let answer = end(&mut manager, task, well);
@@ -993,8 +1128,9 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
                 let sender = USERS[dice.roll(3)];
                 let number = 1 + dice.roll(20) as u64;
                 if dice.roll(6) > 0 {
-                    let expected = slow.accept(true, &user, &text, sender, number);
-                    assert!(accept(&mut manager, &user, &text, &user, &text, sender, number) == expected);
+                    let public = if dice.roll(4) > 0 { 9 } else { dice.roll(3) };
+                    let expected = slow.accept(true, &user, &text, public, sender, number);
+                    assert!(accept_public(&mut manager, &user, &text, &user, &text, public, sender, number) == expected);
                 }
                 let answer = receive(&mut manager, person, to, sender, number);
                 match slow.person(person) {
@@ -1042,8 +1178,9 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
             }
             let sender = USERS[dice.roll(3)];
             let number = 1 + dice.roll(6) as u64;
-            let expected = slow.accept(own_user == user && own_text == text, &user, &text, sender, number);
-            assert!(accept(&mut manager, &own_user, &own_text, &user, &text, sender, number) == expected);
+            let same = own_user == user && own_text == text;
+            let expected = slow.public_blocks(&own_text) <= 1 && slow.accept(same, &user, &text, 1, sender, number);
+            assert!(accept_public(&mut manager, &own_user, &own_text, &user, &text, 1, sender, number) == expected);
             seen.accepted += expected as usize;
             seen.again += (!expected && own_user == user && own_text == text) as usize;
         }
@@ -1072,17 +1209,18 @@ fn sequence(dice: &mut Dice, seen: &mut Seen) {
 #[unconfined]
 fn the_slow_model_agrees_on_100000_random_sequences() {
     let mut dice = Dice(88172645463325252);
-    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0, waits: 0, shared: 0, sent: 0, received: 0, accepted: 0, again: 0, given_up: 0 };
+    let mut seen = Seen { messages: 0, reused: 0, full: 0, cancelled: 0, failed: 0, late: 0, filled: 0, waits: 0, shared: 0, sent: 0, received: 0, accepted: 0, again: 0, given_up: 0, confirmed: 0, arrived: 0 };
     for _ in 0..100000 {
         sequence(&mut dice, &mut seen);
     }
     println!(
-        "100000 sequences, {} messages: {} blocks reused ({} of them public), {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end, {} waits, {} sent, {} received, {} messages accepted, {} refused the second time, {} given up",
-        seen.messages, seen.reused, seen.shared, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled, seen.waits, seen.sent, seen.received, seen.accepted, seen.again, seen.given_up
+        "100000 sequences, {} messages: {} blocks reused ({} of them public), {} times full, {} requests stopped, {} works failed, {} late messages, {} blocks filled at the end, {} waits, {} sent, {} received, {} messages accepted, {} refused the second time, {} given up, {} yes from a sender, {} arrived",
+        seen.messages, seen.reused, seen.shared, seen.full, seen.cancelled, seen.failed, seen.late, seen.filled, seen.waits, seen.sent, seen.received, seen.accepted, seen.again, seen.given_up, seen.confirmed, seen.arrived
     );
     assert!(seen.reused > 30000 && seen.full > 1000 && seen.cancelled > 1000 && seen.failed > 1000 && seen.late > 1000);
     assert!(seen.waits > 1000 && seen.shared > 1000 && seen.reused > seen.shared + 1000);
     assert!(seen.sent > 1000 && seen.received > 1000 && seen.accepted > 1000 && seen.again > 1000 && seen.given_up > 1000);
+    assert!(seen.confirmed > 1000 && seen.arrived > 1000);
 }
 
 #[test]

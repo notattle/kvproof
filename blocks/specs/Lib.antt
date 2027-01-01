@@ -1,9 +1,9 @@
 -- The words that the contracts in src/lib.rt use.
 
 from Prim.Native.Nat use suc, zero
-from Rattle.blocks.types use Accepted, Block, Job, Manager, Request, once-Sender as Sender
+from Rattle.blocks.types use Accepted, Block, Job, Letter, Manager, Request, once-Sender as Sender
 from RattleGenerated.Prelude use
-    Bool, List, Some, [], cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_or, set
 
 -- ---- Who may use a block
@@ -116,6 +116,8 @@ pub record Ok (size : ℕ) (blocks : List Block) (requests : List Request) (jobs
   pub job_tickets : (i : ℕ) (job : Job) → get_elem? jobs i ≡ Some job → (job.ticket < next) × (job.request < next)
   pub one_ticket : (i j : ℕ) (one other : Request) → get_elem? requests i ≡ Some one → get_elem? requests j ≡ Some other
       → one.ticket ≡ other.ticket → i ≡ j
+  pub one_job : (i j : ℕ) (one other : Job) → get_elem? jobs i ≡ Some one → get_elem? jobs j ≡ Some other
+      → one.ticket ≡ other.ticket → i ≡ j
 
 -- All users of a block that isn't public are the same user.
 abbrev pub SameUser : List Block → List Request → List Job → Type 0
@@ -150,6 +152,12 @@ OnlyOperator size operator blocks requests =
       → (length block.tokens ≤ length operator) × (block.tokens ≡ take (length block.tokens) operator))
     × ((i : ℕ) (request : Request) → get_elem? requests i ≡ Some request
       → IsPublic size operator request.tokens request.public)
+
+-- The first `count` blocks of this list are for everybody.
+abbrev pub FirstPublic : (count : ℕ) → List ℕ → List Block → Type 0
+FirstPublic count list blocks =
+    (k : ℕ) → k < count → (b : ℕ) × (block : Block) × (get_elem? list k ≡ Some b) × (get_elem? blocks b ≡ Some block)
+      × (block.public ≡ true)
 
 -- ---- Messages of other managers
 
@@ -218,15 +226,12 @@ pub record Context : Type 0 where
   pub user : List ℕ
   pub tokens : List ℕ
 
--- Where the context comes from that work writes: the engine computes it from the request's own text, or another
--- manager sent it.
-pub data Source : Type 0 where
-  own : Source
-  sent : Context → Source
-
-abbrev pub text_of : Source → Context → Context
-text_of own text = text
-text_of (sent text) _ = text
+-- What a sender gave away: for whom, which tokens, how many of the blocks are for everybody, and the blocks.
+pub record Content : Type 0 where
+  pub user : List ℕ
+  pub tokens : List ℕ
+  pub public : ℕ
+  pub blocks : List ℕ
 
 -- One message of another manager.
 pub record Message : Type 0 where
@@ -236,14 +241,20 @@ pub record Message : Type 0 where
 pub record World : Type 0 where
   -- What is at each place of each block.
   pub cells : (block place : ℕ) → Context
-  -- Whether a request, by its ticket, wrote there.
-  pub wrote : (ticket block place : ℕ) → Bool
+  -- Whether a step of a request, by its ticket, computed what is there.
+  pub computed : (ticket block place : ℕ) → Bool
+  -- Whether it came from another manager, with a transfer that ended well.
+  pub arrived : (ticket block place : ℕ) → Bool
+  -- Whether a transfer, by its number, copied something to there. That alone lets nobody read it.
+  pub copied : (work block place : ℕ) → Bool
+  -- The question of each transfer after its copy, and whether the sender said yes.
+  pub asked : (work : ℕ) → Option Letter
+  pub confirmed : (work : ℕ) → Bool
+  -- What each transfer to another manager gave away.
+  pub sent : (work : ℕ) → Option Content
   -- The text of each request, and how many blocks it reused. They stay after the request stopped.
   pub texts : (ticket : ℕ) → Context
   pub reused : (ticket : ℕ) → ℕ
-  pub sources : (work : ℕ) → Source
-  -- The context that each message really brings.
-  pub brings : (sender : List ℕ) (number : ℕ) → Context
   -- The message of each transfer that ever started.
   pub transfers : List Message
 
@@ -261,12 +272,17 @@ pub data Event : Type 0 where
   adds : (ticket : ℕ) (tokens : List ℕ) → Event
   -- Work of it begins, which writes up to `to`.
   begins : (ticket to work : ℕ) → Event
+  -- Another manager gets these tokens of a request, and a receiver that copied them gets its yes.
+  sends : (ticket : ℕ) (user tokens : List ℕ) (public : ℕ) (blocks : List ℕ) (work : ℕ) → Event
+  confirms : (work : ℕ) → Event
   -- A message with context of this user and these tokens is accepted, or given up again.
-  accepts : (user tokens sender : List ℕ) (number : ℕ) → Event
+  accepts : (user tokens : List ℕ) (public : ℕ) (sender : List ℕ) (number : ℕ) → Event
   discards : (sender : List ℕ) (number : ℕ) → Event
   -- A transfer begins, which writes what this message brings.
   receives : (ticket to : ℕ) (sender : List ℕ) (number work : ℕ) → Event
+  -- Work ends. A transfer ends well only after the sender of its message said yes.
   ends : (work : ℕ) (well : Bool) → Event
+  arrives : (work ticket : ℕ) (sender : List ℕ) (number : ℕ) → Event
   stops : (ticket : ℕ) → Event
   clears : Event
 
@@ -317,26 +333,43 @@ Adds ticket tokens old new =
     × (new.requests ≡ set old.requests i (with_tokens request tokens))
 
 -- The work holds all blocks of the request. It starts where the last work stopped, and stays inside the blocks.
-abbrev pub Works : Request → (i to work : ℕ) (old new : Manager) → Type 0
-Works request i to work old new =
+abbrev pub Works : Request → (i to work : ℕ) (sending : Bool) → Option Letter → (old new : Manager) → Type 0
+Works request i to work sending letter old new =
     (work ≡ old.next) × (new.next ≡ old.next + 1) × SameText old new × (new.blocks ≡ old.blocks)
     × (get_elem? old.requests i ≡ Some request) × (request.broken ≡ false) × (to ≤ length request.blocks * old.size)
     × (new.requests ≡ set old.requests i (with_asked request to))
     × (job : Job) × (new.jobs ≡ old.jobs ++ [ job ]) × (job.ticket ≡ work) × (job.request ≡ request.ticket)
     × (job.user ≡ request.user) × (job.blocks ≡ request.blocks) × (job.from ≡ request.asked) × (job.to ≡ to)
+    × (job.sends ≡ sending) × (job.letter ≡ letter) × (request.asked ≤ to)
 
 abbrev pub Begins : (ticket to work : ℕ) (old new : Manager) → Type 0
 Begins ticket to work old new =
-    SameMessages old new × (i : ℕ) × (request : Request) × (request.ticket ≡ ticket) × Works request i to work old new
+    SameMessages old new × (i : ℕ) × (request : Request) × (request.ticket ≡ ticket)
+    × Works request i to work false None old new
+
+-- Another manager gets these tokens of a request, which are all written. The work writes nothing.
+abbrev pub Sends : (ticket : ℕ) (user tokens : List ℕ) (public work : ℕ) (old new : Manager) → Type 0
+Sends ticket user tokens public work old new =
+    SameMessages old new × (i : ℕ) × (request : Request) × (request.ticket ≡ ticket) × (user ≡ request.user)
+    × (length tokens ≤ request.done) × (tokens ≡ take (length tokens) request.tokens)
+    × FirstPublic public request.blocks old.blocks × Works request i request.asked work true None old new
+
+-- A transfer to another manager is over. It was there until now.
+abbrev pub Confirms : (work : ℕ) (old new : Manager) → Type 0
+Confirms work old new =
+    (new.next ≡ old.next) × SameText old new × SameMessages old new × (new.blocks ≡ old.blocks)
+    × (new.requests ≡ old.requests)
+    × (i : ℕ) × (job : Job) × (get_elem? old.jobs i ≡ Some job) × (job.ticket ≡ work) × (job.sends ≡ true)
+    × (new.jobs ≡ without i old.jobs)
 
 -- No message that counted as used stops to. This one did not count as used before.
-abbrev pub Accepts : (user tokens sender : List ℕ) (number : ℕ) (old new : Manager) → Type 0
-Accepts user tokens sender number old new =
+abbrev pub Accepts : (user tokens : List ℕ) (public : ℕ) (sender : List ℕ) (number : ℕ) (old new : Manager) → Type 0
+Accepts user tokens public sender number old new =
     (new.next ≡ old.next) × SameText old new × (new.blocks ≡ old.blocks) × (new.requests ≡ old.requests)
     × (new.jobs ≡ old.jobs) × StillUsed old.messages.senders new.messages.senders
     × (Used sender number old.messages.senders → ⊥) × Used sender number new.messages.senders
     × (new.accepted
-      ≡ old.accepted ++ [ record { sender = sender; number = number; user = user; tokens = tokens } ])
+      ≡ old.accepted ++ [ record { sender = sender; number = number; user = user; tokens = tokens; public = public } ])
 
 abbrev pub Discards : (sender : List ℕ) (number : ℕ) (old new : Manager) → Type 0
 Discards sender number old new =
@@ -352,29 +385,40 @@ Receives ticket to sender number work old new =
     × (at : ℕ) × (one : Accepted) × (get_elem? old.accepted at ≡ Some one) × (one.sender ≡ sender) × (one.number ≡ number)
     × (new.accepted ≡ without at old.accepted)
     × (i : ℕ) × (request : Request) × (request.ticket ≡ ticket) × (request.user ≡ one.user) × (request.tokens ≡ one.tokens)
-    × Works request i to work old new
+    × (request.public ≤ one.public)
+    × Works request i to work false (Some (record { sender = sender; number = number })) old new
 
--- This work went well and came right after what its request had. So the request has more now.
-abbrev pub Completes : (well : Bool) → Job → Request → Type 0
-Completes well job request =
-    (well ≡ true) × (request.broken ≡ false) × (request.ticket ≡ job.request) × (job.from ≡ request.done)
+-- This work went well and came right after what its request had. So the request has more now. It brought this message,
+-- or it was a step and `letter` is `None`.
+abbrev pub Completes : (well : Bool) → Option Letter → Job → Request → Type 0
+Completes well letter job request =
+    (well ≡ true) × (job.letter ≡ letter) × (request.broken ≡ false) × (request.ticket ≡ job.request) × (job.from ≡ request.done)
     × (job.to ≤ request.asked)
 
 -- The work is gone. A request keeps all but what it has, and a block changes only if the work completed it.
-abbrev pub Ends : (work : ℕ) (well : Bool) (old new : Manager) → Type 0
-Ends work well old new =
+abbrev pub Finishes : (work : ℕ) (well : Bool) → Option Letter → (old new : Manager) → Type 0
+Finishes work well letter old new =
     (new.next ≡ old.next) × SameText old new × SameMessages old new
     × (i : ℕ) × (job : Job) × (get_elem? old.jobs i ≡ Some job) × (job.ticket ≡ work) × (new.jobs ≡ without i old.jobs)
     × (length new.requests ≡ length old.requests) × (length new.blocks ≡ length old.blocks)
     × ((j : ℕ) (request : Request) → get_elem? new.requests j ≡ Some request
       → (was : Request) × (get_elem? old.requests j ≡ Some was) × (request.ticket ≡ was.ticket)
         × (request.user ≡ was.user) × (request.tokens ≡ was.tokens) × (request.blocks ≡ was.blocks)
-        × ((request.done ≡ was.done) ⊎ (Completes well job was × (request.done ≡ job.to))))
+        × (request.asked ≡ was.asked)
+        × ((request.done ≡ was.done) ⊎ (Completes well letter job was × (request.done ≡ job.to))))
     × ((b : ℕ) (block : Block) → get_elem? new.blocks b ≡ Some block
       → (get_elem? old.blocks b ≡ Some block)
-        ⊎ ((j k : ℕ) × (request : Request) × (get_elem? old.requests j ≡ Some request) × Completes well job request
+        ⊎ ((j k : ℕ) × (request : Request) × (get_elem? old.requests j ≡ Some request) × Completes well letter job request
           × (get_elem? request.blocks k ≡ Some b) × (request.done < (k + 1) * old.size) × ((k + 1) * old.size ≤ job.to)
           × (block ≡ made request k true (take ((k + 1) * old.size) request.tokens) block.last)))
+
+-- A step fills blocks if it went well. A transfer ends this way only if it failed.
+abbrev pub Ends : (work : ℕ) (well : Bool) (old new : Manager) → Type 0
+Ends work well = Finishes work well None
+
+-- The sender of this message said yes, so the transfer fills its blocks.
+abbrev pub Arrives : (work : ℕ) (sender : List ℕ) (number : ℕ) (old new : Manager) → Type 0
+Arrives work sender number = Finishes work true (Some (record { sender = sender; number = number }))
 
 -- Work that still runs keeps its blocks.
 abbrev pub Stops : (ticket : ℕ) (old new : Manager) → Type 0
@@ -398,10 +442,14 @@ Does (starts user tokens ticket blocks) = Starts user tokens ticket blocks
 Does (grows ticket given) = Grows ticket given
 Does (adds ticket tokens) = Adds ticket tokens
 Does (begins ticket to work) = Begins ticket to work
-Does (accepts user tokens sender number) = Accepts user tokens sender number
+Does (sends ticket user tokens public blocks work) = λ old new.
+    (it : Sends ticket user tokens public work old new) × (it.2.blocks ≡ blocks)
+Does (confirms work) = Confirms work
+Does (accepts user tokens public sender number) = Accepts user tokens public sender number
 Does (discards sender number) = Discards sender number
 Does (receives ticket to sender number work) = Receives ticket to sender number work
 Does (ends work well) = Ends work well
+Does (arrives work ticket sender number) = λ old new. (it : Arrives work sender number old new) × (it.4.request ≡ ticket)
 Does (stops ticket) = Stops ticket
 Does clears = Clears
 
@@ -415,51 +463,109 @@ pub data Steps : Manager → Manager → Type 0 where
 
 -- ---- What the events do to the real memory
 
-abbrev pub effect : Event → Manager → World → World
-effect (starts user tokens ticket blocks) _ w = record {
-  cells = w.cells; wrote = w.wrote; texts = put ticket (record { user = user; tokens = tokens }) w.texts;
-  reused = put ticket (length blocks) w.reused; sources = w.sources; brings = w.brings; transfers = w.transfers }
-effect (adds ticket tokens) _ w = record {
-  cells = w.cells; wrote = w.wrote;
+abbrev pub effect : Event → World → World
+effect (starts user tokens ticket blocks) w = record {
+  cells = w.cells; computed = w.computed; arrived = w.arrived; copied = w.copied; asked = w.asked;
+  confirmed = w.confirmed; sent = w.sent; texts = put ticket (record { user = user; tokens = tokens }) w.texts;
+  reused = put ticket (length blocks) w.reused; transfers = w.transfers }
+effect (adds ticket tokens) w = record {
+  cells = w.cells; computed = w.computed; arrived = w.arrived; copied = w.copied; asked = w.asked;
+  confirmed = w.confirmed; sent = w.sent;
   texts = put ticket (record { user = (w.texts ticket).user; tokens = (w.texts ticket).tokens ++ tokens }) w.texts;
-  reused = w.reused; sources = w.sources; brings = w.brings; transfers = w.transfers }
-effect (receives ticket to sender number work) _ w = record {
-  cells = w.cells; wrote = w.wrote; texts = w.texts; reused = w.reused;
-  sources = put work (sent (w.brings sender number)) w.sources; brings = w.brings;
+  reused = w.reused; transfers = w.transfers }
+effect (sends ticket user tokens public blocks work) w = record {
+  cells = w.cells; computed = w.computed; arrived = w.arrived; copied = w.copied; asked = w.asked;
+  confirmed = w.confirmed;
+  sent = put work (Some (record { user = user; tokens = tokens; public = public; blocks = blocks })) w.sent;
+  texts = w.texts; reused = w.reused; transfers = w.transfers }
+effect (receives ticket to sender number work) w = record {
+  cells = w.cells; computed = w.computed; arrived = w.arrived; copied = w.copied; asked = w.asked;
+  confirmed = w.confirmed; sent = w.sent; texts = w.texts; reused = w.reused;
   transfers = w.transfers ++ [ record { sender = sender; number = number } ] }
-effect _ _ w = w
+-- Now the request may read what the transfer copied.
+effect (arrives work ticket sender number) w = record {
+  cells = w.cells; computed = w.computed;
+  arrived = put ticket (λ b place. w.arrived ticket b place || w.copied work b place) w.arrived;
+  copied = w.copied; asked = w.asked; confirmed = w.confirmed; sent = w.sent; texts = w.texts; reused = w.reused;
+  transfers = w.transfers }
+effect _ w = w
 
 -- The context of the token at `end` comes from this text up to that token.
 abbrev pub upto : (end : ℕ) → Context → Context
 upto end text = record { user = text.user; tokens = take (end + 1) text.tokens }
 
--- Work writes one token's context into block `b`, which is at place `k` of its blocks.
+-- A step computes one token's context into block `b`, which is at place `k` of its blocks.
 abbrev pub written : (size : ℕ) → Job → (k b place : ℕ) → World → World
 written size job k b place w = record {
-  cells = put b (put place (upto (k * size + place) (text_of (w.sources job.ticket) (w.texts job.request))) (w.cells b)) w.cells;
-  wrote = put job.request (put b (put place true (w.wrote job.request b)) (w.wrote job.request)) w.wrote;
-  texts = w.texts; reused = w.reused; sources = w.sources; brings = w.brings; transfers = w.transfers }
+  cells = put b (put place (upto (k * size + place) (w.texts job.request)) (w.cells b)) w.cells;
+  computed = put job.request (put b (put place true (w.computed job.request b)) (w.computed job.request)) w.computed;
+  arrived = w.arrived; copied = w.copied; asked = w.asked; confirmed = w.confirmed; sent = w.sent; texts = w.texts;
+  reused = w.reused; transfers = w.transfers }
 
--- ---- What we trust the engine for
+-- A transfer copies this context into block `b`.
+abbrev pub copied_to : Job → (b place : ℕ) → Context → World → World
+copied_to job b place context w = record {
+  cells = put b (put place context (w.cells b)) w.cells; computed = w.computed; arrived = w.arrived;
+  copied = put job.ticket (put b (put place true (w.copied job.ticket b)) (w.copied job.ticket)) w.copied;
+  asked = w.asked; confirmed = w.confirmed; sent = w.sent; texts = w.texts; reused = w.reused; transfers = w.transfers }
 
--- It writes only the tokens of work that runs, and only into the blocks of that work. It can do so at any time.
-abbrev pub MayWrite : Manager → (i : ℕ) → Job → (k b place : ℕ) → Type 0
-MayWrite m i job k b place =
+abbrev pub asked_for : (work : ℕ) → Letter → World → World
+asked_for work letter w = record {
+  cells = w.cells; computed = w.computed; arrived = w.arrived; copied = w.copied;
+  asked = put work (Some letter) w.asked; confirmed = w.confirmed; sent = w.sent; texts = w.texts; reused = w.reused;
+  transfers = w.transfers }
+
+abbrev pub with_yes : (work : ℕ) → World → World
+with_yes work w = record {
+  cells = w.cells; computed = w.computed; arrived = w.arrived; copied = w.copied; asked = w.asked;
+  confirmed = put work true w.confirmed; sent = w.sent; texts = w.texts; reused = w.reused; transfers = w.transfers }
+
+-- ---- What we trust vLLM, NIXL and the network for
+
+-- Work uses this place of its blocks, and writes it.
+abbrev pub Writing : Manager → (i : ℕ) → Job → (k b place : ℕ) → Type 0
+Writing m i job k b place =
     (get_elem? m.jobs i ≡ Some job) × (get_elem? job.blocks k ≡ Some b) × (place < m.size)
     × (job.from ≤ k * m.size + place) × (k * m.size + place < job.to)
 
--- If it says that work went well, the work wrote all its tokens. And a message says the truth about what it brings.
-abbrev pub Trusted : Event → Manager → World → Type 0
-Trusted (ends work well) m w =
-    well ≡ true → (i k b place : ℕ) (job : Job) → get_elem? m.jobs i ≡ Some job → job.ticket ≡ work
-    → get_elem? job.blocks k ≡ Some b → place < m.size → job.from ≤ k * m.size + place → k * m.size + place < job.to
-    → w.wrote job.request b place ≡ true
-Trusted (accepts user tokens sender number) _ w = w.brings sender number ≡ record { user = user; tokens = tokens }
-Trusted _ _ _ = ⊤
+-- A step writes only its own tokens, and only into the blocks of that step. It can do so at any time while it runs.
+abbrev pub MayWrite : Manager → (i : ℕ) → Job → (k b place : ℕ) → Type 0
+MayWrite m i job k b place = Writing m i job k b place × (job.letter ≡ None)
 
--- It reads only blocks that the request reused, and places that the request wrote. Work can read them as long as it runs.
+-- A transfer copies only what its message names: from block `c` of this sender, which has the same place `k` in the
+-- message. It can do so at any time before its receiver asks, also if the sender gave the block to somebody else.
+abbrev pub MayCopy : (names : ℕ → List ℕ) (sides : ℕ → Manager) (worlds : ℕ → World) (r s i : ℕ) → Job
+    → (k b c place : ℕ) → Type 0
+MayCopy names sides worlds r s i job k b c place =
+    Writing (sides r) i job k b place × ((worlds r).asked job.ticket ≡ None) × ((sides s).size ≡ (sides r).size)
+    × (letter : Letter) × (content : Content) × (job.letter ≡ Some letter) × (names s ≡ letter.sender)
+    × ((worlds s).sent letter.number ≡ Some content) × (get_elem? content.blocks k ≡ Some c)
+    × (k * (sides r).size + place < length content.tokens)
+
+-- A receiver asks only after the copy ended, and then everything is there.
+abbrev pub MayAsk : Manager → World → (i : ℕ) → Job → Letter → Type 0
+MayAsk m w i job letter =
+    (get_elem? m.jobs i ≡ Some job) × (job.letter ≡ Some letter)
+    × ((k b place : ℕ) → Writing m i job k b place → w.copied job.ticket b place ≡ true)
+
+-- If a step went well, it computed all its tokens. A message that a manager accepts is one that a sender made. The
+-- network brings a yes only to the transfer that asked. The network can lose it, and it can bring it late.
+abbrev pub Trusted : (names : ℕ → List ℕ) (worlds : ℕ → World) → Event → Manager → World → Type 0
+Trusted _ _ (ends work well) m w =
+    well ≡ true → (i k b place : ℕ) (job : Job) → job.ticket ≡ work → job.letter ≡ None → Writing m i job k b place
+    → w.computed job.request b place ≡ true
+Trusted names worlds (accepts user _ public sender number) _ _ =
+    (s : ℕ) × (content : Content) × (names s ≡ sender) × ((worlds s).sent number ≡ Some content)
+    × (content.user ≡ user) × (content.public ≡ public)
+Trusted _ _ (arrives work _ _ _) _ w = w.confirmed work ≡ true
+Trusted _ _ _ _ _ = ⊤
+
+-- Work reads only these places. It can read them as long as it runs.
 abbrev pub MayRead : World → (ticket k b place : ℕ) → Type 0
-MayRead w ticket k b place = (k < w.reused ticket) ⊎ (w.wrote ticket b place ≡ true)
+MayRead w ticket k b place =
+    (k < w.reused ticket)                      -- a block that the request reused
+    ⊎ (w.computed ticket b place ≡ true)       -- a place that its own steps computed
+    ⊎ (w.arrived ticket b place ≡ true)        -- a place from a transfer that ended well, so with the sender's yes
 
 -- ---- Any sequence of events
 
@@ -475,14 +581,39 @@ IsNew m =
     (m.requests ≡ []) × (m.jobs ≡ []) × (m.accepted ≡ []) × (m.messages.senders ≡ [])
     × ((b : ℕ) (block : Block) → get_elem? m.blocks b ≡ Some block → block.filled ≡ false)
 
--- This manager and this memory can be there after some events. At the start, the memory can hold anything.
-pub data Reachable : Manager → World → Type 0 where
-  first : (m : Manager) (w : World) → IsNew m → ((ticket b place : ℕ) → w.wrote ticket b place ≡ false)
-      → ((work : ℕ) → w.sources work ≡ own) → w.transfers ≡ [] → Valid m → Reachable m w
-  call : (old new : Manager) (w : World) (event : Event) → Reachable old w → Does event old new → Trusted event old w
-      → Valid new → Reachable new (effect event old w)
-  write : (m : Manager) (w : World) (i : ℕ) (job : Job) (k b place : ℕ) → Reachable m w → MayWrite m i job k b place
-      → Reachable m (written m.size job k b place w)
+-- Nothing happened in this memory yet. It can hold anything.
+abbrev pub IsUnused : World → Type 0
+IsUnused w =
+    ((ticket b place : ℕ) → w.computed ticket b place ≡ false) × ((ticket b place : ℕ) → w.arrived ticket b place ≡ false)
+    × ((work b place : ℕ) → w.copied work b place ≡ false) × ((work : ℕ) → w.asked work ≡ None)
+    × ((work : ℕ) → w.confirmed work ≡ false) × ((work : ℕ) → w.sent work ≡ None) × (w.transfers ≡ [])
+
+-- Any number of managers, each with a memory and a name. They can be like this after some events at any of them.
+-- A question or a yes that gets lost is simply not here. One that comes twice or late is here twice or late.
+pub data Reachable (names : ℕ → List ℕ) : (ℕ → Manager) → (ℕ → World) → Type 0 where
+  first : (sides : ℕ → Manager) (worlds : ℕ → World)
+      → ((p : ℕ) → IsNew (sides p) × IsUnused (worlds p) × Valid (sides p)) → Reachable names sides worlds
+  call : (sides : ℕ → Manager) (worlds : ℕ → World) (p : ℕ) (new : Manager) (event : Event) → Reachable names sides worlds
+      → Does event (sides p) new → Trusted names worlds event (sides p) (worlds p) → Valid new
+      → Reachable names (put p new sides) (put p (effect event (worlds p)) worlds)
+  write : (sides : ℕ → Manager) (worlds : ℕ → World) (p i : ℕ) (job : Job) (k b place : ℕ) → Reachable names sides worlds
+      → MayWrite (sides p) i job k b place
+      → Reachable names sides (put p (written (sides p).size job k b place (worlds p)) worlds)
+  copy : (sides : ℕ → Manager) (worlds : ℕ → World) (r s i : ℕ) (job : Job) (k b c place : ℕ)
+      → Reachable names sides worlds → MayCopy names sides worlds r s i job k b c place
+      → Reachable names sides (put r (copied_to job b place ((worlds s).cells c place) (worlds r)) worlds)
+  ask : (sides : ℕ → Manager) (worlds : ℕ → World) (r i : ℕ) (job : Job) (letter : Letter) → Reachable names sides worlds
+      → MayAsk (sides r) (worlds r) i job letter
+      → Reachable names sides (put r (asked_for job.ticket letter (worlds r)) worlds)
+  -- The sender's manager says yes to a question, and the receiver of this transfer hears it.
+  answer : (sides : ℕ → Manager) (worlds : ℕ → World) (r s work : ℕ) (letter : Letter) (new : Manager)
+      → Reachable names sides worlds → (worlds r).asked work ≡ Some letter → names s ≡ letter.sender
+      → Confirms letter.number (sides s) new → Valid new
+      → Reachable names (put s new sides) (put r (with_yes work (worlds r)) worlds)
+
+-- Two managers never have the same name. The adapter makes a new random one at each start.
+abbrev pub Unique : (ℕ → List ℕ) → Type 0
+Unique names = (p q : ℕ) → names p ≡ names q → p ≡ q
 
 -- ---- The main promise
 
@@ -490,13 +621,15 @@ abbrev pub Allowed : (user operator : List ℕ) → Context → Type 0
 Allowed user operator context =
     (context.user ≡ user) ⊎ (context.tokens ≡ take (length context.tokens) operator)
 
--- All that work can read is context of its own user, or of the operator's public text.
-abbrev pub OnlyAllowed : Manager → World → Type 0
-OnlyAllowed m w =
-    (i k b place : ℕ) (job : Job) → get_elem? m.jobs i ≡ Some job → get_elem? job.blocks k ≡ Some b → place < m.size
-    → MayRead w job.request k b place → Allowed job.user m.public (w.cells b place)
+-- All that work can read is context of its own user, or of the operator's public text at one of the managers. This is
+-- so at each manager `p`, also for context that came from another one.
+abbrev pub OnlyAllowed : (ℕ → Manager) → (ℕ → World) → Type 0
+OnlyAllowed sides worlds =
+    (p i k b place : ℕ) (job : Job) → get_elem? (sides p).jobs i ≡ Some job → get_elem? job.blocks k ≡ Some b
+    → place < (sides p).size → MayRead (worlds p) job.request k b place
+    → (q : ℕ) × Allowed job.user (sides q).public ((worlds p).cells b place)
 
--- No two transfers used the same message.
+-- No two transfers of a manager used the same message.
 abbrev pub OnlyOnce : World → Type 0
 OnlyOnce w =
     (i j : ℕ) (one other : Message) → get_elem? w.transfers i ≡ Some one → get_elem? w.transfers j ≡ Some other

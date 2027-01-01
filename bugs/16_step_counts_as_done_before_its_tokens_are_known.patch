@@ -1,6 +1,6 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -753,7 +753,7 @@ impl-Manager-end-invariant_of-self-3 known =
+@@ -758,7 +758,7 @@
              let requests2 : known.if-whole.self-requests ≡ set old.requests i (with_done request job.to) =
                grind_qf only (way.self-requests-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value, same3) in
              let clock = way.saturating_add-clock.result in
@@ -9,7 +9,7 @@
              let filled = subst (λ (it : Request).
                  ((k k2 b : ℕ) → get_elem? it.blocks k ≡ Some b → get_elem? it.blocks k2 ≡ Some b
                    → it.done < (k + 1) * size → it.done < (k2 + 1) * size → k ≡ k2)
-@@ -957,8 +957,7 @@ impl-Manager-end-returns-clause-happens known _ =
+@@ -963,8 +963,7 @@
                    | inr kept ↦ inl (before.1 ∙ sym kept ∙ there3)
                    | inl now_ ↦
                      let k = now_.0 in
@@ -19,21 +19,21 @@
                      let new = made request k true (take ((k + 1) * size) request.tokens) way.saturating_add-clock.result in
                      let is : new ≡ block =
                        same_at way.borrow-fill.new b
-@@ -1025,7 +1024,7 @@ impl-Manager-end-returns-clause-useful known _ well =
-                 | inr (inr (inl one)) ↦ one.if-from-done.is from2
-                 | inr (inr (inr (inl one))) ↦ let a = one.if-to-asked.is in omega (a, fits2)
-                 | inr (inr (inr (inr (inl one)))) ↦
+@@ -1033,7 +1032,7 @@
+                 | inr (inr (inr (inl one))) ↦ one.if-from-done.is from2
+                 | inr (inr (inr (inr (inl one)))) ↦ let a = one.if-to-asked.is in omega (a, fits2)
+                 | inr (inr (inr (inr (inr (inl one))))) ↦
 -                  let a = one.if-to-len.is in let is = one.len.ensures.value in omega (a, is, long2)
 +                  let a = one.if-from-len.is in let is = one.len.ensures.value in omega (a, is, long2, less)
-                 | inr (inr (inr (inr (inr one)))) ↦
+                 | inr (inr (inr (inr (inr (inr one))))) ↦
                    let bad = one.none_before.ensures.one one.if-none_before.is in
                    let past2 = alone bad.0 bad.1 (ap (λ all. get_elem? all.jobs bad.0) known.end-self ∙ bad.2) bad.3 bad.4 in
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -816,7 +816,7 @@ impl Manager {
+@@ -937,7 +937,7 @@
          };
          let request = &self.requests[of];
-         let whole = well && !request.broken && job.from == request.done && job.to <= request.asked
+         let whole = well && same_letter(&job.letter, letter) && !request.broken && job.from == request.done && job.to <= request.asked
 -            && job.to <= request.tokens.len() && self.none_before(job.request, job.to);
 +            && job.from <= request.tokens.len() && self.none_before(job.request, job.to);
          if whole {

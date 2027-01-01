@@ -1,0 +1,555 @@
+mod Copies where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.blocks.specs use
+    CanUse, Content, Context, MayRead, Message, Ok, OneWriter, World, Writes, adds, effect, handed, in_use,
+    starts, with_asked, with_blocks, without
+from Rattle.blocks.types use Block, Job, Letter, Request
+from Rattle.blocks.crate.proofs.Lemmas use ends_grow, job_holds, left_at, next_end, pushed_at, request_holds, same_at
+from Rattle.blocks.crate.proofs.Reads use Fits, Has, Known, at_handed, in_both, put_other, put_same
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set, same_or_not
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], false, inl, inr, length, ltb, refl, take, true, ℕ, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌∷◌
+from native.List use get_elem?, length-append, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- What we know about transfers
+
+-- What this work gave away is still in its blocks, and the request may read it.
+abbrev pub Gives : (size : ℕ) → List Block → Job → (Option Content) → World → Type 0
+Gives size blocks job given w =
+    (content : Content) × (given ≡ Some content) × (content.user ≡ job.user) × (content.blocks ≡ job.blocks)
+    × ((k b place : ℕ) → get_elem? job.blocks k ≡ Some b → place < size → k * size + place < length content.tokens
+      → MayRead w job.request k b place)
+    × ((k b : ℕ) (block : Block) → get_elem? job.blocks k ≡ Some b → get_elem? blocks b ≡ Some block → k < content.public
+      → block.public ≡ true)
+
+pub record More (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next_ : ℕ) (w : World)
+    : Type 0 where
+  -- Nothing happened yet with work that did not begin.
+  pub fresh : (work : ℕ) → next_ ≤ work
+      → ((b place : ℕ) → w.copied work b place ≡ false) × (w.asked work ≡ None) × (w.confirmed work ≡ false)
+        × (w.sent work ≡ None)
+  -- The blocks that a request reused stay filled.
+  pub full_request : (i : ℕ) (request : Request) → get_elem? requests i ≡ Some request
+      → w.reused request.ticket * size ≤ request.done
+  pub full_job : (i k b : ℕ) (job : Job) (block : Block) → get_elem? jobs i ≡ Some job → get_elem? job.blocks k ≡ Some b
+      → get_elem? blocks b ≡ Some block → k < w.reused job.request → block.filled ≡ true
+  -- Whoever has something in a block is the one that the block was given to.
+  pub writer_request : (i k b place : ℕ) (request : Request) (block : Block) → get_elem? requests i ≡ Some request
+      → get_elem? request.blocks k ≡ Some b → get_elem? blocks b ≡ Some block → Has w request.ticket b place
+      → block.writer ≡ request.ticket
+  pub writer_job : (i k b place : ℕ) (job : Job) (block : Block) → get_elem? jobs i ≡ Some job
+      → get_elem? job.blocks k ≡ Some b → get_elem? blocks b ≡ Some block → Has w job.request b place
+      → block.writer ≡ job.request
+  -- Nobody may read a place that a running transfer writes.
+  pub blank : (i k b place : ℕ) (job : Job) (letter : Letter) → get_elem? jobs i ≡ Some job → get_elem? job.blocks k ≡ Some b
+      → place < size → job.from ≤ k * size + place → k * size + place < job.to → job.letter ≡ Some letter
+      → Has w job.request b place → ⊥
+  -- Nothing comes after the tokens that some work writes.
+  pub low : (i k b place : ℕ) (request : Request) → get_elem? requests i ≡ Some request → get_elem? request.blocks k ≡ Some b
+      → place < size → request.asked ≤ k * size + place → Has w request.ticket b place → ⊥
+  pub below : (i j : ℕ) (job : Job) (request : Request) → get_elem? jobs i ≡ Some job → get_elem? requests j ≡ Some request
+      → job.request ≡ request.ticket → job.to ≤ request.asked
+  -- No two works of one request write the same token.
+  pub apart : (i j : ℕ) (one other : Job) → get_elem? jobs i ≡ Some one → get_elem? jobs j ≡ Some other → i ≢ j
+      → one.request ≡ other.request → (one.to ≤ other.from) ⊎ (other.to ≤ one.from)
+  pub forward : (i : ℕ) (job : Job) → get_elem? jobs i ≡ Some job → job.from ≤ job.to
+  pub ranged : (i b place : ℕ) (job : Job) → get_elem? jobs i ≡ Some job → w.copied job.ticket b place ≡ true
+      → (k : ℕ) × (get_elem? job.blocks k ≡ Some b) × (place < size) × (job.from ≤ k * size + place) × (k * size + place < job.to)
+  pub gives : (i : ℕ) (job : Job) → get_elem? jobs i ≡ Some job → job.sends ≡ true → Gives size blocks job (w.sent job.ticket) w
+
+-- A place that work writes is in a block that it writes.
+pub writes : (size : ℕ) (job : Job) (k place : ℕ) → place < size → job.from ≤ k * size + place → k * size + place < job.to
+    → Writes size job k
+writes size job k place inside above below = let end = next_end k size in (omega, omega, omega)
+
+pub false_true : {b : Bool} → b ≡ false → b ≡ true → ⊥
+false_true is_false is_true = absurd (grind_qf only (is_false, is_true))
+
+-- ---- Requests change, but keep their ticket and blocks, and lose nothing
+
+pub changed_more : (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next_ : ℕ) (w : World)
+    → More size blocks requests jobs next_ w → (requests2 : List Request)
+    → ((j : ℕ) (it : Request) → get_elem? requests2 j ≡ Some it
+      → (i : ℕ) × (old : Request) × (get_elem? requests i ≡ Some old) × (it.ticket ≡ old.ticket) × (it.blocks ≡ old.blocks)
+        × (old.asked ≤ it.asked) × (old.done ≤ it.done))
+    → More size blocks requests2 jobs next_ w
+changed_more size blocks requests jobs next_ w more requests2 was = record {
+  fresh = more.fresh;
+  full_request = λ j it at.
+    let (i, old, here, ticket, _, _, done_) = was j it at in
+    let one = more.full_request i old here in
+    let same = ap (λ t. w.reused t * size) ticket in
+    omega (one, done_, same);
+  full_job = more.full_job;
+  writer_request = λ j k b place it block at at2 there has.
+    let (i, old, here, ticket, same, _, _) = was j it at in
+    more.writer_request i k b place old block here (ap (λ all. get_elem? all k) (sym same) ∙ at2) there
+      (subst (λ t. Has w t b place) ticket has) ∙ sym ticket;
+  writer_job = more.writer_job; blank = more.blank;
+  low = λ j k b place it at at2 inside after_ has.
+    let (i, old, here, ticket, same, asked_, _) = was j it at in
+    more.low i k b place old here (ap (λ all. get_elem? all k) (sym same) ∙ at2) inside (omega (after_, asked_))
+      (subst (λ t. Has w t b place) ticket has);
+  below = λ i j job it at at2 of.
+    let (i2, old, here, ticket, _, asked_, _) = was j it at2 in
+    let one = more.below i i2 job old at here (of ∙ ticket) in
+    omega (one, asked_);
+  apart = more.apart; forward = more.forward; ranged = more.ranged; gives = more.gives;
+}
+
+-- ---- Blocks change, but not for whom they are. Blocks in use stay filled
+
+pub reblocked_more : (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next_ : ℕ) (w : World)
+    → More size blocks requests jobs next_ w → (blocks2 : List Block)
+    → ((b : ℕ) (block : Block) → get_elem? blocks2 b ≡ Some block
+      → (was : Block) × (get_elem? blocks b ≡ Some was) × (block.public ≡ was.public) × (block.writer ≡ was.writer)
+        × (in_use b requests jobs ≡ true → was.filled ≡ true → block.filled ≡ true))
+    → More size blocks2 requests jobs next_ w
+reblocked_more size blocks requests jobs next_ w more blocks2 was = record {
+  fresh = more.fresh; full_request = more.full_request;
+  full_job = λ i k b job block at at2 there few.
+    let (one, at3, _, _, stays) = was b block there in
+    stays (let is = job_holds b jobs i k at at2 in grind_qf) (more.full_job i k b job one at at2 at3 few);
+  writer_request = λ i k b place request block at at2 there has.
+    let (one, at3, _, writer, _) = was b block there in
+    writer ∙ more.writer_request i k b place request one at at2 at3 has;
+  writer_job = λ i k b place job block at at2 there has.
+    let (one, at3, _, writer, _) = was b block there in
+    writer ∙ more.writer_job i k b place job one at at2 at3 has;
+  blank = more.blank; low = more.low; below = more.below; apart = more.apart; forward = more.forward;
+  ranged = more.ranged;
+  gives = λ i job at is_true.
+    let (content, a, b, c, d, e) = more.gives i job at is_true in
+    (content, a, b, c, d, λ k x block at2 there few.
+      let (one, at3, public, _, _) = was x block there in
+      public ∙ e k x one at2 at3 few);
+}
+
+-- Two places that are one place after an item went were one place before.
+pub same_place : (i a b a2 b2 : ℕ) → (((a < i) × (a2 ≡ a)) ⊎ ((i ≤ a) × (a2 ≡ a + 1)))
+    → (((b < i) × (b2 ≡ b)) ⊎ ((i ≤ b) × (b2 ≡ b + 1))) → a2 ≡ b2 → a ≡ b
+same_place i a b a2 b2 (inl x) (inl y) is = omega (x.0, x.1, y.0, y.1, is)
+same_place i a b a2 b2 (inl x) (inr y) is = omega (x.0, x.1, y.0, y.1, is)
+same_place i a b a2 b2 (inr x) (inl y) is = omega (x.0, x.1, y.0, y.1, is)
+same_place i a b a2 b2 (inr x) (inr y) is = omega (x.0, x.1, y.0, y.1, is)
+
+-- ---- Work is gone
+
+pub fewer_more : (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next_ : ℕ) (w : World)
+    → More size blocks requests jobs next_ w → (i : ℕ) → More size blocks requests (without i jobs) next_ w
+fewer_more size blocks requests jobs next_ w more i = record {
+  fresh = more.fresh; full_request = more.full_request;
+  full_job = λ j k b job block at. more.full_job (left_at jobs i j at).0 k b job block (left_at jobs i j at).1;
+  writer_request = more.writer_request;
+  writer_job = λ j k b place job block at. more.writer_job (left_at jobs i j at).0 k b place job block (left_at jobs i j at).1;
+  blank = λ j k b place job letter at. more.blank (left_at jobs i j at).0 k b place job letter (left_at jobs i j at).1;
+  low = more.low;
+  below = λ j j2 job request at. more.below (left_at jobs i j at).0 j2 job request (left_at jobs i j at).1;
+  apart = λ j j2 one other at at2 differs.
+    let a = left_at jobs i j at in
+    let b = left_at jobs i j2 at2 in
+    more.apart a.0 b.0 one other a.1 b.1 (λ is. differs (same_place i j j2 a.0 b.0 a.2 b.2 is));
+  forward = λ j job at. more.forward (left_at jobs i j at).0 job (left_at jobs i j at).1;
+  ranged = λ j b place job at. more.ranged (left_at jobs i j at).0 b place job (left_at jobs i j at).1;
+  gives = λ j job at. more.gives (left_at jobs i j at).0 job (left_at jobs i j at).1;
+}
+
+-- ---- Only the questions, the yeses, the gifts and the list of transfers change
+
+abbrev pub noted : (ℕ → ℕ → Context) → (ℕ → ℕ → ℕ → Bool) → (ℕ → Option Letter) → (ℕ → Bool) → (ℕ → Option Content) → List Message → World → World
+noted cells2 copied2 asked2 confirmed2 sent2 transfers2 w = record {
+  cells = cells2; computed = w.computed; arrived = w.arrived; copied = copied2; asked = asked2; confirmed = confirmed2;
+  sent = sent2; texts = w.texts; reused = w.reused; transfers = transfers2 }
+
+pub known_noted : (size : ℕ) (operator : List ℕ) (Pub : Context → Type 0) (blocks : List Block) (requests : List Request)
+    (jobs : List Job) (next_ : ℕ) (w : World) → Known size operator Pub blocks requests jobs next_ w
+    → (copied2 : ℕ → ℕ → ℕ → Bool) (asked2 : ℕ → Option Letter) (confirmed2 : ℕ → Bool) (sent2 : ℕ → Option Content)
+      (transfers2 : List Message)
+    → Known size operator Pub blocks requests jobs next_ (noted w.cells copied2 asked2 confirmed2 sent2 transfers2 w)
+known_noted size operator Pub blocks requests jobs next_ w known copied2 asked2 confirmed2 sent2 transfers2 = record {
+  filled = known.filled; by_request = known.by_request; by_job = known.by_job; will_write = known.will_write;
+  texts = known.texts; mine = known.mine; same_blocks = known.same_blocks; unborn = known.unborn; reused = known.reused;
+  all_there = known.all_there; room = known.room;
+}
+
+pub more_noted : (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next_ : ℕ) (w : World)
+    → More size blocks requests jobs next_ w
+    → (cells2 : ℕ → ℕ → Context) (copied2 : ℕ → ℕ → ℕ → Bool) (asked2 : ℕ → Option Letter) (confirmed2 : ℕ → Bool)
+      (transfers2 : List Message)
+    → ((work : ℕ) → next_ ≤ work
+      → ((b place : ℕ) → copied2 work b place ≡ false) × (asked2 work ≡ None) × (confirmed2 work ≡ false))
+    → ((i b place : ℕ) (job : Job) → get_elem? jobs i ≡ Some job → copied2 job.ticket b place ≡ true
+      → (k : ℕ) × (get_elem? job.blocks k ≡ Some b) × (place < size) × (job.from ≤ k * size + place)
+        × (k * size + place < job.to))
+    → More size blocks requests jobs next_ (noted cells2 copied2 asked2 confirmed2 w.sent transfers2 w)
+more_noted size blocks requests jobs next_ w more cells2 copied2 asked2 confirmed2 transfers2 none_ ranged_ = record {
+  fresh = λ work le. let one = none_ work le in (one.0, one.1, one.2, (more.fresh work le).3);
+  full_request = more.full_request; full_job = more.full_job; writer_request = more.writer_request;
+  writer_job = more.writer_job; blank = more.blank; low = more.low; below = more.below; apart = more.apart;
+  forward = more.forward; ranged = ranged_; gives = more.gives;
+}
+
+-- The text of a request is not here, so only the name of the memory changes.
+pub added_more : (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next_ : ℕ) (w : World)
+    → More size blocks requests jobs next_ w → (ticket : ℕ) (tokens : List ℕ)
+    → More size blocks requests jobs next_ (effect (adds ticket tokens) w)
+added_more size blocks requests jobs next_ w more ticket tokens = record {
+  fresh = more.fresh; full_request = more.full_request; full_job = more.full_job; writer_request = more.writer_request;
+  writer_job = more.writer_job; blank = more.blank; low = more.low; below = more.below; apart = more.apart;
+  forward = more.forward; ranged = more.ranged; gives = more.gives;
+}
+
+mod _ (size : ℕ) (operator : List ℕ) (Pub : Context → Type 0) (blocks : List Block) (requests : List Request)
+    (jobs : List Job) (next_ : ℕ) (w : World) (known : Known size operator Pub blocks requests jobs next_ w)
+    (more : More size blocks requests jobs next_ w) (ok : Ok size blocks requests jobs next_) where
+
+  -- ---- A request starts
+
+  pub started_more : (request : Request) → request.ticket ≡ next_ → request.done ≡ length request.blocks * size
+      → More size blocks (requests ++ [ request ]) jobs (next_ + 1)
+          (effect (starts request.user request.tokens request.ticket request.blocks) w)
+  started_more request ticket done_ =
+      let after : World = effect (starts request.user request.tokens request.ticket request.blocks) w in
+      let same : (t : ℕ) → t < next_ → after.reused t ≡ w.reused t =
+        λ t less. put_other request.ticket t (length request.blocks) w.reused (λ is. omega (is, less, ticket)) in
+      let new_has : (it : Request) (b place : ℕ) → it ≡ request → Has w it.ticket b place → ⊥ =
+        λ it b place is has. known.unborn it.ticket b place
+          (let same_ = ap (λ (one : Request). one.ticket) is in omega (same_, ticket)) has in
+      record {
+        fresh = λ work le. more.fresh work omega;
+        full_request = λ i it at. elim (pushed_at requests request i at) [
+          | inl last ↦
+            subst (λ (one : Request). after.reused one.ticket * size ≤ one.done) (sym last.1)
+              (let is = ap (λ n. n * size) (put_same request.ticket (length request.blocks) w.reused) in omega (is, done_))
+          | inr old ↦
+            let is = ap (λ n. n * size) (same it.ticket (ok.request_tickets i it old)) in
+            let was = more.full_request i it old in
+            omega (is, was)
+        ];
+        full_job = λ i k b job block at at2 there few.
+          more.full_job i k b job block at at2 there
+            (let is = same job.request (ok.job_tickets i job at).1 in omega (is, few));
+        writer_request = λ i k b place it block at at2 there has. elim (pushed_at requests request i at) [
+          | inl last ↦ absurd (new_has it b place last.1 has)
+          | inr old ↦ more.writer_request i k b place it block old at2 there has
+        ];
+        writer_job = more.writer_job; blank = more.blank;
+        low = λ i k b place it at at2 inside after_ has. elim (pushed_at requests request i at) [
+          | inl last ↦ new_has it b place last.1 has
+          | inr old ↦ more.low i k b place it old at2 inside after_ has
+        ];
+        below = λ i j job it at at2 of. elim (pushed_at requests request j at2) [
+          | inl last ↦
+            let less = (ok.job_tickets i job at).1 in
+            let is = ap (λ (one : Request). one.ticket) last.1 in
+            absurd (omega (less, is, of, ticket))
+          | inr old ↦ more.below i j job it at old of
+        ];
+        apart = more.apart; forward = more.forward; ranged = more.ranged;
+        gives = λ i job at is_true.
+          let (content, a, b, c, d, e) = more.gives i job at is_true in
+          (content, a, b, c,
+            (λ k x place at2 inside less. elim (d k x place at2 inside less) [
+              | inl few ↦ inl (let is = same job.request (ok.job_tickets i job at).1 in omega (is, few))
+              | inr has ↦ inr has
+            ]),
+            e);
+      }
+
+  -- ---- A request gets more blocks
+
+  pub grown_more : (i clock : ℕ) (request : Request) (given : List ℕ) → get_elem? requests i ≡ Some request
+      → ((k b : ℕ) → get_elem? given k ≡ Some b → in_use b requests jobs ≡ false)
+      → More size (handed request clock (length request.blocks) given blocks) (set requests i (with_blocks request given)) jobs
+          next_ w
+  grown_more i clock request given here unused =
+      let request2 = with_blocks request given in
+      let blocks2 = handed request clock (length request.blocks) given blocks in
+      let held : (j k b : ℕ) (it : Request) → get_elem? requests j ≡ Some it → get_elem? it.blocks k ≡ Some b
+          → in_use b requests jobs ≡ true =
+        λ j k b it at at2. (let is = request_holds b requests j k at at2 in grind_qf) in
+      let busy : (j k b : ℕ) (it : Job) → get_elem? jobs j ≡ Some it → get_elem? it.blocks k ≡ Some b
+          → in_use b requests jobs ≡ true =
+        λ j k b it at at2. (let is = job_holds b jobs j k at at2 in grind_qf) in
+      let same_block : (b : ℕ) (block : Block) → get_elem? blocks2 b ≡ Some block → in_use b requests jobs ≡ true
+          → get_elem? blocks b ≡ Some block =
+        λ b block there used. elim (at_handed request clock (length request.blocks) given blocks b block there) [
+          | inl old ↦ old
+          | inr new ↦ absurd (false_true (unused new.0 b new.1) used)
+        ] in
+      -- The request has nothing in its new blocks.
+      let not_new : (k b place : ℕ) → get_elem? given k ≡ Some b → Has w request.ticket b place → ⊥ =
+        λ k b place at has.
+          let mine = known.mine i b place request here has in
+          false_true (unused k b at) (held i mine.0 b request here mine.1) in
+      let as_old : (it : Request) (b place : ℕ) → it ≡ request2 → Has w it.ticket b place → Has w request.ticket b place =
+        λ it b place is has. subst (λ t. Has w t b place) (ap (λ (one : Request). one.ticket) is) has in
+      record {
+        fresh = more.fresh;
+        full_request = λ j it at. elim (at_set requests i j request2 at) [
+          | inl now ↦
+            subst (λ (one : Request). w.reused one.ticket * size ≤ one.done) (sym now.1) (more.full_request i request here)
+          | inr old ↦ more.full_request j it old.1
+        ];
+        full_job = λ j k b job block at at2 there.
+          more.full_job j k b job block at at2 (same_block b block there (busy j k b job at at2));
+        writer_request = λ j k b place it block at at2 there has. elim (at_set requests i j request2 at) [
+          | inl now ↦
+            let has2 = as_old it b place now.1 has in
+            elim (in_both request.blocks given k (subst (λ (one : Request). get_elem? one.blocks k ≡ Some b) now.1 at2)) [
+              | inl before ↦
+                more.writer_request i k b place request block here before
+                  (same_block b block there (held i k b request here before)) has2
+                ∙ sym (ap (λ (one : Request). one.ticket) now.1)
+              | inr after ↦ absurd (not_new after.1 b place after.2 has2)
+            ]
+          | inr old ↦
+            more.writer_request j k b place it block old.1 at2 (same_block b block there (held j k b it old.1 at2)) has
+        ];
+        writer_job = λ j k b place job block at at2 there.
+          more.writer_job j k b place job block at at2 (same_block b block there (busy j k b job at at2));
+        blank = more.blank;
+        low = λ j k b place it at at2 inside after_ has. elim (at_set requests i j request2 at) [
+          | inl now ↦
+            let has2 = as_old it b place now.1 has in
+            elim (in_both request.blocks given k (subst (λ (one : Request). get_elem? one.blocks k ≡ Some b) now.1 at2)) [
+              | inl before ↦
+                more.low i k b place request here before inside
+                  (let is = ap (λ (one : Request). one.asked) now.1 in omega (after_, is)) has2
+              | inr after ↦ not_new after.1 b place after.2 has2
+            ]
+          | inr old ↦ more.low j k b place it old.1 at2 inside after_ has
+        ];
+        below = λ j j2 job it at at2 of. elim (at_set requests i j2 request2 at2) [
+          | inl now ↦
+            let one = more.below j i job request at here (of ∙ ap (λ (one : Request). one.ticket) now.1) in
+            let is = ap (λ (one : Request). one.asked) now.1 in
+            omega (one, is)
+          | inr old ↦ more.below j j2 job it at old.1 of
+        ];
+        apart = more.apart; forward = more.forward; ranged = more.ranged;
+        gives = λ j job at is_true.
+          let (content, a, b, c, d, e) = more.gives j job at is_true in
+          (content, a, b, c, d, λ k x block at2 there.
+            e k x block at2 (same_block x block there (busy j k x job at at2)));
+      }
+
+  -- ---- Work begins
+
+  pub began_more : (i to : ℕ) (request : Request) (job : Job) → get_elem? requests i ≡ Some request
+      → job.request ≡ request.ticket → job.blocks ≡ request.blocks → job.from ≡ request.asked → job.to ≡ to
+      → request.asked ≤ to → job.ticket ≡ next_ → (sent2 : ℕ → Option Content) (transfers2 : List Message)
+      → ((t : ℕ) → t ≢ job.ticket → sent2 t ≡ w.sent t)
+      → (job.sends ≡ true → Gives size blocks job (sent2 job.ticket) w)
+      → More size blocks (set requests i (with_asked request to)) (jobs ++ [ job ]) (next_ + 1)
+          (noted w.cells w.copied w.asked w.confirmed sent2 transfers2 w)
+  began_more i to request job here of same from_ to_ le ticket sent2 transfers2 others given =
+      let request2 = with_asked request to in
+      let in_it : (it : Job) (k b : ℕ) → it ≡ job → get_elem? it.blocks k ≡ Some b → get_elem? request.blocks k ≡ Some b =
+        λ it k b is at. ap (λ all. get_elem? all k) (sym same) ∙ subst (λ (one : Job). get_elem? one.blocks k ≡ Some b) is at in
+      let as_old : (it : Job) (b place : ℕ) → it ≡ job → Has w it.request b place → Has w request.ticket b place =
+        λ it b place is has. subst (λ t. Has w t b place) (ap (λ (one : Job). one.request) is ∙ of) has in
+      let was : (j : ℕ) (it : Request) → get_elem? (set requests i request2) j ≡ Some it
+          → (i2 : ℕ) × (old : Request) × (get_elem? requests i2 ≡ Some old) × (it.ticket ≡ old.ticket)
+            × (it.blocks ≡ old.blocks) × (old.asked ≤ it.asked) × (old.done ≤ it.done) =
+        λ j it at. elim (at_set requests i j request2 at) [
+          | inl now ↦
+            (i, request, here, ap (λ (one : Request). one.ticket) now.1, ap (λ (one : Request). one.blocks) now.1,
+              (let is = ap (λ (one : Request). one.asked) now.1 in omega (is, le)),
+              (let is = ap (λ (one : Request). one.done) now.1 in omega (is)))
+          | inr old ↦ (j, it, old.1, refl, refl, omega, omega)
+        ] in
+      let m = changed_more size blocks requests jobs next_ w more (set requests i request2) was in
+      let new_apart : (j : ℕ) (one : Job) → get_elem? jobs j ≡ Some one → one.request ≡ job.request → one.to ≤ job.from =
+        λ j one at is. (let before = more.below j i one request at here (is ∙ of) in omega (before, from_)) in
+      record {
+        fresh = λ work le2.
+          let old = more.fresh work omega in
+          (old.0, old.1, old.2, others work (λ is. omega (is, le2, ticket)) ∙ old.3);
+        full_request = m.full_request;
+        full_job = λ j k b it block at at2 there few. elim (pushed_at jobs job j at) [
+          | inl last ↦
+            let holds = (ok.requests_ok i request here).3 k b (in_it it k b last.1 at2) in
+            let few2 : k < w.reused request.ticket =
+              subst (λ t. k < w.reused t) (ap (λ (one : Job). one.request) last.1 ∙ of) few in
+            let grows = ends_grow (k + 1) (w.reused request.ticket) size omega in
+            let enough = more.full_request i request here in
+            let right = holds.2 (omega (grows, enough)) in
+            ap (λ (one : Block). one.filled) (sym (same_at blocks b holds.1 there)) ∙ right.0
+          | inr old ↦ more.full_job j k b it block old at2 there few
+        ];
+        writer_request = m.writer_request;
+        writer_job = λ j k b place it block at at2 there has. elim (pushed_at jobs job j at) [
+          | inl last ↦
+            more.writer_request i k b place request block here (in_it it k b last.1 at2) there (as_old it b place last.1 has)
+            ∙ sym (ap (λ (one : Job). one.request) last.1 ∙ of)
+          | inr old ↦ more.writer_job j k b place it block old at2 there has
+        ];
+        blank = λ j k b place it letter at at2 inside above less brings has. elim (pushed_at jobs job j at) [
+          | inl last ↦
+            more.low i k b place request here (in_it it k b last.1 at2) inside
+              (let is = ap (λ (one : Job). one.from) last.1 in omega (above, is, from_)) (as_old it b place last.1 has)
+          | inr old ↦ more.blank j k b place it letter old at2 inside above less brings has
+        ];
+        low = m.low;
+        below = λ j j2 it other at at2 mine. elim (pushed_at jobs job j at) [
+          | inl last ↦
+            let is = ap (λ (one : Job). one.to) last.1 in
+            elim (at_set requests i j2 request2 at2) [
+              | inl now ↦ let is2 = ap (λ (one : Request). one.asked) now.1 in omega (is, is2, to_)
+              | inr old ↦
+                absurd (old.0 (ok.one_ticket j2 i other request old.1 here
+                  (sym mine ∙ ap (λ (one : Job). one.request) last.1 ∙ of)))
+            ]
+          | inr old ↦ m.below j j2 it other old at2 mine
+        ];
+        apart = λ j j2 one other at at2 differs mine. elim (pushed_at jobs job j at) [
+          | inl last ↦ elim (pushed_at jobs job j2 at2) [
+            | inl last2 ↦ absurd (differs (last.0 ∙ sym last2.0))
+            | inr old2 ↦
+              let before = new_apart j2 other old2 (sym mine ∙ ap (λ (it : Job). it.request) last.1) in
+              let is = ap (λ (it : Job). it.from) last.1 in
+              inr (omega (before, is))
+            ]
+          | inr old ↦ elim (pushed_at jobs job j2 at2) [
+            | inl last2 ↦
+              let before = new_apart j one old (mine ∙ ap (λ (it : Job). it.request) last2.1) in
+              let is = ap (λ (it : Job). it.from) last2.1 in
+              inl (omega (before, is))
+            | inr old2 ↦ more.apart j j2 one other old old2 differs mine
+            ]
+        ];
+        forward = λ j it at. elim (pushed_at jobs job j at) [
+          | inl last ↦ subst (λ (one : Job). one.from ≤ one.to) (sym last.1) (omega (from_, to_, le))
+          | inr old ↦ more.forward j it old
+        ];
+        ranged = λ j b place it at is_true. elim (pushed_at jobs job j at) [
+          | inl last ↦
+            absurd (false_true ((more.fresh it.ticket
+              (let is = ap (λ (one : Job). one.ticket) last.1 in omega (is, ticket))).0 b place) is_true)
+          | inr old ↦ more.ranged j b place it old is_true
+        ];
+        gives = λ j it at is_true. elim (pushed_at jobs job j at) [
+          | inl last ↦
+            subst (λ (one : Job). Gives size blocks one (sent2 one.ticket) w) (sym last.1)
+              (given (sym (ap (λ (one : Job). one.sends) last.1) ∙ is_true))
+          | inr old ↦
+            subst (λ one. Gives size blocks it one w)
+              (sym (others it.ticket (λ is. let less = (ok.job_tickets j it old).0 in omega (is, less, ticket))))
+              (more.gives j it old is_true)
+        ];
+      }
+
+  -- ---- A request may read what its work wrote
+
+  -- `rest` is the work that still runs. A transfer may let others read only after it is gone.
+  pub opened_more : (w2 : World) (i : ℕ) (job : Job) (New : (b place : ℕ) → Type 0) (rest : List Job)
+      → get_elem? jobs i ≡ Some job → More size blocks requests rest next_ w
+      → ((j : ℕ) (it : Job) (letter : Letter) → get_elem? rest j ≡ Some it → it.letter ≡ Some letter
+        → (j2 : ℕ) × (get_elem? jobs j2 ≡ Some it) × (i ≢ j2))
+      → ((j : ℕ) (it : Job) → get_elem? rest j ≡ Some it → (j2 : ℕ) × (get_elem? jobs j2 ≡ Some it))
+      → w2.reused ≡ w.reused → w2.copied ≡ w.copied → w2.asked ≡ w.asked → w2.confirmed ≡ w.confirmed → w2.sent ≡ w.sent
+      → ((t b place : ℕ) → Has w t b place → Has w2 t b place)
+      → ((t b place : ℕ) → Has w2 t b place → Has w t b place ⊎ ((t ≡ job.request) × New b place))
+      → ((b place : ℕ) → New b place → (k : ℕ) × (get_elem? job.blocks k ≡ Some b) × (place < size)
+        × (job.from ≤ k * size + place) × (k * size + place < job.to))
+      → More size blocks requests rest next_ w2
+  opened_more w2 i job New rest here m split back reused_ copied_ asked_ confirmed_ sent_ keeps only good =
+      -- The block of a new place, as the work that wrote it sees it.
+      let block_of : (b place : ℕ) → New b place → (block : Block) → get_elem? blocks b ≡ Some block
+          → (k : ℕ) × (get_elem? job.blocks k ≡ Some b) × (place < size) × (job.from ≤ k * size + place)
+            × (k * size + place < job.to) × (block.writer ≡ job.request) × (block.place ≡ k) =
+        λ b place new block there.
+          let (k, at, inside, above, less) = good b place new in
+          let it = ok.jobs_ok i job here k b at in
+          let same = same_at blocks b it.1 there in
+          let wrote_ = it.3 (writes size job k place inside above less) in
+          (k, at, inside, above, less, ap (λ (one : Block). one.writer) (sym same) ∙ wrote_.1,
+            ap (λ (one : Block). one.place) (sym same) ∙ wrote_.2) in
+      record {
+        fresh = λ work le.
+          let old = m.fresh work le in
+          ((λ b place. ap (λ f. f work b place) copied_ ∙ old.0 b place), ap (λ f. f work) asked_ ∙ old.1,
+            ap (λ f. f work) confirmed_ ∙ old.2, ap (λ f. f work) sent_ ∙ old.3);
+        full_request = λ j it at. subst (λ f. f it.ticket * size ≤ it.done) (sym reused_) (m.full_request j it at);
+        full_job = λ j k b it block at at2 there few.
+          m.full_job j k b it block at at2 there (subst (λ f. k < f it.request) reused_ few);
+        writer_request = λ j k b place it block at at2 there has. elim (only it.ticket b place has) [
+          | inl old ↦ m.writer_request j k b place it block at at2 there old
+          | inr (is, new) ↦ (block_of b place new block there).5 ∙ sym is
+        ];
+        writer_job = λ j k b place it block at at2 there has. elim (only it.request b place has) [
+          | inl old ↦ m.writer_job j k b place it block at at2 there old
+          | inr (is, new) ↦ (block_of b place new block there).5 ∙ sym is
+        ];
+        blank = λ j k b place it letter at at2 inside above less brings has. elim (only it.request b place has) [
+          | inl old ↦ m.blank j k b place it letter at at2 inside above less brings old
+          | inr (is, new) ↦
+            let (j2, at3, differs) = split j it letter at brings in
+            let theirs = ok.jobs_ok j2 it at3 k b at2 in
+            let mine = block_of b place new theirs.0 theirs.1 in
+            let same : mine.0 ≡ k = sym mine.6 ∙ (theirs.3 (writes size it k place inside above less)).2 in
+            let token = ap (λ n. n * size + place) same in
+            let (_, _, _, above2, less2, _, _) = mine in
+            elim (more.apart i j2 job it here at3 differs (sym is)) [
+              | inl before ↦ omega (before, above, less2, token)
+              | inr before ↦ omega (before, above2, less, token)
+            ]
+        ];
+        low = λ j k b place it at at2 inside after_ has. elim (only it.ticket b place has) [
+          | inl old ↦ m.low j k b place it at at2 inside after_ old
+          | inr (is, new) ↦
+            let all = ok.requests_ok j it at in
+            let holds = all.3 k b at2 in
+            let order = all.0 in
+            let end = next_end k size in
+            let empty = holds.3 (omega (order, after_, end, inside)) in
+            let mine = block_of b place new holds.0 holds.1 in
+            let same : mine.0 ≡ k = sym mine.6 ∙ empty.2 in
+            let token = ap (λ n. n * size + place) same in
+            let (_, _, _, _, less2, _, _) = mine in
+            let last = more.below i j job it here at (sym is) in
+            omega (less2, last, after_, token)
+        ];
+        below = m.below; apart = m.apart; forward = m.forward;
+        ranged = λ j b place it at is_true. m.ranged j b place it at (subst (λ f. f it.ticket b place ≡ true) copied_ is_true);
+        gives = λ j it at is_true.
+          let (content, a, b, c, d, e) = m.gives j it at is_true in
+          (content, ap (λ f. f it.ticket) sent_ ∙ a, b, c,
+            (λ k x place at2 inside less. elim (d k x place at2 inside less) [
+              | inl few ↦ inl (subst (λ f. k < f it.request) (sym reused_) few)
+              | inr has ↦ inr (keeps it.request x place has)
+            ]),
+            e);
+      }
+
+  -- ---- Nobody reads what a transfer writes
+
+  pub nobody_reads : (one_writer : OneWriter size blocks requests jobs) (i k b place : ℕ) (job : Job) (letter : Letter)
+      → get_elem? jobs i ≡ Some job → get_elem? job.blocks k ≡ Some b → place < size → job.from ≤ k * size + place
+      → k * size + place < job.to → job.letter ≡ Some letter
+      → ((i2 k2 : ℕ) (request : Request) → get_elem? requests i2 ≡ Some request → get_elem? request.blocks k2 ≡ Some b
+          → MayRead w request.ticket k2 b place → ⊥)
+        × ((i2 k2 : ℕ) (it : Job) → get_elem? jobs i2 ≡ Some it → get_elem? it.blocks k2 ≡ Some b
+          → MayRead w it.request k2 b place → ⊥)
+  nobody_reads one_writer i k b place job letter here at inside above less brings =
+      let mine = ok.jobs_ok i job here k b at in
+      let wrote_ = mine.3 (writes size job k place inside above less) in
+      let blank_ = more.blank i k b place job letter here at inside above less brings in
+      let theirs = (one_writer i k b job here at (writes size job k place inside above less)).2 in
+      ((λ i2 k2 request at2 at3. elim [
+          | inl few ↦
+            let holds = (ok.requests_ok i2 request at2).3 k2 b at3 in
+            let grows = ends_grow (k2 + 1) (w.reused request.ticket) size omega in
+            let enough = more.full_request i2 request at2 in
+            let right = holds.2 (omega (grows, enough)) in
+            false_true wrote_.0 (ap (λ (one : Block). one.filled) (same_at blocks b mine.1 holds.1) ∙ right.0)
+          | inr has ↦ blank_ (subst (λ t. Has w t b place) (theirs i2 k2 request at2 at3) has)
+        ]),
+        λ i2 k2 it at2 at3. elim [
+          | inl few ↦ false_true wrote_.0 (more.full_job i2 k2 b it mine.0 at2 at3 mine.1 few)
+          | inr has ↦
+            blank_ (subst (λ t. Has w t b place) (sym (more.writer_job i2 k2 b place it mine.0 at2 at3 mine.1 has) ∙ wrote_.1) has)
+        ])

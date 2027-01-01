@@ -52,6 +52,9 @@ struct Request {
 
 /// Work that reads the blocks of a request, and writes its tokens `from..to`: a step of the model, or
 /// a transfer. It can still run after its request stopped.
+///
+/// If `sends`, another manager gets these blocks. If there is a `letter`, the work is a transfer that brings the
+/// context of this message of another manager.
 #[derive(Drop)]
 struct Job {
     ticket: u64,
@@ -60,6 +63,15 @@ struct Job {
     blocks: Vec<usize>,
     from: usize,
     to: usize,
+    sends: bool,
+    letter: Option<Letter>,
+}
+
+/// The name of a message of another manager: who sent it, and the number of the transfer there.
+#[derive(Drop)]
+struct Letter {
+    sender: Vec<u8>,
+    number: u64,
 }
 
 /// A message of another manager that was accepted for this user and these tokens, and that no transfer used yet.
@@ -69,6 +81,7 @@ struct Accepted {
     number: u64,
     user: Vec<u8>,
     tokens: Vec<u32>,
+    public: usize,
 }
 
 #[derive(Drop)]
@@ -91,12 +104,13 @@ pub enum Begun {
     Unknown,
 }
 
-/// What another manager has to know about the blocks that it gets.
+/// What another manager has to know about the blocks that it gets. The first `public` of them are for everybody.
 #[derive(Drop)]
 pub struct Sent {
     pub work: u64,
     pub user: Vec<u8>,
     pub tokens: Vec<u32>,
+    pub public: usize,
 }
 
 /// The fields and the functions are private. So other crates can use only `manager` and `answer` in read.rt, and
@@ -324,6 +338,38 @@ fn find(blocks: &[Block], user: &[u8], tokens: &[u32]) -> Option<usize>
         at += 1;
     }
     None
+}
+
+/// How many blocks from the start of this list are for everybody.
+fn shared(blocks: &[Block], list: &[usize]) -> usize
+    ensures { specs.FirstPublic result list.now blocks.now }
+{
+    let mut count = 0;
+    'each: while count < list.len() {
+        let block = list[count];
+        if block >= blocks.len() || !blocks[block].public {
+            return count;
+        }
+        count += 1;
+    }
+    count
+}
+
+/// Whether work brings the context of exactly this message, or of none.
+fn same_letter(one: &Option<Letter>, other: &Option<Letter>) -> bool
+    ensures same { result ≡ true → one.now ≡ other.now }
+    ensures useful { one.now ≡ other.now → result ≡ true }
+{
+    match one {
+        None => match other {
+            None => true,
+            Some(_) => false,
+        },
+        Some(a) => match other {
+            None => false,
+            Some(b) => a.number == b.number && a.sender.as_slice() == b.sender.as_slice(),
+        },
+    }
 }
 
 /// How many whole blocks at the start of this text are also the start of the operator's public text.
@@ -607,12 +653,13 @@ impl Manager {
         true
     }
 
-    /// Starts work that uses the blocks of a request, and writes its tokens up to `to`.
-    ///
-    /// - `late`: it returns `Unknown` only when no running request has this ticket.
-    /// - `unchanged`: after `Refused` or `Unknown`, nothing changed.
-    fn begin(&mut self, ticket: u64, to: usize) -> Begun
-        ensures happens { (work : _) → result ≡ types.Work work → specs.Begins ticket to work self.old self.new }
+    /// Starts work of any kind. It holds the blocks of the request, and writes its tokens up to `to`.
+    fn work(&mut self, ticket: u64, to: usize, sends: bool, letter: Option<Letter>) -> Begun
+        ensures happens {
+            (work : _) → result ≡ types.Work work
+            → (i : ℕ) × (request : _) × (request.ticket ≡ ticket) × (self.new.messages ≡ self.old.messages)
+              × (self.new.accepted ≡ self.old.accepted) × specs.Works request i to work sends letter self.old self.new
+        }
         ensures late {
             result ≡ types.Unknown
             → (i : ℕ) (request : _) → get_elem? self.old.requests i ≡ Some request → request.ticket ≢ ticket
@@ -636,6 +683,8 @@ impl Manager {
             blocks: request.blocks.to_vec(),
             from: request.asked,
             to,
+            sends,
+            letter,
         };
         let begun = self.next;
         self.next += 1;
@@ -644,17 +693,29 @@ impl Manager {
         Begun::Work(begun)
     }
 
+    /// Starts a step that uses the blocks of a request, and writes its tokens up to `to`.
+    ///
+    /// - `late`: it returns `Unknown` only when no running request has this ticket.
+    /// - `unchanged`: after `Refused` or `Unknown`, nothing changed.
+    fn begin(&mut self, ticket: u64, to: usize) -> Begun
+        ensures happens { (work : _) → result ≡ types.Work work → specs.Begins ticket to work self.old self.new }
+        ensures late {
+            result ≡ types.Unknown
+            → (i : ℕ) (request : _) → get_elem? self.old.requests i ≡ Some request → request.ticket ≢ ticket
+        }
+        ensures unchanged { ((ticket2 : _) → result ≢ types.Work ticket2) → self.new ≡ self.old }
+    {
+        self.work(ticket, to, false, None)
+    }
+
     /// Starts work that only reads the blocks of a request, so that another manager can get its first `count` tokens.
     ///
-    /// - `happens`: all these tokens are written. The user and the tokens that it returns are those of the request.
-    ///   The work starts and ends at the same token, so it writes nothing.
+    /// - `happens`: all these tokens are written. The work starts and ends at the same token, so it writes nothing.
     /// - `unchanged`: after `None`, nothing changed.
     fn send(&mut self, ticket: u64, count: usize) -> Option<Sent>
         ensures happens {
             (sent : _) → result ≡ Some sent
-            → (i : ℕ) × (request : _) × (get_elem? self.old.requests i ≡ Some request) × (request.ticket ≡ ticket)
-              × (count ≤ request.done) × (sent.user ≡ request.user) × (sent.tokens ≡ take count request.tokens)
-              × specs.Begins ticket request.asked sent.work self.old self.new
+            → specs.Sends ticket sent.user sent.tokens sent.public sent.work self.old self.new
         }
         ensures unchanged { result ≡ None → self.new ≡ self.old }
     {
@@ -667,11 +728,35 @@ impl Manager {
         }
         let user = request.user.to_vec();
         let tokens = request.tokens[..count].to_vec();
+        let public = shared(&self.blocks, &request.blocks);
         let asked = request.asked;
-        match self.begin(ticket, asked) {
-            Begun::Work(work) => Some(Sent { work, user, tokens }),
+        match self.work(ticket, asked, true, None) {
+            Begun::Work(work) => Some(Sent { work, user, tokens, public }),
             _ => None,
         }
+    }
+
+    /// Answers a receiver that copied the blocks of this transfer: whether they were held for it until now. Then the
+    /// context that it copied is the right one.
+    ///
+    /// - `happens`: a yes ends the transfer, so there is no second one.
+    /// - `late`: it says no only when no such transfer runs, and then nothing changes.
+    fn confirm(&mut self, number: u64) -> bool
+        ensures happens { result ≡ true → specs.Confirms number self.old self.new }
+        ensures late {
+            result ≡ false
+            → (self.new ≡ self.old)
+              × ((i : ℕ) (job : _) → get_elem? self.old.jobs i ≡ Some job → job.ticket ≡ number → job.sends ≡ false)
+        }
+    {
+        let Some(at) = self.job(number) else {
+            return false;
+        };
+        if !self.jobs[at].sends {
+            return false;
+        }
+        self.jobs.remove(at);
+        true
     }
 
     /// The place of this message among those that were accepted and not used.
@@ -700,13 +785,17 @@ impl Manager {
     /// `for_user` and `for_tokens`. `number` is the work that this `sender` named in it. After a yes, `receive` can
     /// use the message for one transfer.
     ///
+    /// `for_public` is how many of the sender's blocks are for everybody. If more blocks of this request are, it says no,
+    /// because then others could read them here.
+    ///
     /// - `right`: after a yes, the message is for this user, and for exactly these tokens.
     /// - `useful`: it says no only to a wrong or used message, a name of more than 64 bytes, or too many senders.
     fn accept(
-        &mut self, user: &[u8], tokens: &[u32], for_user: &[u8], for_tokens: &[u32], sender: &[u8], number: u64,
+        &mut self, user: &[u8], tokens: &[u32], for_user: &[u8], for_tokens: &[u32], for_public: usize, sender: &[u8],
+        number: u64,
     ) -> bool
         ensures happens {
-            result ≡ true → specs.Accepts for_user.now for_tokens.now sender.now number self.old self.new
+            result ≡ true → specs.Accepts for_user.now for_tokens.now for_public sender.now number self.old self.new
         }
         ensures unchanged { result ≡ false → self.new ≡ self.old }
         ensures right { result ≡ true → (user.now ≡ for_user.now) × (tokens.now ≡ for_tokens.now) }
@@ -714,15 +803,16 @@ impl Manager {
             result ≡ false → user.now ≡ for_user.now → tokens.now ≡ for_tokens.now
             → specs.Used sender.now number self.old.messages.senders ⊎ (64 < length sender.now)
               ⊎ (1024 ≤ length self.old.messages.senders)
+              ⊎ ((count : ℕ) × (for_public < count) × specs.IsPublic self.old.size self.old.public tokens.now count)
         }
     {
         if user != for_user || tokens != for_tokens {
             return false;
         }
-        if !self.messages.use_once(sender, number) {
+        if public_blocks(&self.public, tokens, self.size) > for_public || !self.messages.use_once(sender, number) {
             return false;
         }
-        self.accepted.push(Accepted { sender: sender.to_vec(), number, user: for_user.to_vec(), tokens: for_tokens.to_vec() });
+        self.accepted.push(Accepted { sender: sender.to_vec(), number, user: for_user.to_vec(), tokens: for_tokens.to_vec(), public: for_public });
         true
     }
 
@@ -760,10 +850,12 @@ impl Manager {
         };
         let request = &self.requests[at];
         let one = &self.accepted[which];
-        if request.user.as_slice() != one.user.as_slice() || request.tokens.as_slice() != one.tokens.as_slice() {
+        if request.user.as_slice() != one.user.as_slice() || request.tokens.as_slice() != one.tokens.as_slice()
+            || request.public > one.public {
             return Begun::Refused;
         }
-        match self.begin(ticket, to) {
+        let letter = Letter { sender: sender.to_vec(), number };
+        match self.work(ticket, to, false, Some(letter)) {
             Begun::Work(work) => {
                 self.accepted.remove(which);
                 Begun::Work(work)
@@ -772,21 +864,50 @@ impl Manager {
         }
     }
 
-    /// Ends work. Only if it went well, the blocks that it completed count as filled.
+    /// Ends a step, or a transfer that failed. Only if a step went well, the blocks that it completed count as filled. For
+    /// a transfer this does not fill anything, because only `arrive` does.
+    fn end(&mut self, ticket: u64, well: bool) -> bool
+        ensures happens { result ≡ true → specs.Ends ticket well self.old self.new }
+        ensures late {
+            result ≡ false
+            → (self.new ≡ self.old) × ((i : ℕ) (job : _) → get_elem? self.old.jobs i ≡ Some job → job.ticket ≢ ticket)
+        }
+    {
+        self.finish(ticket, well, &None)
+    }
+
+    /// Ends a transfer after its sender said yes for this message. The blocks that it completed count as filled.
+    ///
+    /// - `late`: it returns `false` only when no running transfer of this message has this ticket.
+    fn arrive(&mut self, ticket: u64, sender: &[u8], number: u64) -> bool
+        ensures happens { result ≡ true → specs.Arrives ticket sender.now number self.old self.new }
+        ensures unchanged { result ≡ false → self.new ≡ self.old }
+    {
+        let Some(at) = self.job(ticket) else {
+            return false;
+        };
+        let letter = Some(Letter { sender: sender.to_vec(), number });
+        if !same_letter(&self.jobs[at].letter, &letter) {
+            return false;
+        }
+        self.finish(ticket, true, &letter)
+    }
+
+    /// Ends work. It fills blocks only if it went well, and only if its message is the expected one (`None` for a step).
     ///
     /// - `gives_up`: if work that writes something failed, its request is broken from now on. So by `right` of
     ///   `wait`, nobody waits for it.
     /// - `useful`: if the work went well, came right after the blocks that are done, and no other work still
     ///   writes before its end, then each block that it completed can be found.
     /// - `late`: it returns `false` only when no running work has this ticket, and then nothing changes.
-    fn end(&mut self, ticket: u64, well: bool) -> bool
-        ensures happens { result ≡ true → specs.Ends ticket well self.old self.new }
+    fn finish(&mut self, ticket: u64, well: bool, letter: &Option<Letter>) -> bool
+        ensures happens { result ≡ true → specs.Finishes ticket well letter.now self.old self.new }
         ensures useful {
             result ≡ true → well ≡ true
             → (i : ℕ) × (job : _) × (get_elem? self.old.jobs i ≡ Some job) × (job.ticket ≡ ticket)
               × ((j : ℕ) (request : _) → get_elem? self.old.requests j ≡ Some request → request.ticket ≡ job.request
                 → request.broken ≡ false → job.from ≡ request.done → job.from < job.to → job.to ≤ request.asked
-                → job.to ≤ length request.tokens
+                → job.to ≤ length request.tokens → job.letter ≡ letter.now
                 → ((i2 : ℕ) (other : _) → get_elem? self.new.jobs i2 ≡ Some other → other.request ≡ job.request
                   → other.from < other.to → job.to ≤ other.from)
                 → (k b : ℕ) → get_elem? request.blocks k ≡ Some b → (k + 1) * self.old.size ≤ job.to
@@ -815,7 +936,7 @@ impl Manager {
             return true;
         };
         let request = &self.requests[of];
-        let whole = well && !request.broken && job.from == request.done && job.to <= request.asked
+        let whole = well && same_letter(&job.letter, letter) && !request.broken && job.from == request.done && job.to <= request.asked
             && job.to <= request.tokens.len() && self.none_before(job.request, job.to);
         if whole {
             self.clock = self.clock.saturating_add(1);
