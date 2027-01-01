@@ -2,14 +2,16 @@
 
 [![Verify](https://github.com/notattle/notattle/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/notattle/notattle/actions/workflows/verify.yml)
 
-A plugin for [vLLM](https://github.com/vllm-project/vllm) that keeps the saved context of its users apart, with a block manager proved in [Rattle](https://github.com/anthropics/rattle).
+Your KV cache shouldn't tattle on your users.
 
-vLLM saves what the model remembers of a prompt (the KV cache), and reuses it for the next prompt that starts with the same text. If a bug hands it to the wrong request, one user can see another user's data. NoTattle replaces the part of vLLM that decides who may reuse what, and that decision is proved for every input.
+NoTattle is a plugin for [vLLM](https://github.com/vllm-project/vllm) with a block manager that is mathematically proved, in [Rattle](https://github.com/anthropics/rattle), to never hand one user's private context to another. Not only in the cases that we tested, but for every input.
 
-- Proved: if a change breaks a rule, the program does not build.
-- One argument for `vllm serve`: no extra server and no list of users.
+If your cache leaked, would you notice? In a [study of 67 cache bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM, 59 raised no error.
+
+- 20 bugs planted, 20 refused by the compiler. [Try to get one past it](#check-the-proofs-yourself).
+- One argument for `vllm serve`, with no extra server and no list of users.
 - All users can still share a system prompt that you name.
-- About as fast as plain vLLM in [our tests](#tests-and-speed).
+- The same throughput as plain vLLM in [our test](#tests-and-speed) with 64 requests and a filled cache.
 
 Use it with caution. Rattle is a research preview with known holes, and [its authors](https://github.com/anthropics/rattle) advise against production use. Read [what we trust](docs/proofs.md#what-we-trust) first.
 
@@ -34,8 +36,6 @@ The setup page also says [what your backend has to do](docs/vllm.md#what-you-hav
 ## Why Rattle
 
 vLLM already has `cache_salt`, a label that keeps users apart. But a label does not help if memory is reused too early, as in [one past bug](https://github.com/vllm-project/vllm/security/advisories/GHSA-4whr-rc7m-8h52). NoTattle uses the same label, and proves the code that gives out the memory.
-
-A [study of 67 such bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM found that 59 of them raised no error.
 
 In Rattle, a language like Rust, each function states its promises, and the compiler demands a proof. This one is about reusing blocks:
 
