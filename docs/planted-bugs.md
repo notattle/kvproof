@@ -17,7 +17,9 @@ For each of these eight, we read the public report of a real bug, and its fix if
 | A late "done" for an old transfer finishes a new one ([vLLM GHSA-h27m-wg45-v2gf](https://github.com/vllm-project/vllm/security/advisories/GHSA-h27m-wg45-v2gf)) | Only the last part of a number is compared, so new work can match the number of old work | Late messages | Refused in `job`, at `found` | Yes, 1 of 26 tests fails |
 | A rejected request is handled as if its memory was filled ([Cloudflare](https://blog.cloudflare.com/kv-cache-exposure-remediation/)) | Work that failed still counts as written | Failure is not success | Refused in `end`, at its invariant and at `gives_up` | Yes, 1 of 26 tests fails |
 | Two texts with the same hash count as equal ([vLLM CVE-2025-25183](https://github.com/advisories/GHSA-rm76-4mrf-v9r8)) | The lookup compares hashes and not tokens | Right content | Refused in `find`, at `right` | No, all 26 tests pass |
-| The user is dropped from the lookup ([vLLM GHSA-935w-9g4m-p28p](https://github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p)) | The lookup does not look at the user | Same user | Refused in `find`, at `right` | Yes, 7 of 26 tests fail |
+| A later turn of a request loses its user before the lookup ([vLLM GHSA-935w-9g4m-p28p](https://github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p)) | The lookup does not look at the user | Same user | Refused in `find`, at `right` | Yes, 7 of 26 tests fail |
+
+The real bug in the last row was in vLLM's web server, and not in its block manager. Our proof covers only the block manager, so it cannot find a mistake in the web server.
 
 The one test that fails for the late "done", for the rejected request, for the last bug in the section about two steps at once, and for the last one about transfers is the comparison with the slow version of the rules.
 

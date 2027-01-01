@@ -30,7 +30,7 @@ def main(plug: str, folder: str) -> None:
     files["notattle_vllm/plug"] = Path(plug).read_bytes()
     files[f"{info}/METADATA"] = (
         f"Metadata-Version: 2.4\nName: notattle-vllm\nVersion: {VERSION}\n"
-        "Summary: Keeps the saved context of vLLM's users apart, with a proved block manager\n"
+        "Summary: A block manager for vLLM, proved in Rattle to keep each user's saved context private\n"
         f"Project-URL: Source, {SOURCE}\nProject-URL: Changes, {SOURCE}/blob/main/CHANGELOG.md\n"
         "License-Expression: Apache-2.0\nLicense-File: LICENSE\n"
         "Classifier: Development Status :: 3 - Alpha\nClassifier: Operating System :: POSIX :: Linux\n"
