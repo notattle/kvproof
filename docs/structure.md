@@ -31,6 +31,20 @@ Make a new crate only if it has promises that somebody can state without the res
 
 Split a file by topic, and not by length. If a file has more than about 500 lines, look for a second topic. If there is none, leave it whole. Keep a type together with the functions that keep its invariants. A new file is right if you can name it with one ordinary word.
 
+## Promises
+
+Few general promises are better than many special ones. A person has to read each promise to trust it, and a special one stops only the mistake that somebody already knew.
+
+- State what must be true for the user, and not how one bug happened. "No message is used twice" is a good promise. "A request with two answers uses a message once" is not, because the next bug comes another way.
+- A promise holds for every input and every order of events. Do not name a bug, a version of vLLM or a feature such as `n` in a contract, a definition or the code of a proved crate. A bug report belongs in the tests, the planted bugs and the documents.
+- Put a fact about the state in an invariant. The build then demands it from every function, also from one that somebody adds later. A clause that each function has to repeat protects nothing if the next function leaves it out.
+- If a fact compares the state before and after a call, an invariant cannot say it. Then write one definition in `specs/`, use it in every function that changes the state, and prove once that it holds for any number of calls.
+- Before you add a promise, look for one that it follows from, or one that you can make more general. If a new promise makes an old one unnecessary, remove the old one in the same pull request, and say there why it follows.
+- Put the promise where the harm happens. A promise about an answer is weaker than one about the work that starts after it, because the code between them has no proof.
+- A new promise has to refuse at least two different planted bugs. One of them is a mistake in a new function, and not only in the code that is there.
+
+Helper functions need their own clauses for the proof. They are for the machine, and do not count as promises.
+
 ## Names
 
 | Thing | Rule | Example |
