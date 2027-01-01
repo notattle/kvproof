@@ -920,24 +920,3 @@ forget_next blocks old marks at block empty here none free gone same =
       (λ b yes_.
         at_set_other blocks at b empty (λ is. absurd (let no_ = subst (λ n. get_or marks n false ≡ false) (sym is) free in grind_qf))
         ∙ same b yes_))
-
--- After one request changed, each request keeps its ticket, its user, its blocks and its text.
-pub all_kept : (requests : List Request) (i : ℕ) (request request2 : Request)
-    → get_elem? requests i ≡ Some request
-    → (request2.ticket ≡ request.ticket) × (request2.user ≡ request.user) × (request2.blocks ≡ request.blocks)
-      × (request2.tokens ≡ request.tokens)
-    → (length (set requests i request2) ≡ length requests)
-      × ((j : ℕ) (one : Request) → get_elem? requests j ≡ Some one
-        → (after : Request) × (get_elem? (set requests i request2) j ≡ Some after) × (after.ticket ≡ one.ticket)
-          × (after.user ≡ one.user) × (after.blocks ≡ one.blocks) × (after.tokens ≡ one.tokens))
-all_kept requests i request request2 at same =
-    (length-set requests i request2,
-      λ j one there. elim (same_or_not i j) [
-        | inl is ↦
-          let which : request ≡ one = same_at requests i at (ap (get_elem? requests) is ∙ there) in
-          (request2,
-            subst (λ n. get_elem? (set requests i request2) n ≡ Some request2) is (set_at requests i request2 at),
-            same.0 ∙ ap (λ (it : Request). it.ticket) which, same.1 ∙ ap (λ (it : Request). it.user) which,
-            same.2 ∙ ap (λ (it : Request). it.blocks) which, same.3 ∙ ap (λ (it : Request). it.tokens) which)
-        | inr apart ↦ (one, at_set_other requests i j request2 (λ is. apart (sym is)) ∙ there, refl, refl, refl, refl)
-      ])

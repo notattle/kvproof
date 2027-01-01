@@ -24,7 +24,7 @@ Make a new crate only if it has promises that somebody can state without the res
 
 ## Files
 
-- All contracts that others rely on are in `src/lib.rt`, so that a person can review them in one place. `src/once.rt` has the promises about messages that `accept` passes on.
+- All contracts that others rely on are in `src/lib.rt`, so that a person can review them in one place. Only `manager` and `answer` in `src/read.rt` are public, and `answer` promises that it changes a manager only by the events in `specs/Lib.antt`. `src/once.rt` has the promises about messages that `accept` passes on.
 - `specs/Lib.antt` has the definitions that people have to read and trust. Keep it short, and give each definition a comment in plain words.
 - `proofs/` is for the machine. Nobody has to read it to trust the result.
 - All ordinary tests are in `src/tests.rt`. A model for tests, such as `blocks/src/slow.rt`, has its own file and shares no code with the crate.
@@ -38,6 +38,7 @@ Few general promises are better than many special ones. A person has to read eac
 - State what must be true for the user, and not how one bug happened. "No message is used twice" is a good promise. "A request with two answers uses a message once" is not, because the next bug comes another way.
 - A promise holds for every input and every order of events. Do not name a bug, a version of vLLM or a feature such as `n` in a contract, a definition or the code of a proved crate. A bug report belongs in the tests, the planted bugs and the documents.
 - Put a fact about the state in an invariant. The build then demands it from every function, also from one that somebody adds later. A clause that each function has to repeat protects nothing if the next function leaves it out.
+- The [main promise](proofs.md#the-main-promise) is about events. A function that changes a manager promises in `happens` which event it is. If none fits, add an event to `Event`, `Does` and `effect`, and prove in `proofs/Reads.antt` that it keeps the main promise. Never make an event wider only to let a function in.
 - If a fact compares the state before and after a call, an invariant cannot say it. Then write one definition in `specs/`, use it in every function that changes the state, and prove once that it holds for any number of calls.
 - Before you add a promise, look for one that it follows from, or one that you can make more general. If a new promise makes an old one unnecessary, remove the old one in the same pull request, and say there why it follows.
 - Put the promise where the harm happens. A promise about an answer is weaker than one about the work that starts after it, because the code between them has no proof.

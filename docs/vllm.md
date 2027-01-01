@@ -164,7 +164,7 @@ The second request is a mistake of the backend. The receiver does not use the me
 
 What you have to do for this:
 
-- Give the message to the receiver unchanged, and only to one receiver. The receiver uses each message once, and [that is proved](proofs.md#the-block-manager). It cannot know what another receiver did with it.
+- Give the message to the receiver unchanged, and only to one receiver. The receiver uses each message once, and [that is proved](proofs.md#the-main-promise). It cannot know what another receiver did with it.
 - Ask the sender again if you ask for a new answer, for example after an error. With `n` above 1, one of the answers uses the message, and the others read the prompt again or reuse what the receiver saved by then.
 - Delete `kv_transfer_params` from what your users send. Whoever can write this field can name any block of the sender.
 - Let only the two processes reach the ports of each other. NIXL gives everybody who can reach them the cache memory.

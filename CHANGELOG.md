@@ -2,6 +2,11 @@
 
 Each version of the package works with exactly one version of vLLM.
 
+## Not released yet
+
+- One main promise now covers every sequence of events: work reads only context of its own user or of the operator's public text. The block manager keeps it for every input, and this is proved. Before, each rule was proved for one call at a time.
+- A transfer between two vLLM processes starts only with a message that the receiver's manager accepted for the same request. Before, the part in Python made sure of that, without a proof.
+
 ## 0.1.3
 
 For vLLM 0.36.0:

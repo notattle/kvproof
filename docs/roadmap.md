@@ -11,6 +11,7 @@
 - Two steps of a request at once in vLLM ("async scheduling"), which is how vLLM starts by default
 - [Transfers](vllm.md#two-vllm-processes-that-share-the-work) of saved context between two vLLM processes, one that reads the prompt and one that writes the answer, tested on two GPUs, with [the speed](results.md#speed-with-two-gpus)
 - A proof that a receiver never uses a message of a sender twice
+- [One main promise](proofs.md#the-main-promise) over all events: work reads only context of its own user or of the operator's public text. A function that does something else cannot be added by mistake, because the build refuses it
 
 ## Next
 

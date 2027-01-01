@@ -165,7 +165,7 @@ A pull request that makes a page wrong has to fix that page. Do not leave it for
 
 | You changed | Update |
 |---|---|
-| A contract, or what is only tested or trusted | [proofs.md](proofs.md). Update the README too if its short list changes. |
+| A contract, or what is only tested or trusted | [proofs.md](proofs.md). The README's table "What is proved" has only main promises, which cover every sequence of events. All others stay on the claims page. |
 | A planted bug, or a test that now catches one | [planted-bugs.md](planted-bugs.md), and each count of the bugs |
 | The setup, a limit or how the adapter works | [vllm.md](vllm.md) |
 | A test or a measurement | [results.md](results.md), with the machine and the number of runs |

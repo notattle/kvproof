@@ -4,10 +4,10 @@
 
 **Your KV cache shouldn't tattle on your users.**
 
-NoTattle is a plugin that keeps the users of a [vLLM](https://github.com/vllm-project/vllm) server private from each other. Its block manager, proved in [Rattle](https://github.com/anthropics/rattle), decides which request may reuse which saved context. The proof shows that it never hands one user's private context to another.
+NoTattle is a plugin that keeps the users of a [vLLM](https://github.com/vllm-project/vllm) server private from each other. Its block manager, proved in [Rattle](https://github.com/anthropics/rattle), decides which request may reuse which saved context. The proof shows that it never hands one user's private context to another, whatever happens in between.
 
 - **Proved for every input.** If a change breaks a rule, the program does not build.
-- **Tried with 23 planted bugs.** The compiler refused all 23.
+- **Tried with 26 planted bugs.** The compiler refused all 26.
 - **One argument for `vllm serve`.** No extra server or user list.
 - **Almost free.** The throughput was within 1% of plain vLLM on [one Tesla T4](docs/results.md#speed-on-a-gpu).
 
@@ -46,20 +46,15 @@ client.chat.completions.create(
 )
 ```
 
-## How the proof works
+## What is proved
 
-In Rattle, a language like Rust, a function states its promises, and the compiler demands a proof of each one. This is the promise of the function that finds saved context for a request:
+In Rattle, a language like Rust, functions state promises, and the compiler demands proofs. This is the main one:
 
-```rattle
-pub fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
-    ensures right {
-        (k b : ℕ) → get_elem? result k ≡ Some b
-        → (block : _) × (get_elem? self.now.blocks b ≡ Some block)
-          × specs.Right user.now tokens.now ((k + 1) * self.now.size) block
-    }
-```
+| Promise | In plain words |
+|---|---|
+| [Only allowed context](docs/proofs.md#the-main-promise) | While the model works on a request, it can read only saved context of that request's user, or the operator's public text. This holds for every input and any order of events, also after cancels, failures, late messages and transfers |
 
-So each block that it returns is filled, belongs to this user or is public, and holds exactly this request's text. More promises cover cancels, failures, late messages and transfers between processes.
+It holds if vLLM does [what we trust it for](docs/proofs.md#what-the-main-promise-trusts-vllm-for).
 
 | Part | Status |
 |---|---|
@@ -67,7 +62,7 @@ So each block that it returns is filled, belongs to this user or is public, and 
 | The Python adapter for vLLM | Tested |
 | vLLM, the model, the hardware | Trusted |
 
-[The claims](docs/proofs.md) list every rule and every limit.
+[The claims](docs/proofs.md) list every rule and limit.
 
 ## Tests and speed
 
