@@ -94,7 +94,9 @@ const SENT: u8 = 10;
 
 /// The manager for a program that sends the operator's public text first: the number of its tokens, and then
 /// the tokens. `None` means that the bytes are something else, or that `size` is 0.
-pub fn manager(count: usize, size: usize, bytes: &[u8]) -> Option<Manager> {
+pub fn manager(count: usize, size: usize, bytes: &[u8]) -> Option<Manager>
+    ensures new { (manager : _) → result ≡ Some manager → specs.IsNew manager }
+{
     let mut from = Cursor { bytes, at: 0 };
     let public = from.tokens()?;
     if from.at != bytes.len() {

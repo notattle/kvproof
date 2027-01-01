@@ -14,7 +14,7 @@ Two vLLM processes can share the work: one reads the prompt (the sender), and th
 writes the answer (the receiver). A transfer is work for the manager too. The sender's answer has a message for the
 receiver, and it goes through the backend. This file adds the user, the tokens, a name for the sender and the number of
 the transfer to that message. The receiver's manager compares the user and the tokens, and accepts each number of a
-sender only once.
+sender only once. Later, a transfer can start only with a message that the manager accepted for the same request.
 """
 
 import struct
@@ -162,9 +162,9 @@ class Manager:
         (tokens,) = struct.unpack_from("<I", answer, 13 + length)
         return job, answer[13 : 13 + length], list(struct.unpack_from(f"<{tokens}I", answer, 17 + length))
 
-    def receive(self, ticket: int, to: int, user: bytes, tokens: list[int]) -> int | None:
-        """Starts a transfer into the blocks of a request. `None` means that the context is not for this request."""
-        answer = self.send(struct.pack("<BQII", 11, ticket, to, len(user)) + user + self._text(tokens))
+    def receive(self, ticket: int, to: int, sender: bytes, number: int) -> int | None:
+        """Starts a transfer into the blocks of a request. `None` means that no such message was accepted for it."""
+        answer = self.send(struct.pack("<BQII", 11, ticket, to, len(sender)) + sender + struct.pack("<Q", number))
         if answer[0] == REFUSED:
             return None
         self._expect(answer, BEGUN)
@@ -184,6 +184,10 @@ class Manager:
             return False
         self._expect(answer, DONE)
         return True
+
+    def discard(self, sender: bytes, number: int) -> None:
+        """Gives up a message that was accepted, and that no transfer took."""
+        self.later.append(struct.pack("<BI", 13, len(sender)) + sender + struct.pack("<Q", number))
 
     def text(self, ticket: int, tokens: list[int]) -> None:
         self.later.append(struct.pack("<BQ", 4, ticket) + self._text(tokens))
@@ -282,6 +286,8 @@ class NoTattleCache:
         self.waits = False
         # The manager's number for the transfer of each request, until vLLM says that the transfer ended.
         self.transfers: dict[str, int] = {}
+        # The sender and the number of each message that the manager accepted for a request, until its transfer starts.
+        self.accepted: dict[str, tuple[bytes, int]] = {}
         self.coordinator = _Coordinator(self)
         self.stats = PrefixCacheStats() if collect_stats else None
 
@@ -364,23 +370,25 @@ class NoTattleCache:
         if num_external_computed_tokens:
             # After a whole prompt arrived, vLLM computes its last token again. So that token is no part of the transfer,
             # and nobody finds its block before that step ended.
-            job = self.manager.receive(held.ticket, min(end, request.num_tokens - 1), *self._facts(request))
+            message = self.accepted.get(request.request_id)
+            job = self.manager.receive(held.ticket, min(end, request.num_tokens - 1), *message) if message else None
             if job is None:
-                raise RuntimeError("vLLM wants to fill blocks with context that is not for this request")
+                raise RuntimeError("vLLM wants to fill blocks with context that was not accepted for this request")
+            del self.accepted[request.request_id]
             self.transfers[request.request_id] = job
         return self._blocks(given)
-
-    @staticmethod
-    def _facts(request) -> tuple[bytes, list[int]]:
-        """Whose context the sender saved, and of which tokens."""
-        return request.kv_transfer_params[USER].encode(), request.kv_transfer_params[TOKENS]
 
     def accept(self, request) -> bool:
         """Asks the manager whether this message is for this request and was not used before. A yes uses it."""
         message = request.kv_transfer_params
-        return self.manager.accept(
-            self._user(request), list(request.all_token_ids), *self._facts(request), message[SENDER].encode(), message[NUMBER]
+        name = message[SENDER].encode(), message[NUMBER]
+        # The message says whose context the sender saved, and of which tokens.
+        yes = self.manager.accept(
+            self._user(request), list(request.all_token_ids), message[USER].encode(), message[TOKENS], *name
         )
+        if yes:
+            self.accepted[request.request_id] = name
+        return yes
 
     def start_sending(self, request) -> dict:
         """Reserves the blocks of a finished request until the transfer ended. The receiver needs what it returns."""
@@ -401,6 +409,10 @@ class NoTattleCache:
     def free(self, request) -> None:
         held = self.held.pop(request.request_id, None)
         self.sent.pop(request.request_id, None)
+        # vLLM asks for a transfer only the first time that a request gets blocks. So nobody needs the message now.
+        message = self.accepted.pop(request.request_id, None)
+        if message is not None:
+            self.manager.discard(*message)
         if held is not None:
             self.manager.stop(held.ticket)
 
