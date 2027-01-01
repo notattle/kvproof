@@ -10,10 +10,20 @@ If your cache leaked, would you notice? In a [study of 67 cache bugs](https://ar
 
 - 20 bugs planted, 20 refused by the compiler. [Try to get one past it](#check-the-proofs-yourself).
 - One argument for `vllm serve`, with no extra server and no list of users.
-- All users can still share a system prompt that you name.
-- The same throughput as plain vLLM in [our test](#tests-and-speed) with 64 requests and a filled cache.
+- The same throughput as plain vLLM in [our test](#tests-and-speed).
 
 Use it with caution. Rattle is a research preview with known holes, and [its authors](https://github.com/anthropics/rattle) advise against production use. Read [what we trust](docs/proofs.md#what-we-trust) first.
+
+## What can go wrong
+
+Ana's private notes say that her door code is 4071. Ben's say 9358. Ben asks for his code, and our backend mixes up a message between two vLLM processes:
+
+| | Ben's answer |
+|---|---|
+| vLLM | Your door code is **4071** |
+| NoTattle | Your door code is **9358** |
+
+These are real answers, and [you can repeat them](vllm_plugin/demo.py). We made the mistake on purpose: vLLM trusts such a message, and NoTattle checks it.
 
 ## Quick start
 
@@ -48,7 +58,7 @@ pub fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
     }
 ```
 
-It says that each block in the answer is filled, belongs to this user or is public, and holds exactly the tokens of this request. That is true for every user, text and state.
+It says that each block in the answer is filled, belongs to this user or is public, and holds exactly the tokens of this request.
 
 The proofs also cover these rules:
 
@@ -56,16 +66,15 @@ The proofs also cover these rules:
 - Failed work never counts as finished, and a late message about old work changes nothing.
 - Context from another vLLM process is used only for the same user and exactly the same text.
 
-We planted 20 bugs, and the build refused each of them. Eight are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs). Our ordinary tests missed one of the eight.
+Eight of the planted bugs are our own versions of [real bugs in vLLM and SGLang](docs/planted-bugs.md#real-bugs-as-planted-bugs). Our tests missed one.
 
 The proof covers the block manager. The Python adapter is tested, and vLLM itself is trusted. [The claims](docs/proofs.md) say exactly where the line is.
 
 ## Tests and speed
 
-We test the rest with a real `vllm serve`, on CPUs and Tesla T4 GPUs:
+With a real `vllm serve`, on CPUs and Tesla T4 GPUs:
 
 - Same answers: all 100 had the same tokens as with plain vLLM.
-- Real memory: in 201 steps, vLLM wrote only to blocks that the manager gave it.
 - Timing: from answer times, a user guessed another user's private text no better than a coin.
 - Speed: with a 1.7B model on one T4, 64 requests at once and a filled cache, both wrote 317 tokens per second. With an empty cache, the first token came 7% later.
 

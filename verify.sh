@@ -294,6 +294,7 @@ echo "The same with --no-async-scheduling:"
 NOTATTLE_SYNC=1 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/pair_memory.py "$CHAT" >"$LOG" 2>&1 || { tail -60 "$LOG"; stop "pair_memory.py"; }
 grep '^memory of both' "$LOG"
 LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/pair.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "pair.py"; }
+LD_PRELOAD=/usr/local/lib/libiomp5.so python3 vllm_plugin/demo.py "$CHAT" 2>"$LOG" || { cat "$LOG"; stop "demo.py"; }
 fi
 
 if part proofs; then
