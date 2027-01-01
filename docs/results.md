@@ -194,7 +194,26 @@ Median time to the first token, with the time that the sender needs:
 
 Our target was a loss of at most 5% in tokens per second. The larger model meets it in every row. The small model misses it in the three rows with a filled cache. The loss is before the first token, where the adapter asks the manager several questions about each new request. A larger model needs more time for each step, so there it counts less.
 
-After each copy, the receiver [asks the sender](proofs.md#the-main-promise) whether it still held the blocks. On a CPU, this question took 0.25 ms (the median of 254 questions, at most 5.96 ms), and the first token came 0.2% to 0.6% later than without it. We did not measure this separately on the GPUs. In our older runs there, without the question, the first token of the larger model with one request and a filled cache was also 9.4% later than with plain vLLM.
+After each copy, the receiver [asks the sender](proofs.md#the-main-promise) whether it still held the blocks. On a CPU, this question took 0.25 ms (the median of 254 questions, at most 5.96 ms), and the first token came 0.2% to 0.6% later than without it.
+
+On the two GPUs, we compared the version just before the question with the first one that has it, in turns (2027-01-01). The difference includes every code change between the two. Each number is the median time to the first token, of 6 turns with the larger model and 16 with the small one:
+
+| Requests at once, cache | Model | Without the question | With it | Difference |
+|---|---|---|---|---|
+| 1, empty | 1.7B | 591 ms | 583 ms | -1.3% |
+| 1, filled | 1.7B | 115 ms | 119 ms | +3.4% |
+| 16, empty | 1.7B | 3,415 ms | 3,400 ms | -0.4% |
+| 16, filled | 1.7B | 808 ms | 770 ms | -4.7% |
+| 64, empty | 1.7B | 8,250 ms | 8,203 ms | -0.6% |
+| 64, filled | 1.7B | 2,033 ms | 2,063 ms | +1.5% |
+| 1, empty | 135M | 141 ms | 148 ms | +5.2% |
+| 1, filled | 135M | 80 ms | 84 ms | +4.5% |
+| 16, empty | 135M | 675 ms | 692 ms | +2.4% |
+| 16, filled | 135M | 326 ms | 313 ms | -3.9% |
+| 64, empty | 135M | 1,141 ms | 1,130 ms | -0.9% |
+| 64, filled | 135M | 800 ms | 856 ms | +7.0% |
+
+Our limit for this cost was 5%. The larger model meets it in every row. The small model misses it in two rows, and we accepted that for the stronger promise. The runs vary a lot, so small differences can be chance. In a shorter run before, with 4 turns, the small model also missed the limit in two rows: +10.9% with 16 requests and a filled cache, and +5.4% with 64 requests and an empty cache.
 
 ## Speed on a CPU
 
