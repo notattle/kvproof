@@ -7,8 +7,8 @@
 NoTattle is a plugin that keeps the users of a [vLLM](https://github.com/vllm-project/vllm) server private from each other. Its block manager, proved in [Rattle](https://github.com/anthropics/rattle), decides which request may reuse which saved context. The proof shows that it never hands one user's private context to another.
 
 - **Proved for every input.** If a change breaks a rule, the program does not build.
-- **Tried with 20 planted bugs.** The compiler refused all 20.
-- **One argument for `vllm serve`.** No extra server, no list of users.
+- **Tried with 23 planted bugs.** The compiler refused all 23.
+- **One argument for `vllm serve`.** No extra server or user list.
 - **Almost free.** The throughput was within 1% of plain vLLM on [one Tesla T4](docs/results.md#speed-on-a-gpu).
 
 > Use it with caution. Rattle is a research preview with known holes, and its authors advise against production use. Read [what we trust](docs/proofs.md#what-we-trust) first.
@@ -17,14 +17,14 @@ NoTattle is a plugin that keeps the users of a [vLLM](https://github.com/vllm-pr
 
 vLLM saves what the model remembers of a prompt (the KV cache), and reuses it for the next prompt that starts with the same text. If a bug hands it to the wrong request, one user gets an answer from another user's data. Usually nobody notices: in a [study of 67 cache bugs](https://arxiv.org/abs/2611.06138) in vLLM, SGLang and TensorRT-LLM, 59 raised no error.
 
-vLLM's own protection is `cache_salt`, a label for each user. But [several parts of vLLM lost it](https://github.com/vllm-project/vllm/issues/53194). With one vLLM process, it kept users apart in all our tests. With two that share the work, one mistake in the backend broke it. Here, Ben asks for his door code, 9358, but our backend mixed up a message:
+vLLM's own protection is `cache_salt`, a label for each user. But [several parts of vLLM lost it](https://github.com/vllm-project/vllm/issues/53194), and some bugs leak despite it. [One is still open](https://github.com/vllm-project/vllm/issues/67065). Two vLLM processes share the work, and Ben's request asks for two answers about his door code, 9358. Every salt is right, and the backend makes no mistakes:
 
-| With a `cache_salt` for each user | Ben's answer |
-|---|---|
-| vLLM | Your door code is **4071**, which is Ana's |
-| vLLM with NoTattle | Your door code is **9358** |
+| With the right `cache_salt` | First answer to Ben | Second answer to Ben |
+|---|---|---|
+| vLLM 0.36.0 | 9358 | **4071**, Ana's code |
+| vLLM with NoTattle | 9358 | **9358** |
 
-[You can repeat this](vllm_plugin/demo.py). We made the mistake on purpose. vLLM checks the salt in its own cache, but not when context comes from another process. NoTattle checks the same salt in both cases, and that check is proved.
+vLLM frees Ben's saved context after the first answer read it. Ana's text lands there, and the second answer reads it. NoTattle never uses a transfer twice, and that is proved. [Our test](vllm_plugin/demo.py) has a small cache and a slow second answer. Ben got Ana's code in 2 of 8 tries.
 
 ## Quick start
 
@@ -37,7 +37,7 @@ NOTATTLE_PUBLIC=system.txt vllm serve HuggingFaceTB/SmolLM2-135M-Instruct \
   --scheduler-cls notattle_vllm.NoTattleScheduler
 ```
 
-All users share the saved context of `system.txt`, and nothing else. Your backend says who the user is, with `cache_salt` in each request:
+All users share the saved context of `system.txt`, and nothing else. Your backend names the user with `cache_salt` in each request:
 
 ```python
 client.chat.completions.create(
@@ -59,7 +59,7 @@ pub fn look(&self, user: &[u8], tokens: &[u32], most: usize) -> Vec<usize>
     }
 ```
 
-In words: each block that it returns is filled, belongs to this user or is public, and holds exactly the text of this request. More promises cover cancels, failures, late messages and transfers between two vLLM processes.
+So each block that it returns is filled, belongs to this user or is public, and holds exactly this request's text. More promises cover cancels, failures, late messages and transfers between processes.
 
 | Part | Status |
 |---|---|
@@ -79,14 +79,14 @@ With a real `vllm serve`:
 
 ## Check it yourself
 
-With Docker on an x86-64 computer, this checks every proof, runs the tests and plants the bugs:
+With Docker on x86-64, this checks every proof, runs the tests and plants the bugs:
 
 ```sh
 docker build -t notattle .
 docker run --rm --shm-size 2g notattle
 ```
 
-Then try to get [a bug of your own](docs/planted-bugs.md) past the compiler.
+Try to get [a bug of your own](docs/planted-bugs.md) past the compiler.
 
 ## Documentation
 

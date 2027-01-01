@@ -49,13 +49,31 @@ This is one kind of GPU. [How to run the tests](development.md#test-on-a-gpu) is
 
 ## Two processes
 
-[`pair.py`](../vllm_plugin/pair.py) and [`pair_memory.py`](../vllm_plugin/pair_memory.py) test [two vLLM processes that share the work](vllm.md#two-vllm-processes-that-share-the-work). The results were the same on a CPU and on two Tesla T4 (2026-12-31):
+[`pair.py`](../vllm_plugin/pair.py) and [`pair_memory.py`](../vllm_plugin/pair_memory.py) test [two vLLM processes that share the work](vllm.md#two-vllm-processes-that-share-the-work). The results were the same on a CPU and on two Tesla T4 (2026-12-31). Since then, the block manager remembers the used messages, and the tests with a new sender and with two answers came later. We ran this version only on a CPU:
 
 - All 24 answers of Ana and Ben were the same as with plain vLLM, and 7,872 tokens came from the sender.
 - A message for another user, for another text, or used a second time was not accepted. The receiver read the prompt again and gave the right answer.
-- 12 wrong messages all got the status 400.
+- 17 wrong messages all got the status 400.
+- The receiver used the messages of a new sender that took the place of a dead one.
 - Cancels, failed and slow transfers, and the death of one process gave no wrong answer, and all blocks became free again.
 - In 24 of 24 transfers between the GPUs, the receiver got exactly what the sender had. No block changed that a running step or transfer did not own.
+
+### Two answers to one request
+
+A request can ask for several answers with `n`. In vLLM 0.36.0, each answer then reads the same context from the sender, and the sender frees the blocks after the first read ([issue 67065](https://github.com/vllm-project/vllm/issues/67065), still open on 2026-12-31). In [`demo.py`](../vllm_plugin/demo.py), Ben asks for two answers that have to be the same, and Ana's text reaches the sender in between. Each request has the right `cache_salt`, and the backend makes no mistake. This is the result of 8 tries on a CPU:
+
+| | vLLM | NoTattle |
+|---|---|---|
+| First answers that begin with the right code | 8 of 8 | 8 of 8 |
+| Second answers that begin with the right code | 2 of 8 | 8 of 8 |
+| Second answers with Ana's door code | 2 of 8 | 0 of 8 |
+| Blocks that the sender gave away before they were read | 8 times | 0 times |
+
+We chose the setting so that the error shows: a cache of 60 blocks, a receiver that writes one answer at a time, and a door code in the last block of the text, which vLLM uses again first. In an earlier try, in which the two reads came close together, plain vLLM gave the right code in all 10 requests with two answers, although its sender also gave blocks away too early. So these numbers do not say how often it happens in a normal setup.
+
+With NoTattle, one of the two answers uses the message, and the other one reads the prompt again. To ask the manager about a message takes about 0.03 ms, also if it knows 1,024 senders.
+
+### A mistake of the backend
 
 Plain vLLM trusts the backend here. When our backend gave Ben the message of Ana's request on purpose, Ben's answer had words of Ana's text. This does not show that a normal setup leaks.
 

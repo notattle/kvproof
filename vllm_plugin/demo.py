@@ -2,7 +2,8 @@
 user has the right cache_salt. But both answers read the same saved context from the sender, and plain vLLM's sender gives the
 blocks away after the first one. Then Ana's text arrives there. This is vLLM's bug 67065.
 
-The cache is small, and the receiver writes one answer at a time. So the second answer starts late enough each time."""
+The cache is small, and the receiver writes one answer at a time. So the second answer starts late enough each time.
+If a new vLLM repaired the bug, this test fails, and the README needs another example."""
 
 import json
 import sys

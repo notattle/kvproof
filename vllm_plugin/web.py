@@ -174,6 +174,7 @@ def wrong_starts(folder: str) -> None:
         "without our scheduler": ([], {}, "is installed but off. The missing argument is: --scheduler-cls", False),
         "without the public file": (OURS, {"NOTATTLE_PUBLIC": "/nothing"}, "cannot read the file in NOTATTLE_PUBLIC", True),
         "with 3 steps at once": (OURS + ["--async-scheduling-depth", "3"], {}, "does not support more than 2 steps at once", True),
+        "with LoRA": (OURS + ["--enable-lora"], {}, "does not support LoRA", True),
     }
     # Each server takes most of a GPU's memory, so there they start one after the other.
     for some in ([{name: case} for name, case in cases.items()] if GPU else [cases]):

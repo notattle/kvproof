@@ -45,7 +45,7 @@ jobs:
         run: |
           cd tested/package
           cat ../checksum-*/checksum
-          [ "$(cat ../checksum-*/checksum | wc -l)" = 3 ]
+          [ "$(cat ../checksum-*/checksum | wc -l)" = 4 ]
           for one in ../checksum-*/checksum; do sha256sum -c "$one"; done
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
