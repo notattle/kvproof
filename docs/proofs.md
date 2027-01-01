@@ -38,7 +38,7 @@ Each row is a way in which data can reach the wrong user, and what the code does
 | A late message about old work changes new work | Each request and each piece of work gets a number that is never used again. A message with an old number changes nothing. | Late messages |
 | Saved context comes from another vLLM process, but it belongs to another user or another text | The sender gives the user and the tokens of the context along. The receiver compares both with the request, and every token. | The main promise |
 | Two answers read the same saved context from another process. The sender frees it after the first read, so the second one can read what another user wrote there | A message starts at most one transfer. A second use is refused, and that answer reads the prompt again. | Only once |
-| A request reuses a block that is not filled yet, or waits because of another user | A request with the same beginning as a running one waits for it. It only waits for a request of its own user or for public text, and no longer than that request runs and is not broken. | Right wait, No influence on the wait |
+| A request reuses a block that is not filled yet, or waits because of another user | A request with the same beginning as a running one waits for it. It only waits for a request of its own user or for public text, and no longer than that request runs and is not broken. | Right wait |
 
 ## How to read a contract
 
@@ -109,9 +109,9 @@ A transfer needs two answers of the receiver's manager. First `accept` says yes 
 
 The manager knows a message by the name of its sender and a number. The name is random and new after each start of the sender, and the number is the one that the sender's manager gave to the transfer. The manager remembers up to 1,024 senders and 1,024 numbers of each, and needs no clock. If the numbers of a sender have no more room, the lowest one goes, and from then on everything up to it counts as used. So the manager sometimes refuses a message that nobody used (`useful` on `accept` says when), but never accepts one twice. It also refuses each message of a 1,025th sender, until the receiver starts again. After a refusal, the request reads its prompt itself.
 
-One request can have several pieces of work at once, and the rules hold for any number of them. New work starts where the last planned work stops (`happens` on `begin`). Work completes blocks only if it starts where the finished work stops, no earlier work can still write there, and all tokens of its blocks are known. Work that ends in the wrong order, or before its tokens are known, completes nothing (`happens` on `end`). An engine needs this when it plans a step before the last one ended, as [vLLM does](vllm.md#two-steps-at-once).
+One request can have several pieces of work at once, and the rules hold for any number of them. New work starts where the last planned work stops (`happens` on `begin`). Work completes blocks only if it starts where the finished work stops, no earlier work can still write there, and all tokens of its blocks are known. Work that ends in the wrong order, or before its tokens are known, completes nothing (`happens` on `end`, invariants `ok` and `one_writer`). An engine needs this when it plans a step before the last one ended, as [vLLM does](vllm.md#two-steps-at-once).
 
-The build proves for the whole crate that it ends and never panics. That the reader changes a manager only by events is proved. That it turns the bytes into the right calls is only tested.
+The build proves that each function of the crate ends and never panics. That the reader changes a manager only by events is proved. That it turns the bytes into the right calls is only tested.
 
 Two requests cannot wait for each other. A request that waits did not start yet, so it holds no blocks and is not in the manager's list, and `wait` only names requests in that list. That vLLM asks again at each step, and that a request which was told to wait really starts later, is only tested.
 
