@@ -44,7 +44,7 @@ You need:
      --enable-prompt-tokens-details --dtype float32
    ```
 
-   vLLM prints a line that starts with `NoTattle 0.1.1 is on`. It is ready when it prints `Application startup complete`.
+   vLLM prints a line that starts with `NoTattle 0.1.1 is on`. It is ready when it prints `Application startup complete`. On a CPU, the first start can take several minutes.
 
 5. Send the user's ID as `cache_salt` in each request. Save this as `check.py`:
 
