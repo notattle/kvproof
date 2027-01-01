@@ -48,16 +48,13 @@ client.chat.completions.create(
 
 ## What is proved
 
-In Rattle, a language like Rust, functions state promises, and the compiler demands proofs. These hold for every input, also after cancels, failures and late messages:
+In Rattle, a language like Rust, functions state promises, and the compiler demands proofs. This is the main one:
 
 | Promise | In plain words |
 |---|---|
-| [Only allowed context](docs/proofs.md#the-main-promise) (the main promise) | Work reads only saved context of its own user, or the operator's public text |
-| [Only once](docs/proofs.md#the-main-promise) | No message starts two transfers between vLLM processes |
-| [Right content](docs/proofs.md#what-else-is-proved) | A request reuses only context of exactly its own text |
-| [Safe reading](docs/proofs.md#what-else-is-proved) | No message makes the block manager panic or run forever |
+| [Only allowed context](docs/proofs.md#the-main-promise) | While the model works on a request, it can read only saved context of that request's user, or the operator's public text. This holds for every input and any order of events, also after cancels, failures, late messages and transfers |
 
-They hold if vLLM does [what we trust it for](docs/proofs.md#what-the-main-promise-trusts-vllm-for).
+It holds if vLLM does [what we trust it for](docs/proofs.md#what-the-main-promise-trusts-vllm-for).
 
 | Part | Status |
 |---|---|
