@@ -1,15 +1,15 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -1380,9 +1380,15 @@
+@@ -1211,9 +1211,15 @@
          | inl it ↦ inr (confirms _, way.confirm.ensures.happens it.if-confirm.is)
          | inr it ↦ inl (way.confirm.ensures.late it.if-confirm.is).0
          ]
--      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))))))) ↦ elim way.if-arrive.branch [
-+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))))) ↦ elim way.if-arrive.branch [
-         | inl it ↦ let did = way.arrive.ensures.happens it.if-arrive.is in inr (arrives _ did.4.request _ _, (did, refl))
+-      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))))) ↦ elim way.if-arrive.branch [
++      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦ elim way.if-arrive.branch [
+         | inl it ↦ let did = way.arrive.ensures.happens it.if-arrive.is in inr (arrives _ did.0.3.request _ _, (did, refl))
          | inr it ↦ inl (way.arrive.ensures.unchanged it.if-arrive.is)
 +        ]
-+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))))))) ↦
++      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))))))) ↦
 +        elim way.match-take_over.branch [
 +        | inl it ↦ inr (grows _ _, way.take_over.ensures.happens it.in-Given-take_over.field-0 it.in-Given-take_over.is)
 +        | inr (inl it) ↦ inl (way.take_over.ensures.unchanged (λ _ is. let a = it.in-Full-take_over.is in grind_qf only (a, is)))
@@ -19,7 +19,7 @@
  
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -633,6 +633,26 @@
+@@ -617,6 +617,26 @@
          hand_out(&mut self.blocks, &self.requests[at], &chosen, self.clock);
          self.requests[at].blocks.extend_from_slice(&chosen);
          Grown::Given(chosen)
@@ -48,12 +48,12 @@
      /// Adds tokens to the text of a request.
 --- a/blocks/src/read.rt
 +++ b/blocks/src/read.rt
-@@ -237,6 +237,18 @@
+@@ -233,6 +233,18 @@
              let sender = from.name()?;
              let number = from.ticket()?;
              out.push(if manager.arrive(job, &sender, number) { DONE } else { UNKNOWN });
 +        }
-+        16 => {
++        15 => {
 +            let ticket = from.ticket()?;
 +            let work = from.ticket()?;
 +            match manager.take_over(ticket, work) {

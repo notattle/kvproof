@@ -394,14 +394,13 @@ plant 18_transfer_of_another_text_with_the_same_length_is_accepted impl-Manager-
 plant 19_sender_frees_its_blocks_when_the_transfer_starts impl-Manager-send happens        "no early reuse"
 plant 20_sender_offers_tokens_that_are_not_written_yet    impl-Manager-send happens        "only written tokens"
 plant 21_message_for_another_user_is_accepted      impl-Manager-accept right             "same transfer"
-plant 22_message_is_used_a_second_time             once-impl-Memory-use_once once        "only once" yes_
-plant 23_full_memory_forgets_a_used_message        once-note          kept                "only once" rises
-plant 24_new_function_forgets_the_used_messages    read-one           step                "only once" an_event
+plant 22_yes_of_another_sender_is_used             same_letter         same                "the sender's yes"
+plant 23_receiver_uses_blocks_without_a_yes        impl-Manager-end    happens           "the sender's yes"
+plant 24_new_function_gives_old_numbers_again      read-one           step                "only once"              an_event
 plant 25_new_function_gives_away_blocks_that_work_still_reads impl-Manager-take_over happens "no early reuse"
-plant 26_transfer_starts_without_a_yes             impl-Manager-receive happens          "only once"
+plant 26_private_context_of_the_sender_becomes_public impl-Manager-receive happens       "same transfer"
 plant 27_sender_says_yes_after_it_freed_the_blocks impl-Manager-confirm happens          "the sender's yes"
 plant 28_sender_says_yes_twice                     impl-Manager-confirm happens          "the sender's yes"
-plant 29_receiver_uses_blocks_without_a_yes        impl-Manager-end    happens           "the sender's yes"
 fi
 
 step "Result"

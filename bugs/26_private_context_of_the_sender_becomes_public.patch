@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -779,7 +779,7 @@
+             return Begun::Unknown;
+         };
+         let request = &self.requests[at];
+-        if request.user.as_slice() != for_user || request.tokens.as_slice() != for_tokens || request.public > for_public {
++        if request.user.as_slice() != for_user || request.tokens.as_slice() != for_tokens {
+             return Begun::Refused;
+         }
+         self.work(ticket, to, false, Some(Letter { sender: sender.to_vec(), number }))

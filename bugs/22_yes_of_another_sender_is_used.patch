@@ -1,0 +1,11 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -352,7 +352,7 @@
+         },
+         Some(a) => match other {
+             None => false,
+-            Some(b) => a.number == b.number && a.sender.as_slice() == b.sender.as_slice(),
++            Some(b) => a.number == b.number,
+         },
+     }
+ }

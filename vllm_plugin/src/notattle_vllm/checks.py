@@ -73,7 +73,7 @@ def message_problem(message) -> str | None:
         return "kv_transfer_params is no object"
     if not isinstance(message.get(USER), str) or not isinstance(message.get(TOKENS), list):
         return f"kv_transfer_params has no {USER} or no {TOKENS}. The sender has to use NoTattle too"
-    # The manager remembers each message that was used by these two.
+    # The receiver asks this sender about this transfer.
     if not isinstance(message.get(SENDER), str) or not _number(message.get(NUMBER), 2**64) or not message[NUMBER]:
         return f"kv_transfer_params has no {SENDER} or no {NUMBER}. The sender has to use the same NoTattle too"
     if not _number(message.get(PUBLIC), 2**32) or not _number(message.get(SIZE), 2**32):

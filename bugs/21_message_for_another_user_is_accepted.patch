@@ -1,11 +1,11 @@
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -806,7 +806,7 @@
-               ⊎ ((count : ℕ) × (for_public < count) × specs.IsPublic self.old.size self.old.public tokens.now count)
+@@ -759,7 +759,7 @@
+             → (count : ℕ) × (for_public < count) × specs.IsPublic self.now.size self.now.public tokens.now count
          }
      {
--        if user != for_user || tokens != for_tokens {
-+        if tokens != for_tokens {
-             return false;
-         }
-         if public_blocks(&self.public, tokens, self.size) > for_public || !self.messages.use_once(sender, number) {
+-        user == for_user && tokens == for_tokens && public_blocks(&self.public, tokens, self.size) <= for_public
++        tokens == for_tokens && public_blocks(&self.public, tokens, self.size) <= for_public
+     }
+ 
+     /// Starts a transfer that fills the blocks of a request up to `to` with what this message brings. The message has to

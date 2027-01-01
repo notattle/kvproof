@@ -1,16 +1,15 @@
 mod System where
 
 from Rattle.blocks.specs use
-    CanUse, Completes, Confirms, Content, Context, Does, Event, Finishes, MayAsk, MayCopy, MayRead, Message, Ok, OnlyAllowed, OnlyOnce, Reachable, Trusted, Unique, Valid, World,
-    Works, accepts, adds, answer, arrives, ask,
-    asked_for, begins, call, clears, confirms, copied_to, copy, discards, effect, ends, first, grows, in_use, made, put,
+    CanUse, Completes, Confirms, Content, Context, Does, Event, Finishes, MayAsk, MayCopy, MayRead, Ok, OnlyAllowed, Reachable, Trusted, Unique, Valid, World,
+    Works, adds, answer, arrives, ask,
+    asked_for, begins, call, clears, confirms, copied_to, copy, effect, ends, first, grows, in_use, made, put,
     receives, sends, starts, stops, upto, with_asked, with_tokens, with_yes, without, write, written
-from Rattle.blocks.types use Accepted, Block, Job, Letter, Manager, Request, once-Memory as Memory
+from Rattle.blocks.types use Block, Job, Letter, Manager, Request
 from Rattle.blocks.crate.proofs.Copies use
     More, added_more, began_more, changed_more, false_true, fewer_more, grown_more, known_noted, more_noted, noted,
     nobody_reads, opened_more, reblocked_more, started_more, writes
 from Rattle.blocks.crate.proofs.Lemmas use either, ends_grow, job_holds, left_at, less_or, next_end, pushed_at, same_at
-from Rattle.blocks.crate.proofs.Messages use Counted, accepted_one, gone_one, recounted, taken_one
 from Rattle.blocks.crate.proofs.Reads use
     Fits, Has, Known, added, at_handed, began, changed, fewer_jobs, fits_same, grown, marked_other, marked_stays, marked_was, may_read,
     moved, opened, put_other, put_place, put_same, reblocked, rewritten, started, will_fit
@@ -27,17 +26,17 @@ the : {A : Type 0} → A → Option A → A
 the other None = other
 the other (Some x) = x
 
-same_some : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+pub same_some : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
 unfolding the
 same_some {x = x} is = ap (the x) is
 
-not_none : {A : Type 0} {x : A} {it : Option A} → it ≡ None → it ≡ Some x → ⊥
+pub not_none : {A : Type 0} {x : A} {it : Option A} → it ≡ None → it ≡ Some x → ⊥
 not_none none some = absurd (grind_qf only (none, some))
 
 nowhere : {A : Type 0} {list : List A} → list ≡ [] → (i : ℕ) {x : A} → get_elem? list i ≡ Some x → ⊥
 nowhere {list = list} is i at = let less = at_bound list i at in let zero_ = ap length is in omega (less, zero_)
 
-some_of : {A : Type 0} (it : Option A) → (it ≡ None → ⊥) → (x : A) × (it ≡ Some x)
+pub some_of : {A : Type 0} (it : Option A) → (it ≡ None → ⊥) → (x : A) × (it ≡ Some x)
 some_of None never = absurd (never refl)
 some_of (Some x) _ = (x, refl)
 
@@ -53,14 +52,14 @@ or_what true _ = inl refl
 or_what false is = inr is
 
 -- What holds for one and for all others holds for all.
-each : {A : Type 0} (P : ℕ → A → Type 0) (p : ℕ) (x : A) (all : ℕ → A) → P p x → ((q : ℕ) → q ≢ p → P q (all q))
+pub each : {A : Type 0} (P : ℕ → A → Type 0) (p : ℕ) (x : A) (all : ℕ → A) → P p x → ((q : ℕ) → q ≢ p → P q (all q))
     → (q : ℕ) → P q (put p x all q)
 each P p x all mine others q = elim (same_or_not q p) [
     | inl is ↦ subst (λ n. P n (put p x all n)) (sym is) (subst (P p) (sym (put_same p x all)) mine)
     | inr differs ↦ subst (P q) (sym (put_other p q x all differs)) (others q differs)
   ]
 
-each2 : (P : ℕ → Manager → World → Type 0) (p : ℕ) (new : Manager) (w2 : World) (sides : ℕ → Manager) (worlds : ℕ → World)
+pub each2 : (P : ℕ → Manager → World → Type 0) (p : ℕ) (new : Manager) (w2 : World) (sides : ℕ → Manager) (worlds : ℕ → World)
     → P p new w2 → ((q : ℕ) → q ≢ p → P q (sides q) (worlds q)) → (q : ℕ) → P q (put p new sides q) (put p w2 worlds q)
 each2 P p new w2 sides worlds mine others q = elim (same_or_not q p) [
     | inl is ↦
@@ -75,24 +74,25 @@ each2 P p new w2 sides worlds mine others q = elim (same_or_not q p) [
 -- ---- One manager
 
 -- The job has this place at `k` of its blocks, and writes it.
-abbrev Place : (size : ℕ) → Job → (k b place : ℕ) → Type 0
+abbrev pub Place : (size : ℕ) → Job → (k b place : ℕ) → Type 0
 Place size job k b place =
     (get_elem? job.blocks k ≡ Some b) × (place < size) × (job.from ≤ k * size + place) × (k * size + place < job.to)
 
--- A question comes only after the whole copy, and a yes only after the question.
-record Asks (size : ℕ) (jobs : List Job) (w : World) : Type 0 where
+-- A question comes only after the whole copy, a yes only after the question, and a transfer is good only after the yes.
+pub record Asks (size : ℕ) (jobs : List Job) (w : World) : Type 0 where
   pub first_asked : (work : ℕ) → w.confirmed work ≡ true → w.asked work ≡ None → ⊥
   pub its_letter : (i : ℕ) (job : Job) (letter : Letter) → get_elem? jobs i ≡ Some job → w.asked job.ticket ≡ Some letter
       → job.letter ≡ Some letter
   pub whole : (i k b place : ℕ) (job : Job) (letter : Letter) → get_elem? jobs i ≡ Some job
       → w.asked job.ticket ≡ Some letter → Place size job k b place → w.copied job.ticket b place ≡ true
+  pub good_asked : (work : ℕ) (letter : Letter) → w.good work ≡ Some letter
+      → (w.asked work ≡ Some letter) × (w.confirmed work ≡ true)
 
-record Local (Pub : Context → Type 0) (operator : List ℕ) (m : Manager) (w : World) : Type 0 where
+pub record Local (Pub : Context → Type 0) (operator : List ℕ) (m : Manager) (w : World) : Type 0 where
   pub valid : Valid m
   pub text : m.public ≡ operator
   pub known : Known m.size m.public Pub m.blocks m.requests m.jobs m.next w
   pub more : More m.size m.blocks m.requests m.jobs m.next w
-  pub counted : Counted m.accepted m.messages.senders w.transfers
   pub asks : Asks m.size m.jobs w
 
 -- No other work writes a place that a transfer writes.
@@ -117,13 +117,13 @@ one_writes m w valid more i i2 k k2 b place job job2 here here2 (at, inside, abo
 -- ---- All managers together
 
 -- What the sender gave away under this number.
-abbrev Says : (ℕ → List ℕ) → (ℕ → World) → (sender : List ℕ) (number : ℕ) (user : List ℕ) (public : ℕ) → Type 0
+abbrev pub Says : (ℕ → List ℕ) → (ℕ → World) → (sender : List ℕ) (number : ℕ) (user : List ℕ) (public : ℕ) → Type 0
 Says names worlds sender number user public =
     (s : ℕ) × (content : Content) × (names s ≡ sender) × ((worlds s).sent number ≡ Some content) × (content.user ≡ user)
     × (content.public ≡ public)
 
 -- This transfer to another manager still runs.
-abbrev Runs : List Job → (number : ℕ) → Type 0
+abbrev pub Runs : List Job → (number : ℕ) → Type 0
 Runs jobs number = (i : ℕ) × (job : Job) × (get_elem? jobs i ≡ Some job) × (job.ticket ≡ number) × (job.sends ≡ true)
 
 abbrev Good : (Context → Type 0) → (public : ℕ) (user : List ℕ) (k : ℕ) → Context → Type 0
@@ -143,45 +143,39 @@ Brought Pub names sides worlds p job letter =
       → block.public ≡ true → k < content.public)
     × Copied Pub (sides p).size (worlds p) job content (sides s).jobs letter.number
 
-record Cross (Pub : Context → Type 0) (names : ℕ → List ℕ) (sides : ℕ → Manager) (worlds : ℕ → World) : Type 0 where
+pub record Cross (Pub : Context → Type 0) (names : ℕ → List ℕ) (sides : ℕ → Manager) (worlds : ℕ → World) : Type 0 where
   pub brought : (p i : ℕ) (job : Job) (letter : Letter) → get_elem? (sides p).jobs i ≡ Some job → job.letter ≡ Some letter
       → Brought Pub names sides worlds p job letter
-  pub says : (p i : ℕ) (one : Accepted) → get_elem? (sides p).accepted i ≡ Some one
-      → Says names worlds one.sender one.number one.user one.public
 
--- A new transfer: its message was accepted, and nothing is copied yet.
-abbrev Begun : (m m2 : Manager) → World → Job → Letter → Type 0
-Begun m m2 w2 job letter =
-    (at : ℕ) × (one : Accepted) × (get_elem? m.accepted at ≡ Some one) × (one.sender ≡ letter.sender)
-    × (one.number ≡ letter.number) × (one.user ≡ job.user)
+-- A new transfer: a sender made its message, and nothing is copied yet.
+abbrev Begun : (ℕ → List ℕ) → (ℕ → World) → (m2 : Manager) → World → Job → Letter → Type 0
+Begun names worlds m2 w2 job letter =
+    (public : ℕ) × Says names worlds letter.sender letter.number job.user public
     × ((k b place : ℕ) (block : Block) → Place m2.size job k b place → get_elem? m2.blocks b ≡ Some block
-      → block.public ≡ true → k < one.public)
+      → block.public ≡ true → k < public)
     × ((b place : ℕ) → w2.copied job.ticket b place ≡ false)
 
 -- What an event at one manager can change for the others.
-record After (names : ℕ → List ℕ) (worlds : ℕ → World) (m m2 : Manager) (w w2 : World) : Type 0 where
+pub record After (names : ℕ → List ℕ) (worlds : ℕ → World) (m m2 : Manager) (w w2 : World) : Type 0 where
   pub size_ : m2.size ≡ m.size
   pub sent_ : (n : ℕ) (content : Content) → w.sent n ≡ Some content → w2.sent n ≡ Some content
   pub runs_ : (n : ℕ) (content : Content) → w.sent n ≡ Some content → Runs m2.jobs n → Runs m.jobs n
   pub jobs_ : (i : ℕ) (job : Job) (letter : Letter) → get_elem? m2.jobs i ≡ Some job → job.letter ≡ Some letter
-      → ((i2 : ℕ) × (get_elem? m.jobs i2 ≡ Some job)) ⊎ Begun m m2 w2 job letter
+      → ((i2 : ℕ) × (get_elem? m.jobs i2 ≡ Some job)) ⊎ Begun names worlds m2 w2 job letter
   pub blocks_ : (i k b : ℕ) (job : Job) (block : Block) → get_elem? m.jobs i ≡ Some job → get_elem? job.blocks k ≡ Some b
       → get_elem? m2.blocks b ≡ Some block
       → (was : Block) × (get_elem? m.blocks b ≡ Some was) × (block.public ≡ was.public)
-  pub accepted_ : (i : ℕ) (one : Accepted) → get_elem? m2.accepted i ≡ Some one
-      → ((i2 : ℕ) × (get_elem? m.accepted i2 ≡ Some one)) ⊎ Says names worlds one.sender one.number one.user one.public
   pub cells_ : w2.cells ≡ w.cells
   pub copied_ : w2.copied ≡ w.copied
   pub confirmed_ : w2.confirmed ≡ w.confirmed
 
-nothing_after : (names : ℕ → List ℕ) (worlds : ℕ → World) (m : Manager) (w : World) → After names worlds m m w w
+pub nothing_after : (names : ℕ → List ℕ) (worlds : ℕ → World) (m : Manager) (w : World) → After names worlds m m w w
 nothing_after names worlds m w = record {
   size_ = refl;
   sent_ = λ n content is. is;
   runs_ = λ n content _ runs. runs;
   jobs_ = λ i job letter at _. inl (i, at);
   blocks_ = λ i k b job block _ _ there. (block, there, refl);
-  accepted_ = λ i one at. inl (i, at);
   cells_ = refl; copied_ = refl; confirmed_ = refl;
 }
 
@@ -208,21 +202,12 @@ cross_after Pub names sides sides2 worlds worlds2 cross after = record {
                   | inl said ↦ inl (subst (λ (f : ℕ → Bool). f job.ticket ≡ true) a.confirmed_ said)
                   | inr runs ↦ inr ((after s).runs_ letter.number content gave runs)
                 ]))))
-      | inr (at_, one, here, name, number, user, public_, none_) ↦
-        let (s, content, name2, gave, user2, public2) = cross.says p at_ one here in
-        (s, content, name2 ∙ name,
-          (after s).sent_ letter.number content (ap (worlds s).sent (sym number) ∙ gave), user2 ∙ user,
+      | inr (public, (s, content, name, gave, user, public2), few_, none_) ↦
+        (s, content, name, (after s).sent_ letter.number content gave, user,
           (λ k b place block it there is_public.
-            let few = public_ k b place block it there is_public in omega (few, public2)),
+            let few = few_ k b place block it there is_public in omega (few, public2)),
           (λ k b place it did how. absurd (false_true (none_ b place) did)))
     ];
-  says = λ p i one at.
-    let (s, content, name, gave, user, public_) : Says names worlds one.sender one.number one.user one.public =
-      elim ((after p).accepted_ i one at) [
-        | inl old ↦ cross.says p old.0 one old.1
-        | inr new ↦ new
-      ] in
-    (s, content, name, (after s).sent_ one.number content gave, user, public_);
 }
 
 -- Only the memory of one manager changes, and what its transfers copied stays good.
@@ -253,9 +238,6 @@ cross_world Pub names sides worlds p w2 cross sent_ mine =
         let (s, content, name, gave, user, public_, good) = cross.brought q i job letter at brings in
         (s, content, name, ap (λ (f : ℕ → Option Content). f letter.number) (still s) ∙ gave, user, public_,
           all q i job letter at brings s content name gave user good);
-      says = λ q i one at.
-        let (s, content, name, gave, user, public_) = cross.says q i one at in
-        (s, content, name, ap (λ (f : ℕ → Option Content). f one.number) (still s) ∙ gave, user, public_);
     }
 
 -- ---- An event at one manager
@@ -285,43 +267,40 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
       → Asks new.size new.jobs w2
   asks_as w2 a b it = subst (λ n. Asks n new.jobs w2) (sym a) (subst (λ jobs. Asks _ jobs w2) (sym b) it)
 
-  counted_as : new.messages ≡ old.messages → new.accepted ≡ old.accepted
-      → Counted new.accepted new.messages.senders w.transfers
-  counted_as a b = recounted b (ap (λ (m : Memory). m.senders) a) at_old.counted
-
   fewer_asks : (i : ℕ) → Asks old.size (without i old.jobs) w
   fewer_asks i = record {
     first_asked = at_old.asks.first_asked;
     its_letter = λ j job letter at. at_old.asks.its_letter (left_at old.jobs i j at).0 job letter (left_at old.jobs i j at).1;
     whole = λ j k b place job letter at.
       at_old.asks.whole (left_at old.jobs i j at).0 k b place job letter (left_at old.jobs i j at).1;
+    good_asked = at_old.asks.good_asked;
   }
 
   -- Work began.
   begun : (i to work : ℕ) (sending : Bool) (letter : Option Letter) (request : Request)
-      → (works : Works request i to work sending letter old new) → (sent2 : ℕ → Option Content) (transfers2 : List Message)
+      → (works : Works request i to work sending letter old new) → (sent2 : ℕ → Option Content)
       → ((t : ℕ) → t ≢ work → sent2 t ≡ w.sent t)
       → (sending ≡ true
         → (content : Content) × (sent2 work ≡ Some content) × (content.user ≡ request.user)
           × (content.blocks ≡ request.blocks) × (length content.tokens ≤ request.done)
           × ((k b : ℕ) (block : Block) → get_elem? request.blocks k ≡ Some b → get_elem? old.blocks b ≡ Some block
             → k < content.public → block.public ≡ true))
-      → (w2 : World) → (w2 ≡ noted w.cells w.copied w.asked w.confirmed sent2 transfers2 w)
+      → (w2 : World) → (w2 ≡ noted w.cells w.copied w.asked w.confirmed sent2 w)
       → Known new.size new.public Pub new.blocks new.requests new.jobs new.next w2
         × More new.size new.blocks new.requests new.jobs new.next w2
         × Asks new.size new.jobs w2
   begun i to work sending letter request
       (work_, next_, text, blocks, here, _, fits, requests, job, jobs, ticket_, of, user_, blocks_, from_, to_, sends_, _, le)
-      sent2 transfers2 others given w2 is =
+      sent2 others given w2 is =
       let size = old.size in
       let request2 = with_asked request to in
       let all2 = set old.requests i request2 in
-      let after = noted w.cells w.copied w.asked w.confirmed sent2 transfers2 w in
+      let after = noted w.cells w.copied w.asked w.confirmed sent2 w in
       let order = (ok.requests_ok i request here).0 in
       let started_ = began size old.public Pub old.blocks old.requests old.jobs old.next w at_old.known ok i request job here of
         blocks_ (omega (order, from_)) (at_old.valid.3.1 i request here) (ticket_ ∙ work_) (omega (fits, to_)) in
       let one = known_noted size old.public Pub old.blocks old.requests (old.jobs ++ [ job ]) (old.next + 1) w started_
-        w.copied w.asked w.confirmed sent2 transfers2 in
+        w.copied w.asked w.confirmed sent2 in
       let was : (j : ℕ) (it : Request) → get_elem? all2 j ≡ Some it
           → (i2 : ℕ) × (one : Request) × (get_elem? old.requests i2 ≡ Some one) × (it.ticket ≡ one.ticket)
             × (it.user ≡ one.user) × (it.tokens ≡ one.tokens) × (it.blocks ≡ one.blocks) =
@@ -341,7 +320,7 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
           | inr old_ ↦ at_old.known.all_there j k b place it old_.1 at2 inside less
         ]) in
       let more2 = began_more size old.public Pub old.blocks old.requests old.jobs old.next w at_old.known at_old.more ok i to
-        request job here of blocks_ from_ to_ le (ticket_ ∙ work_) sent2 transfers2
+        request job here of blocks_ from_ to_ le (ticket_ ∙ work_) sent2
         (λ t differs. others t (λ same. differs (same ∙ sym ticket_)))
         (λ gives_.
           let (content, a, b, c, long, public_) = given (sym sends_ ∙ gives_) in
@@ -365,6 +344,7 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
               (let same = ap (λ (one : Job). one.ticket) last.1 in omega (same, ticket_, work_))).1 asked_)
           | inr old_ ↦ at_old.asks.whole j k b place it letter old_ asked_ where_
         ];
+        good_asked = at_old.asks.good_asked;
       } in
       (known_as w2 text.0 text.1 blocks requests jobs next_ (subst (λ it. Known size old.public Pub old.blocks all2 (old.jobs ++ [ job ]) (old.next + 1) it) (sym is) known2),
         more_as w2 text.0 text.1 blocks requests jobs next_ (subst (λ it. More size old.blocks all2 (old.jobs ++ [ job ]) (old.next + 1) it) (sym is) more2),
@@ -373,12 +353,12 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
   -- Work ended. If it went well, all that it wrote can be read now.
   ended : (work : ℕ) (well : Bool) (letter : Option Letter) → (did : Finishes work well letter old new) → (w2 : World)
       → Known old.size old.public Pub old.blocks old.requests old.jobs old.next w2
-      → More old.size old.blocks old.requests (without did.3 old.jobs) old.next w2
-      → (well ≡ true → did.4.letter ≡ letter → (k b place : ℕ) → Place old.size did.4 k b place
-        → Has w2 did.4.request b place)
+      → More old.size old.blocks old.requests (without did.2 old.jobs) old.next w2
+      → (well ≡ true → did.3.letter ≡ letter → (k b place : ℕ) → Place old.size did.3 k b place
+        → Has w2 did.3.request b place)
       → Known new.size new.public Pub new.blocks new.requests new.jobs new.next w2
         × More new.size new.blocks new.requests new.jobs new.next w2
-  ended work well letter (next_, text, _, i, job, here, ticket, jobs, _, _, kept, filled) w2 it m trusted =
+  ended work well letter (next_, text, i, job, here, ticket, jobs, _, _, kept, filled) w2 it m trusted =
       let size = old.size in
       -- All that a completed request has now can be read.
       let has_all : (j k b place : ℕ) (was : Request) → get_elem? old.requests j ≡ Some was → Completes well letter job was
@@ -456,7 +436,7 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
   made_blocks : (work : ℕ) (well : Bool) (letter : Option Letter) → Finishes work well letter old new
       → (b : ℕ) (block : Block) → get_elem? new.blocks b ≡ Some block
       → (was : Block) × (get_elem? old.blocks b ≡ Some was) × (block.public ≡ was.public)
-  made_blocks work well letter (_, _, _, _, _, _, _, _, _, _, _, filled) b block there = elim (filled b block there) [
+  made_blocks work well letter (_, _, _, _, _, _, _, _, _, _, filled) b block there = elim (filled b block there) [
       | inl same ↦ (block, same, refl)
       | inr (j, k, request, at, _, at2, new_, _, is) ↦
         let holds = (ok.requests_ok j request at).3 k b at2 in
@@ -469,9 +449,8 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
         → (i2 : ℕ) × (get_elem? old.jobs i2 ≡ Some job))
       → ((b : ℕ) (block : Block) → get_elem? new.blocks b ≡ Some block → in_use b old.requests old.jobs ≡ true
         → (was : Block) × (get_elem? old.blocks b ≡ Some was) × (block.public ≡ was.public))
-      → ((i : ℕ) (one : Accepted) → get_elem? new.accepted i ≡ Some one → (i2 : ℕ) × (get_elem? old.accepted i2 ≡ Some one))
       → After names worlds old new w w2
-  quiet w2 size2 sent2 cells2 copied2 confirmed2 jobs2 blocks2 accepted2 = record {
+  quiet w2 size2 sent2 cells2 copied2 confirmed2 jobs2 blocks2 = record {
     size_ = size2;
     sent_ = λ n content is. ap (λ (f : ℕ → Option Content). f n) sent2 ∙ is;
     runs_ = λ n content _ (i, job, at, ticket, sends_).
@@ -479,7 +458,6 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
     jobs_ = λ i job letter at _. inl (jobs2 i job at);
     blocks_ = λ i k b job block at at2 there.
       blocks2 b block there (let is = job_holds b old.jobs i k at at2 in grind_qf);
-    accepted_ = λ i one at. inl (accepted2 i one at);
     cells_ = cells2; copied_ = copied2; confirmed_ = confirmed2;
   }
 
@@ -493,16 +471,12 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
       → (was : Block) × (get_elem? old.blocks b ≡ Some was) × (block.public ≡ was.public)
   same_blocks_ is b block there _ = (block, ap (λ it. get_elem? it b) (sym is) ∙ there, refl)
 
-  same_accepted : new.accepted ≡ old.accepted → (i : ℕ) (one : Accepted) → get_elem? new.accepted i ≡ Some one
-      → (i2 : ℕ) × (get_elem? old.accepted i2 ≡ Some one)
-  same_accepted is i one at = (i, ap (λ it. get_elem? it i) (sym is) ∙ at)
-
   -- New work that brings no message.
   worked : (i to work : ℕ) (sending : Bool) (request : Request) → Works request i to work sending None old new
-      → new.accepted ≡ old.accepted → (w2 : World) → ((t : ℕ) → t ≢ work → w2.sent t ≡ w.sent t) → w2.cells ≡ w.cells
+      → (w2 : World) → ((t : ℕ) → t ≢ work → w2.sent t ≡ w.sent t) → w2.cells ≡ w.cells
       → w2.copied ≡ w.copied → w2.confirmed ≡ w.confirmed → After names worlds old new w w2
   worked i to work sending request
-      (work_, _, text, blocks, _, _, _, _, job, jobs, ticket_, _, _, _, _, _, _, letter_, _) accepted2 w2 others cells2 copied2
+      (work_, _, text, blocks, _, _, _, _, job, jobs, ticket_, _, _, _, _, _, _, letter_, _) w2 others cells2 copied2
       confirmed2 =
       let known_number : (n : ℕ) (content : Content) → w.sent n ≡ Some content → n ≢ work = λ n content is same.
         not_none (at_old.more.fresh n (omega (same, work_))).3 is in
@@ -521,7 +495,6 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
         ];
         blocks_ = λ _ k b it block at at2 there.
           same_blocks_ blocks b block there (let is = job_holds b old.jobs _ k at at2 in grind_qf);
-        accepted_ = λ j one at. inl (same_accepted accepted2 j one at);
         cells_ = cells2; copied_ = copied2; confirmed_ = confirmed2;
       }
 
@@ -531,7 +504,7 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
         → w.confirmed job.ticket ≡ true → get_elem? old.blocks b ≡ Some block → Fits Pub block (w.cells b place))
       → Local Pub operator new (effect event w) × After names worlds old new w (effect event w)
   step (starts user tokens ticket blocks)
-      (ticket_, next_, text, messages, same, jobs, right, request, requests, mine, user_, tokens_, blocks_, done_, _, _, _, _) _
+      (ticket_, next_, text, same, jobs, right, request, requests, mine, user_, tokens_, blocks_, done_, _, _, _, _) _
       valid _ =
       let w2 = effect (starts user tokens ticket blocks) w in
       let is : w2 ≡ effect (starts request.user request.tokens request.ticket request.blocks) w =
@@ -548,11 +521,11 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
           (subst (λ it. Known old.size old.public Pub old.blocks (old.requests ++ [ request ]) old.jobs (old.next + 1) it) (sym is) known2);
         more = more_as w2 text.0 text.1 same requests jobs next_
           (subst (λ it. More old.size old.blocks (old.requests ++ [ request ]) old.jobs (old.next + 1) it) (sym is) more2);
-        counted = counted_as messages.0 messages.1;
         asks = asks_as w2 text.0 jobs (record {
-          first_asked = at_old.asks.first_asked; its_letter = at_old.asks.its_letter; whole = at_old.asks.whole; });
-      }, quiet w2 text.0 refl refl refl refl (same_jobs jobs (λ i job at. (i, at))) (same_blocks_ same) (same_accepted messages.1))
-  step (grows ticket given) (next_, text, messages, jobs, unused, _, i, request, here, _, requests, blocks) _ valid _ =
+          first_asked = at_old.asks.first_asked; its_letter = at_old.asks.its_letter; whole = at_old.asks.whole;
+          good_asked = at_old.asks.good_asked; });
+      }, quiet w2 text.0 refl refl refl refl (same_jobs jobs (λ i job at. (i, at))) (same_blocks_ same))
+  step (grows ticket given) (next_, text, jobs, unused, _, i, request, here, _, requests, blocks) _ valid _ =
       (record {
         valid = valid; text = text.1 ∙ at_old.text;
         known = known_as w text.0 text.1 blocks requests jobs next_
@@ -561,7 +534,6 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
         more = more_as w text.0 text.1 blocks requests jobs next_
           (grown_more old.size old.public Pub old.blocks old.requests old.jobs old.next w at_old.known at_old.more ok i old.clock
             request given here (λ k b at. (unused k b at).1));
-        counted = counted_as messages.0 messages.1;
         asks = asks_as w text.0 jobs at_old.asks;
       }, quiet w text.0 refl refl refl refl (same_jobs jobs (λ i job at. (i, at)))
         (λ b block there used.
@@ -569,9 +541,8 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
             (ap (λ it. get_elem? it b) (sym blocks) ∙ there)) [
             | inl same ↦ (block, same, refl)
             | inr new_ ↦ absurd (false_true (unused new_.0 b new_.1).1 used)
-          ])
-        (same_accepted messages.1))
-  step (adds ticket tokens) (next_, text, messages, blocks, jobs, i, request, here, mine, requests) _ valid _ =
+          ]))
+  step (adds ticket tokens) (next_, text, blocks, jobs, i, request, here, mine, requests) _ valid _ =
       let w2 = effect (adds ticket tokens) w in
       let is : w2 ≡ effect (adds request.ticket tokens) w = λ i. effect (adds (sym mine i) tokens) w in
       let m = changed_more old.size old.blocks old.requests old.jobs old.next w at_old.more new.requests
@@ -590,23 +561,22 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
             (sym is) (added old.size old.public Pub old.blocks old.requests old.jobs old.next w at_old.known ok i request tokens here));
         more = more_as w2 text.0 text.1 blocks refl jobs next_
           (added_more old.size old.blocks new.requests old.jobs old.next w m ticket tokens);
-        counted = counted_as messages.0 messages.1;
         asks = asks_as w2 text.0 jobs (record {
-          first_asked = at_old.asks.first_asked; its_letter = at_old.asks.its_letter; whole = at_old.asks.whole; });
-      }, quiet w2 text.0 refl refl refl refl (same_jobs jobs (λ i job at. (i, at))) (same_blocks_ blocks)
-        (same_accepted messages.1))
-  step (begins ticket to work) (messages, i, request, _, works_) _ valid _ =
-      let all = begun i to work false None request works_ w.sent w.transfers (λ _ _. refl)
+          first_asked = at_old.asks.first_asked; its_letter = at_old.asks.its_letter; whole = at_old.asks.whole;
+          good_asked = at_old.asks.good_asked; });
+      }, quiet w2 text.0 refl refl refl refl (same_jobs jobs (λ i job at. (i, at))) (same_blocks_ blocks))
+  step (begins ticket to work) (i, request, _, works_) _ valid _ =
+      let all = begun i to work false None request works_ w.sent (λ _ _. refl)
         (λ wrong. absurd (false_true refl wrong)) w refl in
       (record {
         valid = valid; text = works_.2.1 ∙ at_old.text; known = all.0; more = all.1;
-        counted = counted_as messages.0 messages.1; asks = all.2;
-      }, worked i to work false request works_ messages.1 w (λ _ _. refl) refl refl refl)
-  step (sends ticket user tokens public blocks work) ((messages, i, request, _, user_, long, _, first_, works_), same) _ valid _ =
+        asks = all.2;
+      }, worked i to work false request works_ w (λ _ _. refl) refl refl refl)
+  step (sends ticket user tokens public blocks work) ((i, request, _, user_, long, _, first_, works_), same) _ valid _ =
       let content : Content = record { user = user; tokens = tokens; public = public; blocks = blocks } in
       let w2 = effect (sends ticket user tokens public blocks work) w in
       let others : (t : ℕ) → t ≢ work → w2.sent t ≡ w.sent t = λ t differs. put_other work t (Some content) w.sent differs in
-      let all = begun i request.asked work true None request works_ w2.sent w.transfers others
+      let all = begun i request.asked work true None request works_ w2.sent others
         (λ _. (content, put_same work (Some content) w.sent, user_, sym same, long,
           λ k b block at there few.
             let (b2, block2, at2, there2, is_public) = first_ k few in
@@ -615,73 +585,29 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
               (same_at old.blocks b there (ap (get_elem? old.blocks) (sym b_) ∙ there2)) ∙ is_public)) w2 refl in
       (record {
         valid = valid; text = works_.2.1 ∙ at_old.text; known = all.0; more = all.1;
-        counted = counted_as messages.0 messages.1; asks = all.2;
-      }, worked i request.asked work true request works_ messages.1 w2 others refl refl refl)
-  step (confirms work) (next_, text, messages, blocks, requests, i, job, here, _, _, jobs) _ valid _ =
+        asks = all.2;
+      }, worked i request.asked work true request works_ w2 others refl refl refl)
+  step (confirms work) (next_, text, blocks, requests, i, job, here, _, _, jobs) _ valid _ =
       (record {
         valid = valid; text = text.1 ∙ at_old.text;
         known = known_as w text.0 text.1 blocks requests jobs next_
           (fewer_jobs old.size old.public Pub old.blocks old.requests old.jobs old.next w at_old.known i);
         more = more_as w text.0 text.1 blocks requests jobs next_
           (fewer_more old.size old.blocks old.requests old.jobs old.next w at_old.more i);
-        counted = counted_as messages.0 messages.1;
         asks = asks_as w text.0 jobs (fewer_asks i);
       }, quiet w text.0 refl refl refl refl
-        (same_jobs jobs (λ j it at. let was = left_at old.jobs i j at in (was.0, was.1))) (same_blocks_ blocks)
-        (same_accepted messages.1))
-  step (accepts user tokens public sender number) (next_, text, blocks, requests, jobs, still, fresh, now_, accepted) says valid _ =
-      let one : Accepted = record { sender = sender; number = number; user = user; tokens = tokens; public = public } in
-      let quiet_ = nothing_after names worlds old w in
-      (record {
-        valid = valid; text = text.1 ∙ at_old.text;
-        known = known_as w text.0 text.1 blocks requests jobs next_ at_old.known;
-        more = more_as w text.0 text.1 blocks requests jobs next_ at_old.more;
-        counted = recounted accepted refl
-          (accepted_one old.accepted old.messages.senders w.transfers at_old.counted one new.messages.senders fresh now_ still);
-        asks = asks_as w text.0 jobs at_old.asks;
-      }, record {
-        size_ = text.0;
-        sent_ = λ n content is. is;
-        runs_ = λ n content _ runs. subst (λ all. Runs all n) jobs runs;
-        jobs_ = λ i job letter at _. inl (same_jobs jobs (λ i job at. (i, at)) i job at);
-        blocks_ = λ i k b job block at at2 there. (block, ap (λ it. get_elem? it b) (sym blocks) ∙ there, refl);
-        accepted_ = λ i it at. elim (pushed_at old.accepted one i (ap (λ all. get_elem? all i) (sym accepted) ∙ at)) [
-          | inl last ↦
-            let (s, content, name, gave, user2, public2) = says in
-            inr (subst (λ (it : Accepted). Says names worlds it.sender it.number it.user it.public) (sym last.1)
-              (s, content, name, gave, user2, public2))
-          | inr old_ ↦ inl (i, old_)
-        ];
-        cells_ = refl; copied_ = refl; confirmed_ = refl;
-      })
-  step (discards sender number) (next_, text, blocks, requests, jobs, messages, i, one, here, _, _, accepted) _ valid _ =
-      (record {
-        valid = valid; text = text.1 ∙ at_old.text;
-        known = known_as w text.0 text.1 blocks requests jobs next_ at_old.known;
-        more = more_as w text.0 text.1 blocks requests jobs next_ at_old.more;
-        counted = recounted accepted (ap (λ (m : Memory). m.senders) messages)
-          (gone_one old.accepted old.messages.senders w.transfers at_old.counted i);
-        asks = asks_as w text.0 jobs at_old.asks;
-      }, quiet w text.0 refl refl refl refl (same_jobs jobs (λ i job at. (i, at))) (same_blocks_ blocks)
-        (λ j it at.
-          let was = left_at old.accepted i j (ap (λ all. get_elem? all j) (sym accepted) ∙ at) in (was.0, was.1)))
-  step (receives ticket to sender number work)
-      (messages, at, one, here, name, number_, accepted, i, request, _, user_, _, public_, works_) _ valid _ =
-      let w2 = effect (receives ticket to sender number work) w in
+        (same_jobs jobs (λ j it at. let was = left_at old.jobs i j at in (was.0, was.1))) (same_blocks_ blocks))
+  step (receives ticket to user tokens public sender number work)
+      (i, request, _, user_, _, public_, works_) (s, content, name, gave, user2, public2) valid _ =
       let letter0 : Letter = record { sender = sender; number = number } in
-      let transfers2 = w.transfers ++ [ record { sender = sender; number = number } ] in
-      let all = begun i to work false (Some letter0) request works_ w.sent transfers2 (λ _ _. refl)
-        (λ wrong. absurd (false_true refl wrong)) w2 refl in
+      let all = begun i to work false (Some letter0) request works_ w.sent (λ _ _. refl)
+        (λ wrong. absurd (false_true refl wrong)) w refl in
       let (work_, _, text, blocks, request_at, _, _, _, job, jobs, ticket_, _, job_user, job_blocks, from_, _, _, letter_, _) =
         works_ in
       let known_number : (n : ℕ) (content : Content) → w.sent n ≡ Some content → n ≢ work = λ n content is same.
         not_none (at_old.more.fresh n (omega (same, work_))).3 is in
       (record {
-        valid = valid; text = text.1 ∙ at_old.text; known = all.0; more = all.1;
-        counted = recounted accepted (ap (λ (m : Memory). m.senders) messages)
-          (taken_one old.accepted old.messages.senders w.transfers at_old.counted at one
-            (record { sender = sender; number = number }) here name number_);
-        asks = all.2;
+        valid = valid; text = text.1 ∙ at_old.text; known = all.0; more = all.1; asks = all.2;
       }, record {
         size_ = text.0;
         sent_ = λ n content is. is;
@@ -694,8 +620,11 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
         jobs_ = λ j it letter at2 brings. elim (pushed_at old.jobs job j (ap (λ all. get_elem? all j) (sym jobs) ∙ at2)) [
           | inl last ↦
             let which : letter0 ≡ letter = same_some (sym letter_ ∙ sym (ap (λ (one : Job). one.letter) last.1) ∙ brings) in
-            inr (at, one, here, name ∙ ap (λ (l : Letter). l.sender) which, number_ ∙ ap (λ (l : Letter). l.number) which,
-              sym user_ ∙ sym job_user ∙ sym (ap (λ (one : Job). one.user) last.1),
+            let from_sender : Says names worlds letter.sender letter.number it.user public =
+              (s, content, name ∙ ap (λ (l : Letter). l.sender) which,
+                ap (λ (l : Letter). (worlds s).sent l.number) (sym which) ∙ gave,
+                user2 ∙ sym user_ ∙ sym job_user ∙ sym (ap (λ (one : Job). one.user) last.1), public2) in
+            inr (public, from_sender,
               (λ k b place block (at3, inside, above, _) there is_public.
                 let in_request : get_elem? request.blocks k ≡ Some b =
                   ap (λ all. get_elem? all k) (sym (ap (λ (one : Job). one.blocks) last.1 ∙ job_blocks)) ∙ at3 in
@@ -718,24 +647,22 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
           | inr old_ ↦ inl (j, old_)
         ];
         blocks_ = λ j k b it block at2 at3 there. (block, ap (λ it. get_elem? it b) (sym blocks) ∙ there, refl);
-        accepted_ = λ j it at2.
-          inl (let was = left_at old.accepted at j (ap (λ all. get_elem? all j) (sym accepted) ∙ at2) in (was.0, was.1));
         cells_ = refl; copied_ = refl; confirmed_ = refl;
       })
   step (ends work well) did trusted valid _ =
-      let (_, text, messages, i, job, here, ticket, jobs, _, _, _, filled) = did in
+      let (_, text, i, job, here, ticket, jobs, _, _, _, filled) = did in
       let both = ended work well None did w at_old.known
         (fewer_more old.size old.blocks old.requests old.jobs old.next w at_old.more i)
         (λ good brings k b place where_. inl (trusted good i k b place job ticket brings (here, where_.0, where_.1, where_.2, where_.3))) in
       (record {
         valid = valid; text = text.1 ∙ at_old.text; known = both.0; more = both.1;
-        counted = counted_as messages.0 messages.1;
         asks = asks_as w text.0 jobs (fewer_asks i);
       }, quiet w text.0 refl refl refl refl
         (same_jobs jobs (λ j it at. let was = left_at old.jobs i j at in (was.0, was.1)))
-        (λ b block there _. made_blocks work well None did b block there) (same_accepted messages.1))
-  step (arrives work ticket sender number) (did, same) trusted valid transfer =
-      let (_, text, messages, i, job, here, ticket_, jobs, _, _, _, _) = did in
+        (λ b block there _. made_blocks work well None did b block there))
+  step (arrives work ticket sender number) ((did, own), same) trusted valid transfer =
+      let (_, text, i, job, here, ticket_, jobs, _, _, _, _) = did in
+      let letter0 : Letter = record { sender = sender; number = number } in
       let w2 = effect (arrives work ticket sender number) w in
       let rest = without i old.jobs in
       let said : w.confirmed job.ticket ≡ true = ap w.confirmed ticket_ ∙ trusted in
@@ -794,14 +721,18 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
       let asks_ = fewer_asks i in
       (record {
         valid = valid; text = text.1 ∙ at_old.text; known = both.0; more = both.1;
-        counted = counted_as messages.0 messages.1;
         asks = asks_as w2 text.0 jobs (record {
-          first_asked = asks_.first_asked; its_letter = asks_.its_letter; whole = asks_.whole; });
+          first_asked = asks_.first_asked; its_letter = asks_.its_letter; whole = asks_.whole;
+          good_asked = λ t it is. elim (same_or_not t work) [
+            | inl now ↦
+              let which : letter0 ≡ it = same_some (sym (ap w2.good now ∙ put_same work (Some letter0) w.good) ∙ is) in
+              (ap w.asked (now ∙ sym ticket_) ∙ letter.1 ∙ sym brings ∙ own ∙ ap Some which, ap w.confirmed now ∙ trusted)
+            | inr differs ↦ at_old.asks.good_asked t it (sym (put_other work t (Some letter0) w.good differs) ∙ is)
+          ]; });
       }, quiet w2 text.0 refl refl refl refl
         (same_jobs jobs (λ j it at. let was = left_at old.jobs i j at in (was.0, was.1)))
-        (λ b block there _. made_blocks work true (Some (record { sender = sender; number = number })) did b block there)
-        (same_accepted messages.1))
-  step (stops ticket) (next_, text, messages, blocks, jobs, i, request, here, _, requests) _ valid _ =
+        (λ b block there _. made_blocks work true (Some (record { sender = sender; number = number })) did b block there))
+  step (stops ticket) (next_, text, blocks, jobs, i, request, here, _, requests) _ valid _ =
       (record {
         valid = valid; text = text.1 ∙ at_old.text;
         known = known_as w text.0 text.1 blocks requests jobs next_
@@ -812,11 +743,9 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
         more = more_as w text.0 text.1 blocks requests jobs next_
           (changed_more old.size old.blocks old.requests old.jobs old.next w at_old.more (without i old.requests)
             (λ j it at. let was = left_at old.requests i j at in (was.0, it, was.1, refl, refl, omega, omega)));
-        counted = counted_as messages.0 messages.1;
         asks = asks_as w text.0 jobs at_old.asks;
-      }, quiet w text.0 refl refl refl refl (same_jobs jobs (λ i job at. (i, at))) (same_blocks_ blocks)
-        (same_accepted messages.1))
-  step clears (next_, text, messages, requests, jobs, _, blocks) _ valid _ =
+      }, quiet w text.0 refl refl refl refl (same_jobs jobs (λ i job at. (i, at))) (same_blocks_ blocks))
+  step clears (next_, text, requests, jobs, _, blocks) _ valid _ =
       let was_ : (b : ℕ) (block : Block) → get_elem? new.blocks b ≡ Some block
           → (was : Block) × (get_elem? old.blocks b ≡ Some was) × (block.public ≡ was.public) × (block.user ≡ was.user)
             × (block.writer ≡ was.writer) × (in_use b old.requests old.jobs ≡ true → was.filled ≡ true → block.filled ≡ true) =
@@ -846,18 +775,17 @@ mod _ (Pub : Context → Type 0) (operator : List ℕ) (names : ℕ → List ℕ
         more = more_as w text.0 text.1 refl requests jobs next_
           (reblocked_more old.size old.blocks old.requests old.jobs old.next w at_old.more new.blocks
             (λ b block there. let was = was_ b block there in (was.0, was.1, was.2, was.4, was.5)));
-        counted = counted_as messages.0 messages.1;
         asks = asks_as w text.0 jobs at_old.asks;
       }, quiet w text.0 refl refl refl refl (same_jobs jobs (λ i job at. (i, at)))
-        (λ b block there _. let was = was_ b block there in (was.0, was.1, was.2)) (same_accepted messages.1))
+        (λ b block there _. let was = was_ b block there in (was.0, was.1, was.2)))
 
 -- ---- Any events
 
 -- This is the start of a public text of some operator.
-abbrev FromText : (texts : ℕ → List ℕ) → Context → Type 0
+abbrev pub FromText : (texts : ℕ → List ℕ) → Context → Type 0
 FromText texts context = (q : ℕ) × (context.tokens ≡ take (length context.tokens) (texts q))
 
-abbrev All : (texts names : ℕ → List ℕ) → (ℕ → Manager) → (ℕ → World) → Type 0
+abbrev pub All : (texts names : ℕ → List ℕ) → (ℕ → Manager) → (ℕ → World) → Type 0
 All texts names sides worlds =
     ((q : ℕ) → Local (FromText texts) (texts q) (sides q) (worlds q)) × Cross (FromText texts) names sides worlds
 
@@ -871,6 +799,21 @@ good_fits Pub public k job block context may few good =
         | inr is ↦ inr is
       ])
 
+-- What an event at one manager does to it, and what the others can see of it.
+pub stepped : (texts names : ℕ → List ℕ) (sides : ℕ → Manager) (worlds : ℕ → World) (p : ℕ) (new : Manager) (event : Event)
+    → All texts names sides worlds → Does event (sides p) new → Trusted names worlds event (sides p) (worlds p) → Valid new
+    → Local (FromText texts) (texts p) new (effect event (worlds p))
+      × After names worlds (sides p) new (worlds p) (effect event (worlds p))
+stepped texts names sides worlds p new event (local, cross) happened trusted valid =
+    let Pub = FromText texts in
+    step Pub (texts p) names worlds (sides p) new (worlds p) (local p) event happened trusted valid
+      (λ i k b place job letter block at brings where_ did said there.
+        let it = cross.brought p i job letter at brings in
+        let holds = (local p).valid.0.jobs_ok i job at k b where_.0 in
+        good_fits Pub it.1.public k job block ((worlds p).cells b place)
+          (subst (CanUse job.user) (same_at (sides p).blocks b holds.1 there) holds.2)
+          (it.5 k b place block where_ there) (it.6 k b place where_ did (inl said)))
+
 -- An event at one manager keeps what we know about all.
 called : (texts names : ℕ → List ℕ) (sides : ℕ → Manager) (worlds : ℕ → World) (p : ℕ) (new : Manager) (event : Event)
     → All texts names sides worlds → Does event (sides p) new → Trusted names worlds event (sides p) (worlds p) → Valid new
@@ -878,13 +821,7 @@ called : (texts names : ℕ → List ℕ) (sides : ℕ → Manager) (worlds : �
 called texts names sides worlds p new event (local, cross) happened trusted valid =
     let Pub = FromText texts in
     let w2 = effect event (worlds p) in
-    let both = step Pub (texts p) names worlds (sides p) new (worlds p) (local p) event happened trusted valid
-      (λ i k b place job letter block at brings where_ did said there.
-        let it = cross.brought p i job letter at brings in
-        let holds = (local p).valid.0.jobs_ok i job at k b where_.0 in
-        good_fits Pub it.1.public k job block ((worlds p).cells b place)
-          (subst (CanUse job.user) (same_at (sides p).blocks b holds.1 there) holds.2)
-          (it.5 k b place block where_ there) (it.6 k b place where_ did (inl said))) in
+    let both = stepped texts names sides worlds p new event (local, cross) happened trusted valid in
     (each2 (λ q m w. Local Pub (texts q) m w) p new w2 sides worlds both.0 (λ q _. local q),
       cross_after Pub names sides (put p new sides) worlds (put p w2 worlds) cross
         (each2 (λ q m w. After names worlds (sides q) m (worlds q) w) p new w2 sides worlds both.1
@@ -907,7 +844,7 @@ wrote texts names sides worlds p i job k b place (local, cross) here (at, inside
     let good : Fits Pub block context =
       will_fit m.public Pub (λ context is. (p, is ∙ ap (take (length context.tokens)) l.text)) block (w.texts job.request)
         (k * m.size + place) (l.known.will_write i k b place job block here at holds.1 inside above less step_) in
-    let w1 : World = noted (put b (put place context (w.cells b)) w.cells) w.copied w.asked w.confirmed w.sent w.transfers w in
+    let w1 : World = noted (put b (put place context (w.cells b)) w.cells) w.copied w.asked w.confirmed w.sent w in
     let known1 = rewritten m.size m.public Pub m.blocks m.requests m.jobs m.next w l.known l.valid.0 w1 b place context refl refl
       refl refl refl
       (λ one there full. false_true empty.0 (ap (λ (it : Block). it.filled) (same_at m.blocks b holds.1 there) ∙ full))
@@ -942,8 +879,8 @@ wrote texts names sides worlds p i job k b place (local, cross) here (at, inside
         (k, at ∙ ap Some (sym is), omega (inside, is2), omega (above, is2), omega (less, is2))) in
     (each (λ q w. Local Pub (texts q) (sides q) w) p w2 worlds
         (record {
-          valid = l.valid; text = l.text; known = known2; more = more2; counted = l.counted;
-          asks = record { first_asked = l.asks.first_asked; its_letter = l.asks.its_letter; whole = l.asks.whole; };
+          valid = l.valid; text = l.text; known = known2; more = more2;
+          asks = record { first_asked = l.asks.first_asked; its_letter = l.asks.its_letter; whole = l.asks.whole; good_asked = l.asks.good_asked; };
         }) (λ q _. local q),
       cross_world Pub names sides worlds p w2 cross refl
         (λ i2 job2 letter here2 brings s content _ _ _ good2 k2 c q where_ did how.
@@ -1002,7 +939,7 @@ copied texts names sides worlds unique r s i job k b c place (local, cross)
       (λ one there full. false_true empty.0 (ap (λ (it : Block). it.filled) (same_at m.blocks b holds.1 there) ∙ full))
       (inr (nobody_reads m.size m.public Pub m.blocks m.requests m.jobs m.next w l.known l.more l.valid.0 l.valid.2 i k b place
         job letter here at inside above less brings)) in
-    let more2 = more_noted m.size m.blocks m.requests m.jobs m.next w l.more w2.cells w2.copied w.asked w.confirmed w.transfers
+    let more2 = more_noted m.size m.blocks m.requests m.jobs m.next w l.more w2.cells w2.copied w.asked w.confirmed
       (λ work le.
         let old = l.more.fresh work le in
         ((λ c2 q.
@@ -1020,11 +957,12 @@ copied texts names sides worlds unique r s i job k b c place (local, cross)
       ]) in
     (each (λ q w. Local Pub (texts q) (sides q) w) r w2 worlds
         (record {
-          valid = l.valid; text = l.text; known = known2; more = more2; counted = l.counted;
+          valid = l.valid; text = l.text; known = known2; more = more2;
           asks = record {
             first_asked = l.asks.first_asked; its_letter = l.asks.its_letter;
             whole = λ j k2 c2 q it letter2 at3 asked_ where_.
               marked_stays job.ticket b place it.ticket c2 q w.copied (l.asks.whole j k2 c2 q it letter2 at3 asked_ where_);
+            good_asked = l.asks.good_asked;
           };
         }) (λ q _. local q),
       cross_world Pub names sides worlds r w2 cross refl
@@ -1090,9 +1028,8 @@ asked texts names sides worlds r i job letter (local, cross) (here, brings, all_
     (each (λ q w. Local Pub (texts q) (sides q) w) r w2 worlds
         (record {
           valid = l.valid; text = l.text;
-          known = known_noted m.size m.public Pub m.blocks m.requests m.jobs m.next w l.known w.copied w2.asked w.confirmed w.sent
-            w.transfers;
-          more = more_noted m.size m.blocks m.requests m.jobs m.next w l.more w.cells w.copied w2.asked w.confirmed w.transfers
+          known = known_noted m.size m.public Pub m.blocks m.requests m.jobs m.next w l.known w.copied w2.asked w.confirmed w.sent;
+          more = more_noted m.size m.blocks m.requests m.jobs m.next w l.more w.cells w.copied w2.asked w.confirmed
             (λ work le.
               let old = l.more.fresh work le in
               (old.0,
@@ -1100,7 +1037,6 @@ asked texts names sides worlds r i job letter (local, cross) (here, brings, all_
                   (λ is. let low_ = (l.valid.0.job_tickets i job here).0 in omega (is, low_, le)) ∙ old.1,
                 old.2))
             l.more.ranged;
-          counted = l.counted;
           asks = record {
             first_asked = λ t said none_. elim (which t) [
               | inl is ↦ not_none none_ (ap w2.asked is ∙ now_)
@@ -1118,6 +1054,14 @@ asked texts names sides worlds r i job letter (local, cross) (here, brings, all_
                     (here, there.0, there.1, there.2, there.3)))
               | inr kept ↦ l.asks.whole j k b place it letter2 at (sym kept ∙ asked_) where_
             ];
+            good_asked = λ t it is.
+              let was = l.asks.good_asked t it is in
+              (elim (which t) [
+                | inl same_ ↦
+                  ap w2.asked same_ ∙ now_ ∙ sym brings
+                  ∙ l.asks.its_letter i job it here (ap w.asked (sym same_) ∙ was.0)
+                | inr kept ↦ kept ∙ was.0
+              ], was.1);
           };
         }) (λ q _. local q),
       cross_world Pub names sides worlds r w2 cross refl (λ _ _ _ _ _ _ _ _ _ _ good. good))
@@ -1138,9 +1082,8 @@ heard texts names sides worlds unique r s work letter (local, cross) asked_ name
     (each (λ q w. Local Pub (texts q) (sides q) w) r w2 worlds
         (record {
           valid = l.valid; text = l.text;
-          known = known_noted m.size m.public Pub m.blocks m.requests m.jobs m.next w l.known w.copied w.asked w2.confirmed w.sent
-            w.transfers;
-          more = more_noted m.size m.blocks m.requests m.jobs m.next w l.more w.cells w.copied w.asked w2.confirmed w.transfers
+          known = known_noted m.size m.public Pub m.blocks m.requests m.jobs m.next w l.known w.copied w.asked w2.confirmed w.sent;
+          more = more_noted m.size m.blocks m.requests m.jobs m.next w l.more w.cells w.copied w.asked w2.confirmed
             (λ t le.
               let old = l.more.fresh t le in
               (old.0, old.1, elim (which t) [
@@ -1148,13 +1091,18 @@ heard texts names sides worlds unique r s work letter (local, cross) asked_ name
                 | inr kept ↦ kept ∙ old.2
               ]))
             l.more.ranged;
-          counted = l.counted;
           asks = record {
             first_asked = λ t said none_. elim (which t) [
               | inl is ↦ not_none (ap w.asked (sym is) ∙ none_) asked_
               | inr kept ↦ l.asks.first_asked t (sym kept ∙ said) none_
             ];
             its_letter = l.asks.its_letter; whole = l.asks.whole;
+            good_asked = λ t it is.
+              let was = l.asks.good_asked t it is in
+              (was.0, elim (which t) [
+                | inl same_ ↦ ap w2.confirmed same_ ∙ put_same work true w.confirmed
+                | inr kept ↦ kept ∙ was.1
+              ]);
           };
         }) (λ q _. local q),
       cross_world Pub names sides worlds r w2 cross refl
@@ -1172,12 +1120,12 @@ heard texts names sides worlds unique r s work letter (local, cross) asked_ name
         ])))
 
 -- What we know holds at the start, and each event keeps it.
-always : (names : ℕ → List ℕ) → Unique names → (sides : ℕ → Manager) (worlds : ℕ → World) → Reachable names sides worlds
+pub always : (names : ℕ → List ℕ) → Unique names → (sides : ℕ → Manager) (worlds : ℕ → World) → Reachable names sides worlds
     → (texts : ℕ → List ℕ) × All texts names sides worlds
 always names unique sides worlds (first _ _ start_) =
     let none_ : (p : ℕ) → (sides p).jobs ≡ [] = λ p. (start_ p).0.1 in
     ((λ p. (sides p).public), ((λ p.
-        let ((requests, jobs, accepted, _, empty), (computed_, arrived_, copied_, asked_, confirmed_, sent_, transfers_), valid) =
+        let ((requests, jobs, empty), (computed_, arrived_, copied_, asked_, confirmed_, sent_, good_), valid) =
           start_ p in
         let w = worlds p in
         let has_none : (t b place : ℕ) → Has w t b place → ⊥ = λ t b place. elim [
@@ -1212,22 +1160,15 @@ always names unique sides worlds (first _ _ start_) =
             ranged = λ i b place job at. absurd (nowhere jobs i at);
             gives = λ i job at. absurd (nowhere jobs i at);
           };
-          counted = record {
-            used = λ i one at. absurd (nowhere accepted i at);
-            used_too = λ i one at. absurd (nowhere transfers_ i at);
-            one_place = λ i j one other at. absurd (nowhere accepted i at);
-            apart = λ i j one other at. absurd (nowhere accepted i at);
-            once = λ i j one other at. absurd (nowhere transfers_ i at);
-          };
           asks = record {
             first_asked = λ work said. absurd (false_true (confirmed_ work) said);
             its_letter = λ i job letter at. absurd (nowhere jobs i at);
             whole = λ i k b place job letter at. absurd (nowhere jobs i at);
+            good_asked = λ work letter is. absurd (not_none (good_ work) is);
           };
         }),
       record {
         brought = λ p i job letter at. absurd (nowhere (none_ p) i at);
-        says = λ p i one at. absurd (nowhere (start_ p).0.2 i at);
       }))
 always names unique _ _ (call sides worlds p new event so_far happened trusted valid) =
     let (texts, all) = always names unique sides worlds so_far in
@@ -1244,7 +1185,7 @@ always names unique _ _ (ask sides worlds r i job letter so_far may) =
 always names unique _ _ (answer sides worlds r s work letter new so_far asked_ name did valid) =
     let (texts, all) = always names unique sides worlds so_far in
     let Pub = FromText texts in
-    let (_, _, _, _, _, i, job, here, ticket, sends_, _) = did in
+    let (_, _, _, _, i, job, here, ticket, sends_, _) = did in
     let worlds2 = put r (with_yes work (worlds r)) worlds in
     let (local, cross) =
       heard texts names sides worlds unique r s work letter all asked_ name (i, job, here, ticket, sends_) in
@@ -1273,7 +1214,3 @@ only_allowed names unique sides worlds reach p i k b place job at at2 inside may
       | inl is ↦ (p, inl is)
       | inr (q, is) ↦ (q, inr (is ∙ ap (take (length ((worlds p).cells b place).tokens)) (sym (local q).text)))
     ]
-
-pub only_once : (names : ℕ → List ℕ) → Unique names → (sides : ℕ → Manager) (worlds : ℕ → World)
-    → Reachable names sides worlds → (p : ℕ) → OnlyOnce (worlds p)
-only_once names unique sides worlds reach p = ((always names unique sides worlds reach).1.0 p).counted.once

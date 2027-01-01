@@ -10,15 +10,12 @@
 
 ghost { from native.List use get_elem?, get_or, set };
 
-mod once;
 pub mod read;
 
 #[cfg(test)]
 mod slow;
 #[cfg(test)]
 mod tests;
-
-use once::Memory;
 
 /// What we know about one block of the engine's memory.
 ///
@@ -74,16 +71,6 @@ struct Letter {
     number: u64,
 }
 
-/// A message of another manager that was accepted for this user and these tokens, and that no transfer used yet.
-#[derive(Drop)]
-struct Accepted {
-    sender: Vec<u8>,
-    number: u64,
-    user: Vec<u8>,
-    tokens: Vec<u32>,
-    public: usize,
-}
-
 #[derive(Drop)]
 pub struct Started {
     pub ticket: u64,
@@ -121,7 +108,7 @@ pub struct Sent {
 ///
 /// The functions that change a manager promise in `happens` which event it was. The main promise about these events
 /// is at the end of specs/Lib.antt: work reads only context of its own user or of the operator's
-/// public text, and no message starts two transfers.
+/// public text, and no message of a sender gives two transfers that went well, at any of its receivers.
 ///
 /// - `ok`: each block of a request holds the right text, or is unfilled and the request's own.
 /// - `same_user`: all users of a block that isn't public are the same user.
@@ -136,8 +123,6 @@ pub struct Manager {
     jobs: Vec<Job>,
     next: u64,
     clock: u64,
-    messages: Memory,
-    accepted: Vec<Accepted>,
     ghost sized: { 1 ≤ size },
     ghost ok: { specs.Ok size blocks requests jobs next },
     ghost same_user: { specs.SameUser blocks requests jobs },
@@ -435,8 +420,7 @@ impl Manager {
             });
         }
         Some(Manager {
-            size, public, blocks, requests: Vec::new(), jobs: Vec::new(), next: 1, clock: 0, messages: Memory::new(),
-            accepted: Vec::new(),
+            size, public, blocks, requests: Vec::new(), jobs: Vec::new(), next: 1, clock: 0,
         })
     }
 
@@ -657,8 +641,8 @@ impl Manager {
     fn work(&mut self, ticket: u64, to: usize, sends: bool, letter: Option<Letter>) -> Begun
         ensures happens {
             (work : _) → result ≡ types.Work work
-            → (i : ℕ) × (request : _) × (request.ticket ≡ ticket) × (self.new.messages ≡ self.old.messages)
-              × (self.new.accepted ≡ self.old.accepted) × specs.Works request i to work sends letter self.old self.new
+            → (i : ℕ) × (request : _) × (request.ticket ≡ ticket)
+              × specs.Works request i to work sends letter self.old self.new
         }
         ensures late {
             result ≡ types.Unknown
@@ -759,109 +743,46 @@ impl Manager {
         true
     }
 
-    /// The place of this message among those that were accepted and not used.
-    fn accepted(&self, sender: &[u8], number: u64) -> Option<usize>
-        ensures place { (i : ℕ) → result ≡ Some i → i < length self.now.accepted }
-        ensures found {
-            (i : ℕ) → result ≡ Some i
-            → (one : _) × (get_elem? self.now.accepted i ≡ Some one) × (one.sender ≡ sender.now) × (one.number ≡ number)
-        }
-        ensures none {
-            result ≡ None → (i : ℕ) (one : _) → get_elem? self.now.accepted i ≡ Some one → one.sender ≡ sender.now
-            → one.number ≢ number
-        }
-    {
-        let mut at = 0;
-        'scan: while at < self.accepted.len() {
-            if self.accepted[at].sender.as_slice() == sender && self.accepted[at].number == number {
-                return Some(at);
-            }
-            at += 1;
-        }
-        None
-    }
-
     /// Whether a request of `user` with these `tokens` may use a message of another manager, which was saved
-    /// `for_user` and `for_tokens`. `number` is the work that this `sender` named in it. After a yes, `receive` can
-    /// use the message for one transfer.
+    /// `for_user` and `for_tokens`. It only answers, so that an engine can ask before the request starts. `receive`
+    /// makes sure of the same again.
     ///
     /// `for_public` is how many of the sender's blocks are for everybody. If more blocks of this request are, it says no,
     /// because then others could read them here.
     ///
     /// - `right`: after a yes, the message is for this user, and for exactly these tokens.
-    /// - `useful`: it says no only to a wrong or used message, a name of more than 64 bytes, or too many senders.
-    fn accept(
-        &mut self, user: &[u8], tokens: &[u32], for_user: &[u8], for_tokens: &[u32], for_public: usize, sender: &[u8],
-        number: u64,
-    ) -> bool
-        ensures happens {
-            result ≡ true → specs.Accepts for_user.now for_tokens.now for_public sender.now number self.old self.new
-        }
-        ensures unchanged { result ≡ false → self.new ≡ self.old }
+    /// - `useful`: it says no only to a message for another user or text, or with too few public blocks.
+    fn accept(&self, user: &[u8], tokens: &[u32], for_user: &[u8], for_tokens: &[u32], for_public: usize) -> bool
         ensures right { result ≡ true → (user.now ≡ for_user.now) × (tokens.now ≡ for_tokens.now) }
         ensures useful {
             result ≡ false → user.now ≡ for_user.now → tokens.now ≡ for_tokens.now
-            → specs.Used sender.now number self.old.messages.senders ⊎ (64 < length sender.now)
-              ⊎ (1024 ≤ length self.old.messages.senders)
-              ⊎ ((count : ℕ) × (for_public < count) × specs.IsPublic self.old.size self.old.public tokens.now count)
+            → (count : ℕ) × (for_public < count) × specs.IsPublic self.now.size self.now.public tokens.now count
         }
     {
-        if user != for_user || tokens != for_tokens {
-            return false;
-        }
-        if public_blocks(&self.public, tokens, self.size) > for_public || !self.messages.use_once(sender, number) {
-            return false;
-        }
-        self.accepted.push(Accepted { sender: sender.to_vec(), number, user: for_user.to_vec(), tokens: for_tokens.to_vec(), public: for_public });
-        true
+        user == for_user && tokens == for_tokens && public_blocks(&self.public, tokens, self.size) <= for_public
     }
 
-    /// Gives up a message that was accepted, because its request stopped before the transfer. Nobody can use it then.
+    /// Starts a transfer that fills the blocks of a request up to `to` with what this message brings. The message has to
+    /// be for the user and the tokens of this request.
     ///
-    /// - `late`: it returns `false` only when no such message waits.
-    fn discard(&mut self, sender: &[u8], number: u64) -> bool
-        ensures happens { result ≡ true → specs.Discards sender.now number self.old self.new }
-        ensures late {
-            result ≡ false
-            → (self.new ≡ self.old)
-              × ((i : ℕ) (one : _) → get_elem? self.old.accepted i ≡ Some one → one.sender ≡ sender.now → one.number ≢ number)
-        }
-    {
-        let Some(at) = self.accepted(sender, number) else {
-            return false;
-        };
-        self.accepted.remove(at);
-        true
-    }
-
-    /// Starts a transfer that fills the blocks of a request up to `to` with what this message brings. Only a message
-    /// that was accepted for the user and the tokens of this request can do that, and only once.
-    fn receive(&mut self, ticket: u64, to: usize, sender: &[u8], number: u64) -> Begun
+    /// Two transfers can have the same message. At most one of them gets the sender's yes.
+    fn receive(
+        &mut self, ticket: u64, to: usize, for_user: &[u8], for_tokens: &[u32], for_public: usize, sender: &[u8], number: u64,
+    ) -> Begun
         ensures happens {
-            (work : _) → result ≡ types.Work work → specs.Receives ticket to sender.now number work self.old self.new
+            (work : _) → result ≡ types.Work work
+            → specs.Receives ticket to for_user.now for_tokens.now for_public sender.now number work self.old self.new
         }
         ensures unchanged { ((work : _) → result ≢ types.Work work) → self.new ≡ self.old }
     {
         let Some(at) = self.request(ticket) else {
             return Begun::Unknown;
         };
-        let Some(which) = self.accepted(sender, number) else {
-            return Begun::Refused;
-        };
         let request = &self.requests[at];
-        let one = &self.accepted[which];
-        if request.user.as_slice() != one.user.as_slice() || request.tokens.as_slice() != one.tokens.as_slice()
-            || request.public > one.public {
+        if request.user.as_slice() != for_user || request.tokens.as_slice() != for_tokens || request.public > for_public {
             return Begun::Refused;
         }
-        let letter = Letter { sender: sender.to_vec(), number };
-        match self.work(ticket, to, false, Some(letter)) {
-            Begun::Work(work) => {
-                self.accepted.remove(which);
-                Begun::Work(work)
-            }
-            other => other,
-        }
+        self.work(ticket, to, false, Some(Letter { sender: sender.to_vec(), number }))
     }
 
     /// Ends a step, or a transfer that failed. Only if a step went well, the blocks that it completed count as filled. For

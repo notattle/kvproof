@@ -38,7 +38,7 @@ Each row is a way in which data can reach the wrong user, and what the code does
 | A late message about old work changes new work | Each request and each piece of work gets a number that is never used again. A message with an old number changes nothing. | Late messages |
 | Saved context comes from another vLLM process, but it belongs to another user or another text | The sender gives the user and the tokens of the context along. The receiver compares both with the request, and every token. | The main promise |
 | The sender gives a block to another user while the receiver still copies it | After the copy, the receiver asks the sender. The sender's manager says yes only if it held the blocks until now, and only once. Without a yes, nobody reads the copy, and the request reads its prompt again. | The main promise |
-| Two answers read the same saved context from another process. The sender frees it after the first read, so the second one can read what another user wrote there | The sender says yes only once. A receiver also refuses the second use of a message before it copies anything. That answer reads the prompt again. | The main promise, and only once |
+| Two answers read the same saved context from another process. The sender frees it after the first read, so the second one can read what another user wrote there | The sender says yes only once. So at most one of the two uses what it copied, and the other one reads the prompt again. | The main promise, and only once |
 | A request reuses a block that is not filled yet, or waits because of another user | A request with the same beginning as a running one waits for it. It only waits for a request of its own user or for public text, and no longer than that request runs and is not broken. | Right wait |
 
 ## How to read a contract
@@ -65,7 +65,7 @@ The description has five parts:
 
 | Part | Name | In plain words |
 |---|---|---|
-| The events | `Event`, `Does` | The 13 things that can happen to a manager, and what each one changes. For example, a request gets only blocks that nobody used. |
+| The events | `Event`, `Does` | The 11 things that can happen to a manager, and what each one changes. For example, a request gets only blocks that nobody used. |
 | The memory | `World`, `effect`, `written`, `copied_to` | What is in the memory of one process. Running work can write at any time between two events. At the start, the memory can hold anything. |
 | What work may read | `MayRead` | A block that its request reused, a place that its own steps computed, or a place from a transfer that got the sender's yes. Nobody may read a copy before that. |
 | The facts that we trust | `MayWrite`, `MayCopy`, `MayAsk`, `Trusted` | What vLLM, NIXL and the network have to do. They are listed below. |
@@ -74,17 +74,17 @@ The description has five parts:
 A transfer between two processes has these steps:
 
 1. The sender's manager gives blocks away under a number. The sender's message says for whom they are, which tokens they have, and how many of them are for everybody.
-2. The receiver's manager accepts the message for a request of the same user with the same tokens. Then the copy can start.
+2. The receiver's manager starts a transfer only if the message is for the user and the tokens of the request. Then the copy can start.
 3. NIXL copies the blocks. In the description, it can do that at any time, also after the sender freed them and gave them to somebody else. So the copy can have anything in it.
 4. The receiver asks the sender by this number. The sender's manager says yes only if the transfer still runs there, and the same step ends it. So nobody gets a second yes.
 5. Only with this yes, the receiver's manager counts the transfer as good.
 
 Messages can be late, lost or repeated, and they can go to several receivers. If the yes gets lost, the transfer failed. No clock decides any of this.
 
-Two promises follow, and [`blocks/proofs/System.antt`](../blocks/proofs/System.antt) proves them:
+Two promises follow. [`blocks/proofs/System.antt`](../blocks/proofs/System.antt) proves the first one, and [`blocks/proofs/Once.antt`](../blocks/proofs/Once.antt) the second one:
 
 - `OnlyAllowed`: each place that running work can read has context of the user of that work, or context whose tokens are the start of an operator's public text. If a place came from another process, this is the public text of the process that computed it. A request that was cancelled is no exception, as long as its work runs.
-- `OnlyOnce`: no two transfers of one receiver used the same message. A message is known by the name of its sender and a number.
+- `OnlyOnce`: no message gives two transfers that count as good, at any number of receivers. A message is known by the name of its sender and a number. The name is random and new after each start of the sender, and the number is the one that the sender's manager gave to the transfer.
 
 A promise about events is worth nothing if the code can do something else. So each function that changes a manager promises in `happens` which event it was. Programs can only call `manager`, which makes a new manager, and `answer`, which handles messages. `answer` promises in `steps` that nothing but these events happened, whatever the bytes are. If somebody adds a function that does something else, and a message calls it, the build refuses it. All other functions of a manager are private, and `verify.sh` makes sure that no other function of `blocks` becomes public.
 
@@ -101,7 +101,7 @@ For each process:
 For two processes, this also trusts NIXL and the network:
 
 - A copy takes only the blocks that the message names, from the process that the message names, and puts each one at the same place of the receiver's blocks. It ends before the receiver asks, and then everything is there (`MayCopy`, `MayAsk`).
-- The message reaches the receiver as the sender made it (`Trusted` for `accepts`).
+- The message reaches the receiver as the sender made it (`Trusted` for `receives`).
 - The answer to a question comes from the process that was asked, and reaches the transfer that asked. The network can lose it, and it can bring it late (`answer` in `Reachable`).
 - No two processes have the same random name (`Unique`).
 
@@ -119,14 +119,11 @@ The contracts are the `ensures` lines in [`blocks/src/lib.rt`](../blocks/src/lib
 | Same user | All requests and all work that hold a private block belong to one user. | invariant `same_user` |
 | Right wait | The manager says "wait" only if a running request that isn't broken holds an unfilled block at this place, with exactly the same tokens from the start of the text, and belongs to the same user or has a public block there. If there is such a request, it says "wait". So for the same place in the text, the private requests of other users can't change whether a request waits. | `right` and `useful` on `wait`, `no_influence` in [`blocks/proofs/Reads.antt`](../blocks/proofs/Reads.antt) |
 | No wait for lost work | A request that stopped is gone from the list, and one whose work failed is broken. So from the next question on, nobody waits for it. | `happens` on `stop`, `gives_up` on `finish`, `right` on `wait` |
-| Late messages | A message with an old, unknown or repeated number changes nothing. No number is used twice. | `late` on `grow`, `text`, `begin`, `end`, `confirm`, `stop` and `discard`, `unchanged` on `start`, `grow`, `begin`, `send`, `accept`, `receive` and `arrive` |
-| No message is lost for a wrong request | A message that the manager refused for another user or another text is not used up. | `right` and `unchanged` on `accept` |
+| Late messages | A message with an old, unknown or repeated number changes nothing. No number is used twice. | `late` on `grow`, `text`, `begin`, `end`, `confirm` and `stop`, `unchanged` on `start`, `grow`, `begin`, `send`, `receive` and `arrive` |
 | Usefulness | "Full" is only said if fewer blocks are idle than the engine asked for. If a matching filled block is there, it is found. Work that goes well, in order, makes its blocks findable. | `full` and `count` on `grow`, `longest` on `start` and `look`, `useful` on `find`, `accept` and `finish` |
 | Safe reading | No bytes can make the reader of the messages panic or run forever. | `#![total]` in [`blocks/src/lib.rt`](../blocks/src/lib.rt) |
 
-Before a transfer starts, it needs two answers of the receiver's manager. First `accept` says yes to a message for this user and these tokens, and then `receive` starts the transfer. `receive` takes the yes away, so it cannot start a second one. If the request stops before its transfer, the adapter gives the message up (`discard`), and nobody can use it any more.
-
-The manager knows a message by the name of its sender and a number. The name is random and new after each start of the sender, and the number is the one that the sender's manager gave to the transfer. The manager remembers up to 1,024 senders and 1,024 numbers of each, and needs no clock. If the numbers of a sender have no more room, the lowest one goes, and from then on everything up to it counts as used. So the manager sometimes refuses a message that nobody used (`useful` on `accept` says when), but never accepts one twice. It also refuses each message of a 1,025th sender, until the receiver starts again. After a refusal, the request reads its prompt itself.
+The adapter can ask with `accept` whether a message fits a request, before the request starts. That changes nothing, and `receive` makes sure of the same again when the transfer starts. The receiver does not remember which messages it used. Two transfers can copy the same blocks, but the sender's one yes decides which of them counts.
 
 One request can have several pieces of work at once, and the rules hold for any number of them. New work starts where the last planned work stops (`happens` on `begin`). Work completes blocks only if it starts where the finished work stops, no earlier work can still write there, and all tokens of its blocks are known. Work that ends in the wrong order, or before its tokens are known, completes nothing (`happens` on `finish`, invariants `ok` and `one_writer`). An engine needs this when it plans a step before the last one ended, as [vLLM does](vllm.md#two-steps-at-once).
 
@@ -142,7 +139,7 @@ In each of these, `cache_salt` did not keep users apart. Only the first one is c
 
 | Bug in vLLM | What NoTattle does | How we know it |
 |---|---|---|
-| Two answers to one request read the same transfer, and the second one comes too late ([issue 67065](https://github.com/vllm-project/vllm/issues/67065), open in 0.36.0) | It uses only what the sender still held after the copy, and each message once | Proved (the main promise, and the rule "Only once"), and [tested with two processes](results.md#two-answers-to-one-request) |
+| Two answers to one request read the same transfer, and the second one comes too late ([issue 67065](https://github.com/vllm-project/vllm/issues/67065), open in 0.36.0) | It uses only what the sender still held after the copy, and the sender says yes only once | Proved (the main promise, and the rule "Only once"), and [tested with two processes](results.md#two-answers-to-one-request) |
 | A request loses its salt after a tool call ([GHSA-935w-9g4m-p28p](https://github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p)) | It refuses a request without a user | Tested with requests that have no user. We did not repeat this bug |
 | A salt that is equal to the name of a LoRA adapter gives the same cache entry ([GHSA-rh6f-3x46-j33q](https://github.com/vllm-project/vllm/security/advisories/GHSA-rh6f-3x46-j33q)) | It refuses LoRA | Tested |
 | A long text for an embedding model loses the salt ([pull request 47696](https://github.com/vllm-project/vllm/pull/47696) repaired it) | It accepts only requests that write text | Not tested |

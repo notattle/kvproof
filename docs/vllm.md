@@ -165,7 +165,7 @@ The second request is a mistake of the backend. The receiver does not use the me
 What you have to do for this:
 
 - Give the message to the receiver unchanged, and only to one receiver. If two get it, at most one of them can use it, because the sender says yes only once. The other one reads the prompt itself, which is right but slower.
-- Ask the sender again if you ask for a new answer, for example after an error. With `n` above 1, one of the answers uses the message, and the others read the prompt again or reuse what the receiver saved by then.
+- Ask the sender again if you ask for a new answer, for example after an error. With `n` above 1, each answer starts a copy, and only one of them gets the sender's yes. The others read the prompt again, or reuse what the receiver saved by then.
 - Delete `kv_transfer_params` from what your users send. Whoever can write this field can name any block of the sender.
 - Let only the two processes reach the ports of each other. NIXL gives everybody who can reach them the cache memory.
 - The message has the prompt in it, as tokens. So treat it like the prompt, and expect it to be larger than without NoTattle.

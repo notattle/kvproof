@@ -4,9 +4,9 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.blocks.crate.given use
     choose-given, count_idle-given, fill-given, find-given, forget-given, hand_out-given, impl-Manager-job-given,
     impl-Manager-look-given, impl-Manager-new-given, impl-Manager-none_before-given, impl-Manager-request-given,
-    impl-Manager-used-given, impl-Manager-wait-given, impl-Manager-accepted-given, mark-given, pick-given,
-    once-knows-given, once-lowest-given, once-place-given, once-used-given, public_blocks-given, read-answer-given, shared-given
-from Rattle.blocks.specs use CanUse, FirstPublic, Knows, Right, Steps, WillFill, emptied, handed, has, in_jobs, in_requests, made, unmarked
+    impl-Manager-used-given, impl-Manager-wait-given, mark-given, pick-given,
+    public_blocks-given, read-answer-given, shared-given
+from Rattle.blocks.specs use CanUse, FirstPublic, Right, Steps, WillFill, emptied, handed, has, in_jobs, in_requests, made, unmarked
 from RattleGenerated.Prelude use
     None, Some, [], cond, drop, false, length, ltb, take, true, ℕ, ⊤, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_or
@@ -161,14 +161,6 @@ impl-Manager-request = record {
   scan-measure = λ now. length now.self.requests - now.at;
 }
 
-abbrev pub impl-Manager-accepted {𝓁} : impl-Manager-accepted-given {𝓁, _}
-impl-Manager-accepted = record {
-  scan = λ now.
-      (i : ℕ) (one : _) → i < now.at → get_elem? now.self.now.accepted i ≡ Some one → one.sender ≡ now.sender.now
-      → one.number ≢ now.number;
-  scan-measure = λ now. length now.self.accepted - now.at;
-}
-
 abbrev pub impl-Manager-job {𝓁} : impl-Manager-job-given {𝓁, _}
 impl-Manager-job = record {
   scan = λ now.
@@ -198,34 +190,4 @@ impl-Manager-none_before = record {
       (i : ℕ) (job : _) → i < now.at → get_elem? now.self.now.jobs i ≡ Some job → job.request ≡ now.request
       → job.from < job.to → now.to ≤ job.from;
   scan-measure = λ now. length now.self.jobs - now.at;
-}
-
--- ---- Messages of other managers
-
--- The number is above the floor, and none of the first `at` numbers is it.
-abbrev pub once-knows {𝓁} : once-knows-given {𝓁, _}
-once-knows = record {
-  scan = λ now. (k : ℕ) → k < now.at → get_elem? now.one.now.numbers k ≢ Some now.number;
-  scan-measure = λ now. length now.one.numbers - now.at;
-}
-
--- None of the first `at` senders has this name and knows the number.
-abbrev pub once-used {𝓁} : once-used-given {𝓁, _}
-once-used = record {
-  scan = λ now.
-      (i : ℕ) (one : _) → i < now.at → get_elem? now.senders.now i ≡ Some one → one.name ≡ now.name.now
-      → Knows now.number one → ⊥;
-  scan-measure = λ now. length now.senders - now.at;
-}
-
-abbrev pub once-place {𝓁} : once-place-given {𝓁, _}
-once-place = record {
-  scan = λ now. ⊤;
-  scan-measure = λ now. length now.senders - now.at;
-}
-
-abbrev pub once-lowest {𝓁} : once-lowest-given {𝓁, _}
-once-lowest = record {
-  scan = λ now. (1 ≤ now.at) × (now.best < now.at) × (0 < length now.numbers.now → now.best < length now.numbers.now);
-  scan-measure = λ now. length now.numbers - now.at;
 }

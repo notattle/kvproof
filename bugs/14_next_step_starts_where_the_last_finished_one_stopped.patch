@@ -1,15 +1,15 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -51,7 +51,7 @@
+@@ -43,7 +43,7 @@
      public_pushed, public_set
  from Rattle.blocks.specs use
-     Completes, Steps, accepts, adds, arrives, begins, clears, confirms, discards, sends, ends, grows, none_yet, one_more, receives, starts, stops,
+     Completes, Finishes, Steps, adds, arrives, begins, clears, confirms, sends, ends, grows, none_yet, one_more, receives, starts, stops,
 -    IsPublic, Ok, RequestOk, Right, WillFill, as_broken, emptied, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
 +    CanUse, IsPublic, JobOk, Ok, RequestOk, Right, WillFill, as_broken, emptied, handed, has, idle, in_jobs, in_requests, in_use, made, unmarked, with_asked, with_blocks,
-     Knows, Limited, StillUsed, Used, with_done, with_tokens
- from Rattle.blocks.types use Block, Job, Letter, Request, once-Sender as Sender
+     with_done, with_tokens
+ from Rattle.blocks.types use Block, Job, Letter, Request
  from Rattle.core.specs.Lemmas.Auto use with_elements
-@@ -673,8 +673,19 @@
+@@ -660,8 +660,19 @@
      let fits : to ≤ length request.blocks * size = let a = known.if-to-room.is in omega in
      let job : Job = record {
        ticket = old.next; request = known.args.ticket; user = known.to_vec.result; blocks = known.to_vec-2.result;
@@ -33,7 +33,7 @@
      let requests2 : known.borrow-deref_mut.new ≡ set old.requests i (with_asked request to) =
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -681,7 +681,7 @@
+@@ -665,7 +665,7 @@
              request: ticket,
              user: request.user.to_vec(),
              blocks: request.blocks.to_vec(),

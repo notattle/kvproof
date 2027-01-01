@@ -1,17 +1,17 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -11,7 +11,7 @@
+@@ -10,7 +10,7 @@
  
  from Prim.Native.Nat use suc, zero
  from Rattle.blocks.crate.needs use
--    impl-Manager-accept-returns-then-not-use_once-clause-useful-goal, impl-Manager-confirm-invariant_of-self-goal,
-+    impl-Manager-accept-returns-then-not-use_once-clause-useful-goal,
+-    impl-Manager-arrive-returns-clause-happens-goal, impl-Manager-confirm-invariant_of-self-goal,
++    impl-Manager-arrive-returns-clause-happens-goal,
      impl-Manager-confirm-returns-then-not-sends-clause-late-goal, shared-each-preserved-goal,
-     impl-Manager-accepted-returns-clause-none-goal, impl-Manager-clear-returns-clause-happens-goal,
+     impl-Manager-clear-returns-clause-happens-goal,
      impl-Manager-finish-returns-clause-happens-goal, read-answer-each-init-goal, read-answer-each-preserved-goal,
-@@ -1138,19 +1138,6 @@
-       let same : known.element-value.value ≡ job = same_at old.jobs j here (ap (get_elem? old.jobs) which ∙ at) in
-       ap (λ (it : Job). it.sends) (sym same) ∙ known.if-not-sends.is)
+@@ -1147,19 +1147,6 @@
+     subst (λ (letter : Option Letter). (it : Finishes known.args.ticket true letter old known.args.self.new) × (it.3.letter ≡ letter))
+       name (did, its_message)
  
 -pub impl-Manager-confirm-invariant_of-self {𝓁} : impl-Manager-confirm-invariant_of-self-goal {𝓁}
 -impl-Manager-confirm-invariant_of-self known =
@@ -26,12 +26,12 @@
 -      only_operator = was.only_operator;
 -    }
 -
- -- ---- Messages of other managers
+ -- ---- Messages from bytes
  
- pub impl-Manager-accept-returns-then-not-use_once-clause-useful {𝓁}
+ -- Each message calls at most one function that changes the manager, and that function says which event happened.
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -755,7 +755,6 @@
+@@ -739,7 +739,6 @@
          if !self.jobs[at].sends {
              return false;
          }

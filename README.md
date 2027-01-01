@@ -7,7 +7,7 @@
 NoTattle is a plugin that keeps the users of a [vLLM](https://github.com/vllm-project/vllm) server private from each other. Its block manager, proved in [Rattle](https://github.com/anthropics/rattle), decides which request may reuse which saved context. The proof shows that it never hands one user's private context to another, whatever happens in between.
 
 - **Proved for every input.** If a change breaks a rule, the program does not build.
-- **Tried with 29 planted bugs.** The compiler refused all 29.
+- **Tried with 28 planted bugs.** The compiler refused all 28.
 - **One argument for `vllm serve`.** No extra server or user list.
 - **Almost free.** The throughput was within 1% of plain vLLM on [one Tesla T4](docs/results.md#speed-on-a-gpu).
 

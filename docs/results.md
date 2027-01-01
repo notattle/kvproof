@@ -49,10 +49,10 @@ This is one kind of GPU. [How to run the tests](development.md#test-on-a-gpu) is
 
 ## Two processes
 
-[`pair.py`](../vllm_plugin/pair.py) and [`pair_memory.py`](../vllm_plugin/pair_memory.py) test [two vLLM processes that share the work](vllm.md#two-vllm-processes-that-share-the-work). The results were the same on a CPU and on two Tesla T4 (2026-12-31). Since then, the block manager remembers the used messages, and the tests with a new sender and with two answers came later. We ran this version only on a CPU:
+[`pair.py`](../vllm_plugin/pair.py) and [`pair_memory.py`](../vllm_plugin/pair_memory.py) test [two vLLM processes that share the work](vllm.md#two-vllm-processes-that-share-the-work). This is the result on a CPU (2027-01-01):
 
 - All 24 answers of Ana and Ben were the same as with plain vLLM, and 7,872 tokens came from the sender.
-- A message for another user, for another text, or used a second time was not accepted. The receiver read the prompt again and gave the right answer.
+- A message for another user or for another text was not accepted. For a message that came a second time, the sender said no. Each time, the receiver read the prompt again and gave the right answer.
 - 19 wrong messages all got the status 400.
 - The sender's time ran out before the copy, its blocks went to Ben, and we switched off the receiver's own clock. With plain vLLM, Ana's answer then had words of Ben. With NoTattle the sender said no, and the receiver gave the right answer.
 - 12 messages went to two receivers at once. Each time, one of them got the yes, and the other one read the prompt itself. All answers were right.
@@ -69,11 +69,12 @@ A request can ask for several answers with `n`. In vLLM 0.36.0, each answer then
 | First answers that begin with the right code | 8 of 8 | 8 of 8 |
 | Second answers that begin with the right code | 2 of 8 | 8 of 8 |
 | Second answers with Ana's door code | 2 of 8 | 0 of 8 |
-| Blocks that the sender gave away before they were read | 8 times | 0 times |
+| Copies of blocks that the sender gave away before | 8 | 8 |
+| Of these, used by the receiver | 8 | 0 |
 
 We chose the setting so that the error shows: a cache of 60 blocks, a receiver that writes one answer at a time, and a door code in the last block of the text, which vLLM uses again first. In an earlier try, in which the two reads came close together, plain vLLM gave the right code in all 10 requests with two answers, although its sender also gave blocks away too early. So these numbers do not say how often it happens in a normal setup.
 
-With NoTattle, one of the two answers uses the message, and the other one reads the prompt again. To ask the manager about a message takes about 0.03 ms, also if it knows 1,024 senders.
+With NoTattle, both answers copy the blocks too. The sender says yes to one of them and no to the other one, which throws its copy away and reads the prompt again.
 
 ### A mistake of the backend
 

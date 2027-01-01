@@ -14,11 +14,11 @@ Two vLLM processes can share the work: one reads the prompt (the sender), and th
 writes the answer (the receiver). A transfer is work for the manager too. The sender's answer has a message for the
 receiver, and it goes through the backend. This file adds the user, the tokens, how many blocks are public, a name for
 the sender and the number of the transfer to that message. The receiver's manager compares the user and the tokens, and
-accepts each number of a sender only once. Later, a transfer can start only with a message that the manager accepted for
-the same request.
+starts a transfer only for a message that fits the request.
 
 After the copy, the receiver asks the sender's manager whether it held the blocks until now (see confirm.py). Only with
-its yes, the receiver's manager counts the blocks as filled. Without one, the request reads its prompt itself.
+its yes, the receiver's manager counts the blocks as filled. Without one, the request reads its prompt itself. A sender
+says yes only once, so of all requests with the same message, at most one uses it.
 """
 
 import copy
@@ -186,7 +186,7 @@ class Manager:
 
     def confirm(self, number: int) -> bool:
         """Whether a transfer still holds its blocks. A yes ends it. This is the only call from another thread."""
-        answer = self.send(struct.pack("<BQ", 14, number))
+        answer = self.send(struct.pack("<BQ", 13, number))
         if answer[0] == REFUSED:
             return False
         self._expect(answer, DONE)
@@ -194,35 +194,32 @@ class Manager:
 
     def arrive(self, job: int, sender: bytes, number: int) -> None:
         """The sender said yes, so the blocks of this transfer count as filled."""
-        self._add(struct.pack("<BQI", 15, job, len(sender)) + sender + struct.pack("<Q", number))
+        self._add(struct.pack("<BQI", 14, job, len(sender)) + sender + struct.pack("<Q", number))
 
-    def receive(self, ticket: int, to: int, sender: bytes, number: int) -> int | None:
-        """Starts a transfer into the blocks of a request. `None` means that no such message was accepted for it."""
-        answer = self.send(struct.pack("<BQII", 11, ticket, to, len(sender)) + sender + struct.pack("<Q", number))
+    def receive(
+        self, ticket: int, to: int, for_user: bytes, for_tokens: list[int], public: int, sender: bytes, number: int,
+    ) -> int | None:
+        """Starts a transfer into the blocks of a request. `None` means that the message does not fit this request."""
+        answer = self.send(
+            struct.pack("<BQII", 11, ticket, to, len(for_user)) + for_user + self._text(for_tokens)
+            + struct.pack("<II", public, len(sender)) + sender + struct.pack("<Q", number)
+        )
         if answer[0] == REFUSED:
             return None
         self._expect(answer, BEGUN)
         self.next += 1
         return struct.unpack_from("<Q", answer, 1)[0]
 
-    def accept(
-        self, user: bytes, tokens: list[int], for_user: bytes, for_tokens: list[int], public: int, sender: bytes,
-        number: int,
-    ) -> bool:
-        """Whether a request of this user with these tokens may use a message. It never says yes twice for one message."""
+    def accept(self, user: bytes, tokens: list[int], for_user: bytes, for_tokens: list[int], public: int) -> bool:
+        """Whether a message fits a request of this user with these tokens. This changes nothing."""
         answer = self.send(
             struct.pack("<BI", 12, len(user)) + user + self._text(tokens)
-            + struct.pack("<I", len(for_user)) + for_user + self._text(for_tokens)
-            + struct.pack("<II", public, len(sender)) + sender + struct.pack("<Q", number)
+            + struct.pack("<I", len(for_user)) + for_user + self._text(for_tokens) + struct.pack("<I", public)
         )
         if answer[0] == REFUSED:
             return False
         self._expect(answer, DONE)
         return True
-
-    def discard(self, sender: bytes, number: int) -> None:
-        """Gives up a message that was accepted, and that no transfer took."""
-        self._add(struct.pack("<BI", 13, len(sender)) + sender + struct.pack("<Q", number))
 
     def text(self, ticket: int, tokens: list[int]) -> None:
         self._add(struct.pack("<BQ", 4, ticket) + self._text(tokens))
@@ -324,8 +321,8 @@ class NoTattleCache:
         # The transfers that got a yes, until vLLM says that they ended. Only under the manager's lock.
         self.confirmed: set[int] = set()
         self.questions = Questions()
-        # The sender and the number of each message that the manager accepted for a request, until its transfer starts.
-        self.accepted: dict[str, tuple[bytes, int]] = {}
+        # The requests whose message fits, until their transfer starts.
+        self.accepted: set[str] = set()
         self.coordinator = _Coordinator(self)
         self.stats = PrefixCacheStats() if collect_stats else None
 
@@ -408,11 +405,16 @@ class NoTattleCache:
         if num_external_computed_tokens:
             # After a whole prompt arrived, vLLM computes its last token again. So that token is no part of the transfer,
             # and nobody finds its block before that step ended.
-            message = self.accepted.get(request.request_id)
-            job = self.manager.receive(held.ticket, min(end, request.num_tokens - 1), *message) if message else None
+            job = None
+            if request.request_id in self.accepted:
+                message = request.kv_transfer_params
+                job = self.manager.receive(
+                    held.ticket, min(end, request.num_tokens - 1), message[USER].encode(), message[TOKENS],
+                    message[PUBLIC], message[SENDER].encode(), message[NUMBER]
+                )
             if job is None:
-                raise RuntimeError("vLLM wants to fill blocks with context that was not accepted for this request")
-            del self.accepted[request.request_id]
+                raise RuntimeError("vLLM wants to fill blocks with context that is not for this request")
+            self.accepted.remove(request.request_id)
             self.transfers[request.request_id] = job
         elif request.request_id in self.accepted:
             self.unneeded(request)
@@ -420,7 +422,7 @@ class NoTattleCache:
 
     def unneeded(self, request) -> None:
         """The request has all context itself, or it stopped. So the sender does not have to wait for it."""
-        self.manager.discard(*self.accepted.pop(request.request_id))
+        self.accepted.remove(request.request_id)
         # Its yes ends the transfer there, and nobody here uses it.
         self.ask(request)
 
@@ -432,19 +434,18 @@ class NoTattleCache:
         )
 
     def accept(self, request) -> bool:
-        """Asks the manager whether this message is for this request and was not used before. A yes uses it."""
+        """Asks the manager whether this message is for this request."""
         message = request.kv_transfer_params
         # The manager counts the public blocks, and both sides have to mean the same blocks.
         if message[SIZE] != self.size:
             return False
-        name = message[SENDER].encode(), message[NUMBER]
         # The message says whose context the sender saved, and of which tokens.
         yes = self.manager.accept(
             self._user(request), list(request.all_token_ids), message[USER].encode(), message[TOKENS],
-            message[PUBLIC], *name
+            message[PUBLIC]
         )
         if yes:
-            self.accepted[request.request_id] = name
+            self.accepted.add(request.request_id)
         return yes
 
     def start_sending(self, request) -> dict:
@@ -612,7 +613,7 @@ class NoTattleScheduler(AsyncScheduler):
         super().add_request(request)
 
     def _accept_message(self, request) -> bool:
-        """Whether this request may use the message. The manager decides it, and remembers the messages that were used."""
+        """Whether this request may use the message. The manager decides it."""
         # The server refused such a request already. Its sender frees the blocks when their time ran out.
         if request.abort_immediately or message_problem(request.kv_transfer_params):
             return False

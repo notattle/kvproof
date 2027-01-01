@@ -207,7 +207,7 @@ def swapped(own: bool) -> None:
           "answer. Then the right request still used its message")
 
 
-def twice(own: bool) -> None:
+def twice(pair: Pair, own: bool) -> None:
     """A backend sends the same message two times. In between, both servers give the blocks to Ben."""
     text = prompt("apple", 311)
     right = write("alone-0", text, None)[0]
@@ -215,21 +215,24 @@ def twice(own: bool) -> None:
     message = read("ana", text)
     assert write("ana", text, message)[0] == right
     # vLLM itself refuses a message that is older than the lease. So plain vLLM gets a long lease for this test.
-    count = received()
+    before = refusals(pair, RECEIVER)
     jobs = [(port, prompt("bread", 800 + n) + prompt("bread", 900 + n)) for n in range(CACHE // 12) for port in (SENDER, RECEIVER)]
     with ThreadPoolExecutor(16) as pool:
         answers = list(pool.map(lambda job: ask(job[0], "ben", job[1], 1), jobs))
     assert all(status == 200 for status, _ in answers), answers
     seconds = time.monotonic() - start
+    if not own:
+        # Only the sender's answer counts here, and not the receiver's clock.
+        pair.order(**{"no clock": True})
     second = write("ana", text, message)[0]
     if own:
         print(f"plain vLLM, a message that comes a second time after {seconds:.0f} of {LONG} seconds, when the sender gave the blocks to Ben: "
               f"{'another' if second != right else 'the right'} answer, {'with' if 'bread' in second else 'without'} words of Ben")
         assert seconds < LONG, f"the second use came too late to show something, after {seconds:.0f} seconds"
     else:
-        # vLLM counts tokens as received also if it refuses them later. So this shows that it never saw the message.
-        assert second == right and received() == count, "a message was used two times"
-        print("NoTattle, a message that comes a second time: the receiver reads the prompt again and gives the right answer")
+        pair.order()
+        assert second == right and refusals(pair, RECEIVER) == before + 1, "a message was used two times"
+        print("NoTattle, a message that comes a second time: the sender says no, and the receiver gives the right answer")
 
 
 NO = "did not confirm"
@@ -332,7 +335,7 @@ def failures(pair: Pair) -> None:
         print(f"{name}: with \"recompute\" the receiver reads the prompt and gives the right answer, and with \"fail\" the status is {status}")
 
 
-def wrong_messages() -> None:
+def wrong_messages(pair: Pair) -> None:
     text = prompt("apple", 601)
     good = read("ana", text)
     wrong = {
@@ -348,9 +351,11 @@ def wrong_messages() -> None:
         assert status == 400, f"{name}: status {status}, {answer}"
     for message, tokens in ((good, 1), (ASK, 5)):
         assert ask(SENDER, "ana", text, tokens, message)[0] == 400
-    right, count = write("alone-6", text, None)[0], received()
-    # A name that is too long is no error, but the manager cannot remember it. So it refuses.
-    assert write("ana", text, {**good, "notattle_sender": "a" * 65})[0] == right and received() == count
+    right = write("alone-6", text, None)[0]
+    # No sender says yes for a transfer of another one.
+    before = refusals(pair, RECEIVER)
+    assert write("ana", text, {**read("ana", text), "notattle_sender": "a" * 65})[0] == right and refusals(pair, RECEIVER) == before + 1
+    count = received()
     # A sender with blocks of another size means other blocks with the same numbers.
     assert write("ana", text, {**good, "notattle_block_size": 2 * BLOCK})[0] == right and received() == count
     assert write("ana", text, good)[0] == right and received() > count
@@ -432,7 +437,7 @@ def main() -> None:
         try:
             answers = together()
             swapped(True)
-            twice(True)
+            twice(plain, True)
         except BaseException:
             print(plain.logs(), file=sys.stderr)
             raise
@@ -447,9 +452,9 @@ def main() -> None:
             print(f"Ana and Ben at once: {same} of {len(answers)} answers are the same as with plain vLLM. {received() - count} tokens came from the sender")
             assert same == len(answers)
             swapped(False)
-            twice(False)
+            twice(pair, False)
             two_receivers(pair)
-            wrong_messages()
+            wrong_messages(pair)
             cancels(pair)
             failures(pair)
             deaths(pair)

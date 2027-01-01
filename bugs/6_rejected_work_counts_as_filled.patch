@@ -1,15 +1,15 @@
 --- a/blocks/proofs/Lib.antt
 +++ b/blocks/proofs/Lib.antt
-@@ -43,7 +43,7 @@
+@@ -37,7 +37,7 @@
      all_marked, asked_ok, at_or, begin_ok, broken_ok, chosen_next, done_ok, either, ended_ok, ends_grow, fill_next,
      forget_next, forget_ok, handed_next, handed_ok, idle_is_unmarked, job_ok, jobs_next, less_or, made_is, mark_next,
      next_end, now_filled, one_writer_holds, or_assoc, or_false, place_inside, places_apart, pushed_at, requests_next,
 -    same_at, same_user_holds, set_at, start_ok, stop_ok, text_ok
 +    same_at, same_user_holds, set_ok, set_at, start_ok, stop_ok, text_ok
- from Rattle.blocks.crate.proofs.Once use
-     knows_pushed, knows_replaced, limited_pushed, limited_set, used_pushed, used_set
  from Rattle.blocks.crate.proofs.Public use
-@@ -804,15 +804,21 @@
+     PublicBlocks, PublicRequests, count_longest, count_right, public_filled, public_handed, public_left, public_longer,
+     public_pushed, public_set
+@@ -791,15 +791,21 @@
                  (public_set size old.public old.requests i (with_done request job.to) was.only_operator.1 public))
            ]
          | inr way ↦
@@ -34,7 +34,7 @@
        ] in
      let ok2 = both.0 in
      record {
-@@ -903,7 +909,9 @@
+@@ -890,7 +896,9 @@
          × EndedBlocks size well letter job old.requests old.blocks known.if-whole.self-blocks =
        elim known.if-whole.branch [
          | inr way ↦
@@ -45,7 +45,7 @@
            let requests2 : known.if-whole.self-requests ≡ set old.requests i after =
              grind_qf only (way.self-requests-is, way.deref_mut-else-whole.ensures.before, way.deref_mut-else-whole.ensures.after,
                way.end-value, way.element-value-2.is, here) in
-@@ -914,7 +922,7 @@
+@@ -901,7 +909,7 @@
                  | inl now ↦
                    (request, ap (get_elem? old.requests) now.0 ∙ here, ap (λ (one : Request). one.ticket) now.1,
                      ap (λ (one : Request). one.user) now.1, ap (λ (one : Request). one.tokens) now.1,
@@ -56,7 +56,7 @@
              λ b block there. inl (ap (λ all. get_elem? all b) (sym way.self-blocks-is) ∙ there))
 --- a/blocks/src/lib.rt
 +++ b/blocks/src/lib.rt
-@@ -943,7 +943,7 @@
+@@ -864,7 +864,7 @@
              fill(&mut self.blocks, &self.requests[of], job.to, self.size, self.clock);
              self.requests[of].done = job.to;
          } else {

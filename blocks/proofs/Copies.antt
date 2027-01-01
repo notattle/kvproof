@@ -2,7 +2,7 @@ mod Copies where
 
 from Prim.Native.Nat use suc, zero
 from Rattle.blocks.specs use
-    CanUse, Content, Context, MayRead, Message, Ok, OneWriter, World, Writes, adds, effect, handed, in_use,
+    CanUse, Content, Context, MayRead, Ok, OneWriter, World, Writes, adds, effect, handed, in_use,
     starts, with_asked, with_blocks, without
 from Rattle.blocks.types use Block, Job, Letter, Request
 from Rattle.blocks.crate.proofs.Lemmas use ends_grow, job_holds, left_at, next_end, pushed_at, request_holds, same_at
@@ -156,19 +156,18 @@ fewer_more size blocks requests jobs next_ w more i = record {
   gives = λ j job at. more.gives (left_at jobs i j at).0 job (left_at jobs i j at).1;
 }
 
--- ---- Only the questions, the yeses, the gifts and the list of transfers change
+-- ---- Only the questions, the yeses, and the gifts change
 
-abbrev pub noted : (ℕ → ℕ → Context) → (ℕ → ℕ → ℕ → Bool) → (ℕ → Option Letter) → (ℕ → Bool) → (ℕ → Option Content) → List Message → World → World
-noted cells2 copied2 asked2 confirmed2 sent2 transfers2 w = record {
+abbrev pub noted : (ℕ → ℕ → Context) → (ℕ → ℕ → ℕ → Bool) → (ℕ → Option Letter) → (ℕ → Bool) → (ℕ → Option Content) → World → World
+noted cells2 copied2 asked2 confirmed2 sent2 w = record {
   cells = cells2; computed = w.computed; arrived = w.arrived; copied = copied2; asked = asked2; confirmed = confirmed2;
-  sent = sent2; texts = w.texts; reused = w.reused; transfers = transfers2 }
+  sent = sent2; texts = w.texts; reused = w.reused; good = w.good }
 
 pub known_noted : (size : ℕ) (operator : List ℕ) (Pub : Context → Type 0) (blocks : List Block) (requests : List Request)
     (jobs : List Job) (next_ : ℕ) (w : World) → Known size operator Pub blocks requests jobs next_ w
     → (copied2 : ℕ → ℕ → ℕ → Bool) (asked2 : ℕ → Option Letter) (confirmed2 : ℕ → Bool) (sent2 : ℕ → Option Content)
-      (transfers2 : List Message)
-    → Known size operator Pub blocks requests jobs next_ (noted w.cells copied2 asked2 confirmed2 sent2 transfers2 w)
-known_noted size operator Pub blocks requests jobs next_ w known copied2 asked2 confirmed2 sent2 transfers2 = record {
+    → Known size operator Pub blocks requests jobs next_ (noted w.cells copied2 asked2 confirmed2 sent2 w)
+known_noted size operator Pub blocks requests jobs next_ w known copied2 asked2 confirmed2 sent2 = record {
   filled = known.filled; by_request = known.by_request; by_job = known.by_job; will_write = known.will_write;
   texts = known.texts; mine = known.mine; same_blocks = known.same_blocks; unborn = known.unborn; reused = known.reused;
   all_there = known.all_there; room = known.room;
@@ -177,14 +176,13 @@ known_noted size operator Pub blocks requests jobs next_ w known copied2 asked2 
 pub more_noted : (size : ℕ) (blocks : List Block) (requests : List Request) (jobs : List Job) (next_ : ℕ) (w : World)
     → More size blocks requests jobs next_ w
     → (cells2 : ℕ → ℕ → Context) (copied2 : ℕ → ℕ → ℕ → Bool) (asked2 : ℕ → Option Letter) (confirmed2 : ℕ → Bool)
-      (transfers2 : List Message)
     → ((work : ℕ) → next_ ≤ work
       → ((b place : ℕ) → copied2 work b place ≡ false) × (asked2 work ≡ None) × (confirmed2 work ≡ false))
     → ((i b place : ℕ) (job : Job) → get_elem? jobs i ≡ Some job → copied2 job.ticket b place ≡ true
       → (k : ℕ) × (get_elem? job.blocks k ≡ Some b) × (place < size) × (job.from ≤ k * size + place)
         × (k * size + place < job.to))
-    → More size blocks requests jobs next_ (noted cells2 copied2 asked2 confirmed2 w.sent transfers2 w)
-more_noted size blocks requests jobs next_ w more cells2 copied2 asked2 confirmed2 transfers2 none_ ranged_ = record {
+    → More size blocks requests jobs next_ (noted cells2 copied2 asked2 confirmed2 w.sent w)
+more_noted size blocks requests jobs next_ w more cells2 copied2 asked2 confirmed2 none_ ranged_ = record {
   fresh = λ work le. let one = none_ work le in (one.0, one.1, one.2, (more.fresh work le).3);
   full_request = more.full_request; full_job = more.full_job; writer_request = more.writer_request;
   writer_job = more.writer_job; blank = more.blank; low = more.low; below = more.below; apart = more.apart;
@@ -340,12 +338,12 @@ mod _ (size : ℕ) (operator : List ℕ) (Pub : Context → Type 0) (blocks : Li
 
   pub began_more : (i to : ℕ) (request : Request) (job : Job) → get_elem? requests i ≡ Some request
       → job.request ≡ request.ticket → job.blocks ≡ request.blocks → job.from ≡ request.asked → job.to ≡ to
-      → request.asked ≤ to → job.ticket ≡ next_ → (sent2 : ℕ → Option Content) (transfers2 : List Message)
+      → request.asked ≤ to → job.ticket ≡ next_ → (sent2 : ℕ → Option Content)
       → ((t : ℕ) → t ≢ job.ticket → sent2 t ≡ w.sent t)
       → (job.sends ≡ true → Gives size blocks job (sent2 job.ticket) w)
       → More size blocks (set requests i (with_asked request to)) (jobs ++ [ job ]) (next_ + 1)
-          (noted w.cells w.copied w.asked w.confirmed sent2 transfers2 w)
-  began_more i to request job here of same from_ to_ le ticket sent2 transfers2 others given =
+          (noted w.cells w.copied w.asked w.confirmed sent2 w)
+  began_more i to request job here of same from_ to_ le ticket sent2 others given =
       let request2 = with_asked request to in
       let in_it : (it : Job) (k b : ℕ) → it ≡ job → get_elem? it.blocks k ≡ Some b → get_elem? request.blocks k ≡ Some b =
         λ it k b is at. ap (λ all. get_elem? all k) (sym same) ∙ subst (λ (one : Job). get_elem? one.blocks k ≡ Some b) is at in
