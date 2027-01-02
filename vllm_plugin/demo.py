@@ -12,7 +12,7 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from pair import LONG, RECEIVER, SENDER, Pair, number, read, received, write
+from pair import LONG, RECEIVER, SENDER, Pair, number, read, received, refusals, write
 
 TRIES = 8
 SMALL = ("--num-gpu-blocks-override", "60", "--max-num-seqs", "1", "--max-model-len", "1800")
@@ -62,7 +62,7 @@ def main() -> None:
             try:
                 before = received()
                 tries = [once(place) for place in range(TRIES)]
-                came, late = received() - before, number(SENDER, LATE)
+                came, late, refused = received() - before, number(SENDER, LATE), refusals(servers, RECEIVER)
             except BaseException:
                 print(servers.logs(), file=sys.stderr)
                 raise
@@ -73,9 +73,10 @@ def main() -> None:
             wrong = sum(not a.startswith(str(ben)) for ben, _, answers in tries for a in answers)
             leaks = sum(str(ana) in a for _, ana, answers in tries for a in answers)
             print(f"demo: {name}, {2 * TRIES} answers to Ben: {wrong} are wrong, and {leaks} have Ana's code. "
-                  f"The sender gave blocks away too early {late:.0f} times")
+                  f"The receiver read blocks that the sender gave away {late:.0f} times, and threw {refused} of these copies away")
             assert came > 0, "no context came from the sender"
-            assert (wrong, leaks, late) == (0, 0, 0) if ours else leaks and late, "not the expected result"
+            # NoTattle copies for both answers too. So all depends on the sender's no for each copy that came too late.
+            assert (wrong, leaks, late, refused) == (0, 0, TRIES, TRIES) if ours else leaks and late, "not the expected result"
 
 
 if __name__ == "__main__":

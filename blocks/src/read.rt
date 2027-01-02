@@ -194,6 +194,7 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
                     for &token in &sent.tokens {
                         out.extend_from_slice(&token.to_le_bytes());
                     }
+                    put(out, sent.public);
                 }
                 None => out.push(REFUSED),
             }
@@ -201,9 +202,12 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
         11 => {
             let ticket = from.ticket()?;
             let to = from.number()?;
+            let for_user = from.name()?;
+            let for_tokens = from.tokens()?;
+            let for_public = from.number()?;
             let sender = from.name()?;
             let number = from.ticket()?;
-            match manager.receive(ticket, to, &sender, number) {
+            match manager.receive(ticket, to, &for_user, &for_tokens, for_public, &sender, number) {
                 Begun::Work(job) => {
                     out.push(BEGUN);
                     put_ticket(out, job);
@@ -217,14 +221,18 @@ fn one(manager: &mut Manager, from: &mut Cursor, out: &mut Vec<u8>) -> Option<()
             let tokens = from.tokens()?;
             let for_user = from.name()?;
             let for_tokens = from.tokens()?;
-            let sender = from.name()?;
-            let number = from.ticket()?;
-            out.push(if manager.accept(&user, &tokens, &for_user, &for_tokens, &sender, number) { DONE } else { REFUSED });
+            let for_public = from.number()?;
+            out.push(if manager.accept(&user, &tokens, &for_user, &for_tokens, for_public) { DONE } else { REFUSED });
         }
         13 => {
+            let number = from.ticket()?;
+            out.push(if manager.confirm(number) { DONE } else { REFUSED });
+        }
+        14 => {
+            let job = from.ticket()?;
             let sender = from.name()?;
             let number = from.ticket()?;
-            out.push(if manager.discard(&sender, number) { DONE } else { UNKNOWN });
+            out.push(if manager.arrive(job, &sender, number) { DONE } else { UNKNOWN });
         }
         _ => return None,
     }

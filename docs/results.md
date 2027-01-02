@@ -49,11 +49,13 @@ This is one kind of GPU. [How to run the tests](development.md#test-on-a-gpu) is
 
 ## Two processes
 
-[`pair.py`](../vllm_plugin/pair.py) and [`pair_memory.py`](../vllm_plugin/pair_memory.py) test [two vLLM processes that share the work](vllm.md#two-vllm-processes-that-share-the-work). The results were the same on a CPU and on two Tesla T4 (2026-12-31). Since then, the block manager remembers the used messages, and the tests with a new sender and with two answers came later. We ran this version only on a CPU:
+[`pair.py`](../vllm_plugin/pair.py) and [`pair_memory.py`](../vllm_plugin/pair_memory.py) test [two vLLM processes that share the work](vllm.md#two-vllm-processes-that-share-the-work). The results were the same on a CPU and on two Tesla T4 (2027-01-01):
 
 - All 24 answers of Ana and Ben were the same as with plain vLLM, and 7,872 tokens came from the sender.
-- A message for another user, for another text, or used a second time was not accepted. The receiver read the prompt again and gave the right answer.
-- 17 wrong messages all got the status 400.
+- A message for another user or for another text was not accepted. For a message that came a second time, the sender said no. Each time, the receiver read the prompt again and gave the right answer.
+- 19 wrong messages all got the status 400.
+- The sender's time ran out before the copy, its blocks went to Ben, and we switched off the receiver's own clock. With plain vLLM, Ana's answer then had words of Ben. With NoTattle the sender said no, and the receiver gave the right answer.
+- 12 messages went to two receivers at once. Each time, one of them got the yes, and the other one read the prompt itself. All answers were right.
 - The receiver used the messages of a new sender that took the place of a dead one.
 - Cancels, failed and slow transfers, and the death of one process gave no wrong answer, and all blocks became free again.
 - In 24 of 24 transfers between the GPUs, the receiver got exactly what the sender had. No block changed that a running step or transfer did not own.
@@ -67,11 +69,12 @@ A request can ask for several answers with `n`. In vLLM 0.36.0, each answer then
 | First answers that begin with the right code | 8 of 8 | 8 of 8 |
 | Second answers that begin with the right code | 2 of 8 | 8 of 8 |
 | Second answers with Ana's door code | 2 of 8 | 0 of 8 |
-| Blocks that the sender gave away before they were read | 8 times | 0 times |
+| Copies of blocks that the sender gave away before | 8 | 8 |
+| Of these, used by the receiver | 8 | 0 |
 
 We chose the setting so that the error shows: a cache of 60 blocks, a receiver that writes one answer at a time, and a door code in the last block of the text, which vLLM uses again first. In an earlier try, in which the two reads came close together, plain vLLM gave the right code in all 10 requests with two answers, although its sender also gave blocks away too early. So these numbers do not say how often it happens in a normal setup.
 
-With NoTattle, one of the two answers uses the message, and the other one reads the prompt again. To ask the manager about a message takes about 0.03 ms, also if it knows 1,024 senders.
+With NoTattle, both answers copy the blocks too. The sender says yes to one of them and no to the other one, which throws its copy away and reads the prompt again.
 
 ### A mistake of the backend
 
@@ -153,43 +156,64 @@ Keep async scheduling on. In an earlier test, NoTattle with `--no-async-scheduli
 
 ## Speed with two GPUs
 
-Two processes, one on each of two Tesla T4, with NIXL in both columns. Each number is the median of three runs.
+Two processes, one on each of two Tesla T4, with NIXL in both columns. Each number is the median of three runs (2027-01-01).
 
 Tokens per second:
 
 | Requests at once, cache | Model | vLLM with this split | NoTattle | Difference |
 |---|---|---|---|---|
-| 1, empty | 1.7B | 42 | 42 | +1.1% |
-| 1, filled | 1.7B | 49 | 49 | -0.2% |
-| 16, empty | 1.7B | 155 | 183 | +18.1% |
-| 16, filled | 1.7B | 233 | 232 | -0.4% |
-| 64, empty | 1.7B | 202 | 272 | +34.5% |
-| 64, filled | 1.7B | 312 | 313 | +0.4% |
-| 1, empty | 135M | 178 | 178 | -0.0% |
-| 1, filled | 135M | 201 | 191 | -4.9% |
-| 16, empty | 135M | 1,061 | 1,186 | +11.7% |
-| 16, filled | 135M | 1,584 | 1,493 | -5.8% |
-| 64, empty | 135M | 1,696 | 1,921 | +13.3% |
-| 64, filled | 135M | 2,198 | 2,053 | -6.6% |
+| 1, empty | 1.7B | 41 | 42 | +0.9% |
+| 1, filled | 1.7B | 49 | 49 | +0.5% |
+| 16, empty | 1.7B | 158 | 182 | +15.5% |
+| 16, filled | 1.7B | 234 | 232 | -0.8% |
+| 64, empty | 1.7B | 197 | 272 | +38.0% |
+| 64, filled | 1.7B | 315 | 316 | +0.2% |
+| 1, empty | 135M | 173 | 166 | -4.5% |
+| 1, filled | 135M | 193 | 175 | -9.6% |
+| 16, empty | 135M | 1,045 | 1,181 | +13.0% |
+| 16, filled | 135M | 1,591 | 1,494 | -6.1% |
+| 64, empty | 135M | 1,720 | 1,925 | +11.9% |
+| 64, filled | 135M | 2,184 | 2,022 | -7.4% |
 
 Median time to the first token, with the time that the sender needs:
 
 | Requests at once, cache | Model | vLLM with this split | NoTattle | Difference |
 |---|---|---|---|---|
-| 1, empty | 1.7B | 586 ms | 565 ms | -3.7% |
-| 1, filled | 1.7B | 101 ms | 111 ms | +9.4% |
-| 16, empty | 1.7B | 5,600 ms | 3,254 ms | -41.9% |
-| 16, filled | 1.7B | 716 ms | 773 ms | +7.9% |
-| 64, empty | 1.7B | 19,244 ms | 7,964 ms | -58.6% |
-| 64, filled | 1.7B | 1,972 ms | 2,004 ms | +1.6% |
-| 1, empty | 135M | 147 ms | 144 ms | -2.0% |
-| 1, filled | 135M | 70 ms | 81 ms | +15.4% |
-| 16, empty | 135M | 904 ms | 643 ms | -28.9% |
-| 16, filled | 135M | 229 ms | 325 ms | +41.6% |
-| 64, empty | 135M | 1,813 ms | 1,210 ms | -33.3% |
-| 64, filled | 135M | 536 ms | 813 ms | +51.6% |
+| 1, empty | 1.7B | 582 ms | 598 ms | +2.8% |
+| 1, filled | 1.7B | 110 ms | 120 ms | +9.4% |
+| 16, empty | 1.7B | 5,612 ms | 3,355 ms | -40.2% |
+| 16, filled | 1.7B | 752 ms | 798 ms | +6.1% |
+| 64, empty | 1.7B | 19,208 ms | 8,066 ms | -58.0% |
+| 64, filled | 1.7B | 1,896 ms | 2,018 ms | +6.4% |
+| 1, empty | 135M | 148 ms | 152 ms | +2.1% |
+| 1, filled | 135M | 78 ms | 89 ms | +14.3% |
+| 16, empty | 135M | 968 ms | 694 ms | -28.3% |
+| 16, filled | 135M | 284 ms | 313 ms | +10.5% |
+| 64, empty | 135M | 1,827 ms | 1,151 ms | -37.0% |
+| 64, filled | 135M | 635 ms | 932 ms | +46.9% |
 
-Our target was a loss of at most 5% in tokens per second. The larger model meets it in every row. The small model misses it in two rows, with 16 and with 64 requests and a filled cache. The loss is before the first token, where the adapter asks the manager several questions about each new request. A larger model needs more time for each step, so there it counts less.
+Our target was a loss of at most 5% in tokens per second. The larger model meets it in every row. The small model misses it in the three rows with a filled cache. The loss is before the first token, where the adapter asks the manager several questions about each new request. A larger model needs more time for each step, so there it counts less.
+
+After each copy, the receiver [asks the sender](proofs.md#the-main-promise) whether it still held the blocks. On a CPU, this question took 0.25 ms (the median of 254 questions, at most 5.96 ms), and the first token came 0.2% to 0.6% later than without it.
+
+On the two GPUs, we compared the version just before the question with the first one that has it, in turns (2027-01-01). The difference includes every code change between the two. Each number is the median time to the first token, of 6 turns with the larger model and 16 with the small one:
+
+| Requests at once, cache | Model | Without the question | With it | Difference |
+|---|---|---|---|---|
+| 1, empty | 1.7B | 591 ms | 583 ms | -1.3% |
+| 1, filled | 1.7B | 115 ms | 119 ms | +3.4% |
+| 16, empty | 1.7B | 3,415 ms | 3,400 ms | -0.4% |
+| 16, filled | 1.7B | 808 ms | 770 ms | -4.7% |
+| 64, empty | 1.7B | 8,250 ms | 8,203 ms | -0.6% |
+| 64, filled | 1.7B | 2,033 ms | 2,063 ms | +1.5% |
+| 1, empty | 135M | 141 ms | 148 ms | +5.2% |
+| 1, filled | 135M | 80 ms | 84 ms | +4.5% |
+| 16, empty | 135M | 675 ms | 692 ms | +2.4% |
+| 16, filled | 135M | 326 ms | 313 ms | -3.9% |
+| 64, empty | 135M | 1,141 ms | 1,130 ms | -0.9% |
+| 64, filled | 135M | 800 ms | 856 ms | +7.0% |
+
+Our limit for this cost was 5%. The larger model meets it in every row. The small model misses it in two rows, and we accepted that for the stronger promise. The runs vary a lot, so small differences can be chance. In a shorter run before, with 4 turns, the small model also missed the limit in two rows: +10.9% with 16 requests and a filled cache, and +5.4% with 64 requests and an empty cache.
 
 ## Speed on a CPU
 

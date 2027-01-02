@@ -4,6 +4,8 @@
 
 - `slow`: the receiver notices the end of a transfer only after this many seconds.
 - `fail`: each transfer counts as failed.
+- `hold`: the receiver starts to read the sender's memory only after this order is gone.
+- `no clock`: the receiver does not compare the clocks, so it never notices that the sender's time ran out.
 - `mute`: the receiver sends no signs of life, so the sender does not keep the blocks longer.
 """
 
@@ -42,6 +44,18 @@ def _mute_heartbeats(self, metadata):
         _heartbeats(self, metadata)
 
 
+def _held_read(self, name, meta):
+    while _orders().get("hold"):
+        time.sleep(0.1)
+    _read(self, name, meta)
+
+
+def _no_clock(self, meta):
+    return not _orders().get("no clock") and _expired(self, meta)
+
+
+_read, _expired = Worker._read_blocks_for_req, Worker._is_remote_read_expired
+Worker._read_blocks_for_req, Worker._is_remote_read_expired = _held_read, _no_clock
 Worker._pop_done_transfers, Worker._send_heartbeats = _slow_poll, _mute_heartbeats
 
 if __name__ == "__main__":

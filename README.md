@@ -7,7 +7,7 @@
 NoTattle is a plugin that keeps the users of a [vLLM](https://github.com/vllm-project/vllm) server private from each other. Its block manager, proved in [Rattle](https://github.com/anthropics/rattle), decides which request may reuse which saved context. The proof shows that it never hands one user's private context to another, whatever happens in between.
 
 - **Proved for every input.** If a change breaks a rule, the program does not build.
-- **Tried with 26 planted bugs.** The compiler refused all 26.
+- **Tried with 28 planted bugs.** The compiler refused all 28.
 - **One argument for `vllm serve`.** No extra server or user list.
 - **Almost free.** The throughput was within 1% of plain vLLM on [one Tesla T4](docs/results.md#speed-on-a-gpu).
 
@@ -24,7 +24,7 @@ vLLM's own protection is `cache_salt`, a label for each user. But [several parts
 | vLLM 0.36.0 | 9358 | **4071**, Ana's code |
 | vLLM with NoTattle | 9358 | **9358** |
 
-vLLM frees Ben's saved context after the first answer read it. Ana's text lands there, and the second answer reads it. NoTattle never uses a transfer twice, and that is proved. [Our test](vllm_plugin/demo.py) has a small cache and a slow second answer. Ben got Ana's code in 2 of 8 tries.
+vLLM frees Ben's saved context after the first answer read it. Ana's text lands there, and the second answer reads it. NoTattle uses only what the sender still held after the copy, and that is proved. [Our test](vllm_plugin/demo.py) has a small cache and a slow second answer. Ben got Ana's code in 2 of 8 tries.
 
 ## Quick start
 
@@ -52,7 +52,7 @@ In Rattle, a language like Rust, functions state promises, and the compiler dema
 
 | Promise | In plain words |
 |---|---|
-| [Only allowed context](docs/proofs.md#the-main-promise) | While the model works on a request, it can read only saved context of that request's user, or the operator's public text. This holds for every input and any order of events, also after cancels, failures, late messages and transfers |
+| [Only allowed context](docs/proofs.md#the-main-promise) | While the model works on a request, it can read only saved context of that request's user, or the operator's public text. This holds for every input and any order of events, also after cancels, failures and late messages, and for context that came from another vLLM process |
 
 It holds if vLLM does [what we trust it for](docs/proofs.md#what-the-main-promise-trusts-vllm-for).
 

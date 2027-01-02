@@ -1,0 +1,41 @@
+--- a/blocks/proofs/Lib.antt
++++ b/blocks/proofs/Lib.antt
+@@ -10,7 +10,7 @@
+ 
+ from Prim.Native.Nat use suc, zero
+ from Rattle.blocks.crate.needs use
+-    impl-Manager-arrive-returns-clause-happens-goal, impl-Manager-confirm-invariant_of-self-goal,
++    impl-Manager-arrive-returns-clause-happens-goal,
+     impl-Manager-confirm-returns-then-not-sends-clause-late-goal, shared-each-preserved-goal,
+     impl-Manager-clear-returns-clause-happens-goal,
+     impl-Manager-finish-returns-clause-happens-goal, read-answer-each-init-goal, read-answer-each-preserved-goal,
+@@ -1147,19 +1147,6 @@
+     subst (λ (letter : Option Letter). (it : Finishes known.args.ticket true letter old known.args.self.new) × (it.3.letter ≡ letter))
+       name (did, its_message)
+ 
+-pub impl-Manager-confirm-invariant_of-self {𝓁} : impl-Manager-confirm-invariant_of-self-goal {𝓁}
+-impl-Manager-confirm-invariant_of-self known =
+-    let old = known.args.self.old in
+-    let was = known.ranges.self-invariant in
+-    let ok2 = left_ok old.size old.blocks old.requests old.jobs known.borrow-remove.new old.next known.in-Some.field-0 was.ok
+-      known.remove.ensures.rest in
+-    record {
+-      sized = was.sized; ok = ok2;
+-      same_user = same_user_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
+-      one_writer = one_writer_holds old.size old.blocks old.requests known.borrow-remove.new old.next ok2;
+-      only_operator = was.only_operator;
+-    }
+-
+ -- ---- Messages from bytes
+ 
+ -- Each message calls at most one function that changes the manager, and that function says which event happened.
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -739,7 +739,6 @@
+         if !self.jobs[at].sends {
+             return false;
+         }
+-        self.jobs.remove(at);
+         true
+     }
+ 

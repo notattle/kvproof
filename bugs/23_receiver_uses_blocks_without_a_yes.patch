@@ -1,0 +1,18 @@
+--- a/blocks/src/lib.rt
++++ b/blocks/src/lib.rt
+@@ -873,7 +873,14 @@
+             → (self.new ≡ self.old) × ((i : ℕ) (job : _) → get_elem? self.old.jobs i ≡ Some job → job.ticket ≢ ticket)
+         }
+     {
+-        self.finish(ticket, well, &None)
++        let letter = match self.job(ticket) {
++            Some(at) => match &self.jobs[at].letter {
++                Some(it) => Some(Letter { sender: it.sender.to_vec(), number: it.number }),
++                None => None,
++            },
++            None => None,
++        };
++        self.finish(ticket, well, &letter)
+     }
+ 
+     /// Ends a transfer after its sender said yes for this message. The blocks that it completed count as filled.

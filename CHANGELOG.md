@@ -5,7 +5,11 @@ Each version of the package works with exactly one version of vLLM.
 ## Not released yet
 
 - One main promise now covers every sequence of events: work reads only context of its own user or of the operator's public text. The block manager keeps it for every input, and this is proved. Before, each rule was proved for one call at a time.
-- A transfer between two vLLM processes starts only with a message that the receiver's manager accepted for the same request. Before, the part in Python made sure of that, without a proof.
+- The main promise also covers context that came from another vLLM process. After each copy, the receiver asks the sender whether it still holds the blocks, and uses them only after a yes. The sender says yes at most once, so no message gives two good transfers at any number of receivers. Before, a receiver could use blocks that the sender gave away during the copy if the two clocks were wrong, or if two receivers got the same message.
+- Both vLLM processes need this version. They ask over the port that vLLM already uses for its first contact, so you open no new port.
+- Both processes need the same size of blocks.
+- A transfer between two vLLM processes starts only if the message is for the user and the tokens of the request, and this is proved. Before, the part in Python made sure of that.
+- The receiver no longer remembers which messages it used. If a message comes a second time, the receiver copies the blocks again, the sender says no, and the request reads its prompt.
 
 ## 0.1.3
 

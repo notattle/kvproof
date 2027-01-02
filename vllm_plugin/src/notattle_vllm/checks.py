@@ -10,7 +10,9 @@ from notattle_vllm.public import public_text
 
 
 # What this package adds to the message from the sender of saved context to its receiver.
-USER, TOKENS, SENDER, NUMBER = "notattle_user", "notattle_tokens", "notattle_sender", "notattle_number"
+USER, TOKENS = "notattle_user", "notattle_tokens"
+PUBLIC, SIZE = "notattle_public", "notattle_block_size"
+SENDER, NUMBER = "notattle_sender", "notattle_number"
 
 
 def _other_connector(transfer, parallel) -> bool:
@@ -71,9 +73,11 @@ def message_problem(message) -> str | None:
         return "kv_transfer_params is no object"
     if not isinstance(message.get(USER), str) or not isinstance(message.get(TOKENS), list):
         return f"kv_transfer_params has no {USER} or no {TOKENS}. The sender has to use NoTattle too"
-    # The manager remembers each message that was used by these two.
+    # The receiver asks this sender about this transfer.
     if not isinstance(message.get(SENDER), str) or not _number(message.get(NUMBER), 2**64) or not message[NUMBER]:
         return f"kv_transfer_params has no {SENDER} or no {NUMBER}. The sender has to use the same NoTattle too"
+    if not _number(message.get(PUBLIC), 2**32) or not _number(message.get(SIZE), 2**32):
+        return f"kv_transfer_params has no {PUBLIC} or no {SIZE}. The sender has to use the same NoTattle too"
     tokens, groups = message[TOKENS], message.get("remote_block_ids")
     if not tokens or not all(_number(token, 2**32) for token in tokens) or message.get("remote_num_tokens") != len(tokens):
         return f"{TOKENS} is not the text of this transfer"

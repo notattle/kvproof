@@ -1,83 +1,193 @@
 mod Once where
 
-from Prim.Native.Nat use suc, zero
-from Rattle.blocks.specs use Knows, Limited, StillUsed, Used
-from Rattle.blocks.types use once-Sender as Sender
-from Rattle.blocks.crate.proofs.Lemmas use pushed_at
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, at_set, at_set_other, at_set_same, same_or_not
-from RattleGenerated.Prelude use
-    List, Some, [], inl, inr, length, refl, ℕ, ⊤, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-from native.List use get_elem?, length-append, length-set, set
+from Rattle.blocks.specs use
+    Content, Does, Event, OnlyOnce, Reachable, Unique, World, adds, answer, arrives, ask, asked_for,
+    begins, call, clears, confirms, copied_to, copy, effect, ends, first, grows, put, receives, sends, starts, stops, with_yes,
+    write, written
+from Rattle.blocks.types use Job, Letter, Manager
+from Rattle.blocks.crate.proofs.Copies use false_true
+from Rattle.blocks.crate.proofs.Lemmas use left_at
+from Rattle.blocks.crate.proofs.Reads use put_other, put_same
+from Rattle.blocks.crate.proofs.System use
+    After, All, Runs, always, each, each2, nothing_after, not_none, same_some, some_of, stepped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from RattleGenerated.Prelude use List, Option, Some, inl, inr, refl, true, ℕ, ◌*◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
 
--- ---- One sender
+-- ---- No message gives two good transfers
 
-pub knows_pushed : (one new : Sender) (number : ℕ) → new.floor ≡ one.floor → new.numbers ≡ one.numbers ++ [ number ]
-    → Knows number new × ((other : ℕ) → Knows other one → Knows other new)
-knows_pushed one new number floor is =
-    (inr (length one.numbers, ap (λ all. get_elem? all (length one.numbers)) is ∙ at_end one.numbers number),
-      λ other. elim [
-        | inl low ↦ inl (omega (low, floor))
-        | inr (k, at) ↦
-          inr (k, ap (λ all. get_elem? all k) is ∙ at_front one.numbers [ number ] k (at_bound one.numbers k at) ∙ at)
-      ])
+-- This transfer got the yes for this message.
+abbrev Yes : World → (work : ℕ) → Letter → Type 0
+Yes w work letter = (w.confirmed work ≡ true) × (w.asked work ≡ Some letter)
 
--- The number at place `k` goes, and the floor is at least as high as it.
-pub knows_replaced : (one new : Sender) (number k low : ℕ) → get_elem? one.numbers k ≡ Some low
-    → one.floor ≤ new.floor → low ≤ new.floor → new.numbers ≡ set one.numbers k number
-    → Knows number new × ((other : ℕ) → Knows other one → Knows other new)
-knows_replaced one new number k low here rises above is =
-    (inr (k, ap (λ all. get_elem? all k) is ∙ at_set_same one.numbers k number (at_bound one.numbers k here)),
-      λ other. elim [
-        | inl under ↦ inl (omega (under, rises))
-        | inr (k2, at) ↦ elim (same_or_not k2 k) [
-          | inl same ↦
-            let low_ : other ≡ low = (let there = ap (get_elem? one.numbers) (sym same) ∙ at in grind_qf only (there, here)) in
-            inl (omega (low_, above))
-          | inr apart ↦ inr (k2, ap (λ all. get_elem? all k2) is ∙ at_set_other one.numbers k k2 number apart ∙ at)
-        ]
-      ])
+-- The sender gave something away under this number, and that transfer is over there. So it never says yes again.
+abbrev Over : (ℕ → Manager) → (ℕ → World) → (s number : ℕ) → Type 0
+Over sides worlds s number =
+    (content : Content) × ((worlds s).sent number ≡ Some content) × (Runs (sides s).jobs number → ⊥)
 
--- ---- All senders
+record Spent (names : ℕ → List ℕ) (sides : ℕ → Manager) (worlds : ℕ → World) : Type 0 where
+  pub over : (p work s : ℕ) (letter : Letter) → Yes (worlds p) work letter → names s ≡ letter.sender
+      → Over sides worlds s letter.number
+  pub once : (p q work work2 : ℕ) (letter : Letter) → Yes (worlds p) work letter → Yes (worlds q) work2 letter
+      → (p ≡ q) × (work ≡ work2)
 
-pub used_set : (senders : List Sender) (i : ℕ) (one new : Sender) (number : ℕ) → get_elem? senders i ≡ Some one
-    → new.name ≡ one.name → Knows number new → ((other : ℕ) → Knows other one → Knows other new)
-    → Used one.name number (set senders i new) × StillUsed senders (set senders i new)
-used_set senders i one new number here name knows kept =
-    let there = at_set_same senders i new (at_bound senders i here) in
-    ((i, new, there, name, knows),
-      λ name2 number2 (j, it, at, called, known_).
-        elim (same_or_not j i) [
-          | inl same ↦
-            let is : it ≡ one = (let at2 = ap (get_elem? senders) (sym same) ∙ at in grind_qf only (at2, here)) in
-            (i, new, there, name ∙ ap (λ (x : Sender). x.name) (sym is) ∙ called, kept number2 (subst (Knows number2) is known_))
-          | inr apart ↦ (j, it, at_set_other senders i j new apart ∙ at, called, known_)
+-- There is no new yes, and no transfer at a sender starts again.
+spent_still : (names : ℕ → List ℕ) (sides sides2 : ℕ → Manager) (worlds worlds2 : ℕ → World) → Spent names sides worlds
+    → ((p work : ℕ) (letter : Letter) → Yes (worlds2 p) work letter → Yes (worlds p) work letter)
+    → ((s n : ℕ) (content : Content) → (worlds s).sent n ≡ Some content
+      → ((worlds2 s).sent n ≡ Some content) × (Runs (sides2 s).jobs n → Runs (sides s).jobs n))
+    → Spent names sides2 worlds2
+spent_still names sides sides2 worlds worlds2 spent no_new still = record {
+  over = λ p work s letter yes_ name.
+    let (content, gave, never) = spent.over p work s letter (no_new p work letter yes_) name in
+    let kept = still s letter.number content gave in
+    (content, kept.0, λ runs. never (kept.1 runs));
+  once = λ p q work work2 letter one other.
+    spent.once p q work work2 letter (no_new p work letter one) (no_new q work2 letter other);
+}
+
+-- No event at a manager is a question or a yes.
+same_asks : (event : Event) (w : World) → ((effect event w).asked ≡ w.asked) × ((effect event w).confirmed ≡ w.confirmed)
+same_asks (starts _ _ _ _) _ = (refl, refl)
+same_asks (grows _ _) _ = (refl, refl)
+same_asks (adds _ _) _ = (refl, refl)
+same_asks (begins _ _ _) _ = (refl, refl)
+same_asks (sends _ _ _ _ _ _) _ = (refl, refl)
+same_asks (confirms _) _ = (refl, refl)
+same_asks (receives _ _ _ _ _ _ _ _) _ = (refl, refl)
+same_asks (ends _ _) _ = (refl, refl)
+same_asks (arrives _ _ _ _) _ = (refl, refl)
+same_asks (stops _) _ = (refl, refl)
+same_asks clears _ = (refl, refl)
+
+-- The memory of one manager changes, but not its questions, its yeses and what it gave away.
+spent_world : (names : ℕ → List ℕ) (sides : ℕ → Manager) (worlds : ℕ → World) (p : ℕ) (w2 : World)
+    → Spent names sides worlds → ((work : ℕ) (letter : Letter) → Yes w2 work letter → Yes (worlds p) work letter)
+    → w2.sent ≡ (worlds p).sent → Spent names sides (put p w2 worlds)
+spent_world names sides worlds p w2 spent no_new sent_ =
+    let same : (q : ℕ) → (put p w2 worlds q).sent ≡ (worlds q).sent =
+      each (λ q w. w.sent ≡ (worlds q).sent) p w2 worlds sent_ (λ _ _. refl) in
+    spent_still names sides sides worlds (put p w2 worlds) spent
+      (each (λ q w. (work : ℕ) (letter : Letter) → Yes w work letter → Yes (worlds q) work letter) p w2 worlds no_new
+        (λ _ _ _ _ yes_. yes_))
+      (λ s n content gave. (ap (λ (f : ℕ → Option Content). f n) (same s) ∙ gave, λ runs. runs))
+
+-- A sender said yes, and that ended its transfer.
+spent_answer : (texts names : ℕ → List ℕ) (sides : ℕ → Manager) (worlds : ℕ → World) → Unique names → (r s work : ℕ)
+    (letter : Letter) (new : Manager) → All texts names sides worlds → Spent names sides worlds
+    → (worlds r).asked work ≡ Some letter → names s ≡ letter.sender → Does (confirms letter.number) (sides s) new
+    → Spent names (put s new sides) (put r (with_yes work (worlds r)) worlds)
+spent_answer texts names sides worlds unique r s work letter new (local, _) spent asked_ name
+    (_, _, _, _, i, job, here, ticket, sends_, jobs) =
+    let w = worlds r in
+    let worlds2 = put r (with_yes work w) worlds in
+    let sides2 = put s new sides in
+    let number = letter.number in
+    let same : (q : ℕ) → (worlds2 q).sent ≡ (worlds q).sent =
+      each (λ q it. it.sent ≡ (worlds q).sent) r (with_yes work w) worlds refl (λ _ _. refl) in
+    let was : (j : ℕ) (it : Job) → get_elem? new.jobs j ≡ Some it → (j2 : ℕ) × (get_elem? (sides s).jobs j2 ≡ Some it) × (j2 ≢ i) =
+      λ j it at.
+        let old = left_at (sides s).jobs i j (ap (λ all. get_elem? all j) (sym jobs) ∙ at) in
+        (old.0, old.1, λ is. elim old.2 [ | inl x ↦ omega (x.0, x.1, is) | inr x ↦ omega (x.0, x.1, is) ]) in
+    let back : (q n : ℕ) → Runs (sides2 q).jobs n → Runs (sides q).jobs n =
+      each (λ q m. (n : ℕ) → Runs m.jobs n → Runs (sides q).jobs n) s new sides
+        (λ n (j, it, at, mine, gives_). let old = was j it at in (old.0, it, old.1, mine, gives_)) (λ _ _ _ runs. runs) in
+    let now_over : Over sides2 worlds2 s number =
+      let gift = (local s).more.gives i job here sends_ in
+      (gift.0, ap (λ (f : ℕ → Option Content). f number) (same s) ∙ ap (worlds s).sent (sym ticket) ∙ gift.1,
+        λ runs.
+          let (j, it, at, mine, _) = subst (λ (m : Manager). Runs m.jobs number) (put_same s new sides) runs in
+          let old = was j it at in
+          old.2 ((local s).valid.0.one_job old.0 i it job old.1 here (mine ∙ sym ticket))) in
+    let which : (p t : ℕ) (one : Letter) → Yes (worlds2 p) t one
+        → Yes (worlds p) t one ⊎ ((p ≡ r) × (t ≡ work) × (letter ≡ one)) =
+      each (λ p it. (t : ℕ) (one : Letter) → Yes it t one → Yes (worlds p) t one ⊎ ((p ≡ r) × (t ≡ work) × (letter ≡ one)))
+        r (with_yes work w) worlds
+        (λ t one (said, asks_). elim (same_or_not t work) [
+          | inl is ↦ inr (refl, is, same_some (sym asked_ ∙ ap w.asked (sym is) ∙ asks_))
+          | inr differs ↦ inl (sym (put_other work t true w.confirmed differs) ∙ said, asks_)
         ])
+        (λ _ _ _ _ yes_. inl yes_) in
+    -- An older yes for the same message means that the transfer was over, but it ran until now.
+    let never : (p t : ℕ) (one : Letter) → letter ≡ one → Yes (worlds p) t one → ⊥ = λ p t one is yes_.
+      (spent.over p t s one yes_ (name ∙ ap (λ (it : Letter). it.sender) is)).2
+        (subst (λ (it : Letter). Runs (sides s).jobs it.number) is (i, job, here, ticket, sends_)) in
+    record {
+      over = λ p t s2 one yes_ name2. elim (which p t one yes_) [
+        | inl old ↦
+          let (content, gave, never_) = spent.over p t s2 one old name2 in
+          (content, ap (λ (f : ℕ → Option Content). f one.number) (same s2) ∙ gave, λ runs. never_ (back s2 one.number runs))
+        | inr (_, _, is) ↦
+          let s_ : s ≡ s2 = unique s s2 (name ∙ ap (λ (it : Letter). it.sender) is ∙ sym name2) in
+          subst (λ n. Over sides2 worlds2 n one.number) s_
+            (subst (λ (it : Letter). Over sides2 worlds2 s it.number) is now_over)
+      ];
+      once = λ p q t t2 one yes_ yes2. elim (which p t one yes_) [
+        | inl old ↦ elim (which q t2 one yes2) [
+          | inl old2 ↦ spent.once p q t t2 one old old2
+          | inr (_, _, is) ↦ absurd (never p t one is old)
+          ]
+        | inr (p_, t_, is) ↦ elim (which q t2 one yes2) [
+          | inl old2 ↦ absurd (never q t2 one is old2)
+          | inr (q_, t2_, _) ↦ (p_ ∙ sym q_, t_ ∙ sym t2_)
+          ]
+      ];
+    }
 
-pub used_pushed : (senders : List Sender) (new : Sender) (number : ℕ) → Knows number new
-    → Used new.name number (senders ++ [ new ]) × StillUsed senders (senders ++ [ new ])
-used_pushed senders new number knows =
-    ((length senders, new, at_end senders new, refl, knows),
-      λ name2 number2 (j, it, at, called, known_).
-        (j, it, at_front senders [ new ] j (at_bound senders j at) ∙ at, called, known_))
-
-pub limited_set : (senders : List Sender) (i : ℕ) (one new : Sender) → get_elem? senders i ≡ Some one → Limited senders
-    → new.name ≡ one.name → (length one.numbers ≤ 1024 → length new.numbers ≤ 1024) → Limited (set senders i new)
-limited_set senders i one new here old name few =
-    (subst (λ n. n ≤ 1024) (sym (length-set senders i new)) old.0,
-      λ j it at. elim (at_set senders i j new at) [
+always_spent : (names : ℕ → List ℕ) → Unique names → (sides : ℕ → Manager) (worlds : ℕ → World)
+    → Reachable names sides worlds → Spent names sides worlds
+always_spent names unique sides worlds (first _ _ start_) =
+    let none_ : (p work : ℕ) (letter : Letter) → Yes (worlds p) work letter → ⊥ = λ p work letter yes_.
+      let (_, (_, _, _, _, confirmed_, _, _), _) = start_ p in false_true (confirmed_ work) yes_.0 in
+    record {
+      over = λ p work s letter yes_. absurd (none_ p work letter yes_);
+      once = λ p q work work2 letter yes_. absurd (none_ p work letter yes_);
+    }
+always_spent names unique _ _ (call sides worlds p new event so_far happened trusted valid) =
+    let (texts, all) = always names unique sides worlds so_far in
+    let spent = always_spent names unique sides worlds so_far in
+    let w2 = effect event (worlds p) in
+    let asks_ = same_asks event (worlds p) in
+    let after : (q : ℕ) → After names worlds (sides q) (put p new sides q) (worlds q) (put p w2 worlds q) =
+      each2 (λ q m w. After names worlds (sides q) m (worlds q) w) p new w2 sides worlds
+        (stepped texts names sides worlds p new event all happened trusted valid).1
+        (λ q _. nothing_after names worlds (sides q) (worlds q)) in
+    spent_still names sides (put p new sides) worlds (put p w2 worlds) spent
+      (each (λ q w. (work : ℕ) (letter : Letter) → Yes w work letter → Yes (worlds q) work letter) p w2 worlds
+        (λ work letter (said, asked_).
+          (ap (λ f. f work) (sym asks_.1) ∙ said, ap (λ (f : ℕ → Option Letter). f work) (sym asks_.0) ∙ asked_))
+        (λ _ _ _ _ yes_. yes_))
+      (λ s n content gave. ((after s).sent_ n content gave, (after s).runs_ n content gave))
+always_spent names unique _ _ (write sides worlds p i job k b place so_far _) =
+    spent_world names sides worlds p (written (sides p).size job k b place (worlds p))
+      (always_spent names unique sides worlds so_far) (λ _ _ yes_. yes_) refl
+always_spent names unique _ _ (copy sides worlds r s i job k b c place so_far _) =
+    spent_world names sides worlds r (copied_to job b place ((worlds s).cells c place) (worlds r))
+      (always_spent names unique sides worlds so_far) (λ _ _ yes_. yes_) refl
+always_spent names unique _ _ (ask sides worlds r i job letter so_far (here, brings, _)) =
+    let (_, (local, _)) = always names unique sides worlds so_far in
+    let w = worlds r in
+    let asks_ = (local r).asks in
+    -- It can ask again after a yes, but its message is still the same.
+    spent_world names sides worlds r (asked_for job.ticket letter w) (always_spent names unique sides worlds so_far)
+      (λ t one (said, asked_). (said, elim (same_or_not t job.ticket) [
         | inl is ↦
-          let was = old.1 i one here in
-          subst (λ (x : Sender). (length x.name ≤ 64) × (length x.numbers ≤ 1024)) (sym is.1)
-            (subst (λ all. length all ≤ 64) (sym name) was.0, few was.1)
-        | inr is ↦ old.1 j it is.1
-      ])
+          let before = some_of (w.asked t) (asks_.first_asked t said) in
+          before.1 ∙ sym (asks_.its_letter i job before.0 here (ap w.asked (sym is) ∙ before.1)) ∙ brings
+          ∙ sym (ap (put job.ticket (Some letter) w.asked) is ∙ put_same job.ticket (Some letter) w.asked) ∙ asked_
+        | inr differs ↦ sym (put_other job.ticket t (Some letter) w.asked differs) ∙ asked_
+      ])) refl
+always_spent names unique _ _ (answer sides worlds r s work letter new so_far asked_ name did valid) =
+    let (texts, all) = always names unique sides worlds so_far in
+    spent_answer texts names sides worlds unique r s work letter new all (always_spent names unique sides worlds so_far)
+      asked_ name did
 
-pub limited_pushed : (senders : List Sender) (new : Sender) → Limited senders → length senders < 1024
-    → length new.name ≤ 64 → length new.numbers ≤ 1024 → Limited (senders ++ [ new ])
-limited_pushed senders new old room short few =
-    ((let long = length-append senders [ new ] in omega),
-      λ j it at. elim (pushed_at senders new j at) [
-        | inl is ↦ subst (λ (x : Sender). (length x.name ≤ 64) × (length x.numbers ≤ 1024)) (sym is.1) (short, few)
-        | inr before ↦ old.1 j it before
-      ])
+-- No message gives two transfers that count as good, at any number of receivers.
+pub only_once : (names : ℕ → List ℕ) → Unique names → (sides : ℕ → Manager) (worlds : ℕ → World)
+    → Reachable names sides worlds → OnlyOnce worlds
+only_once names unique sides worlds reach p q work work2 letter good good2 =
+    let (_, (local, _)) = always names unique sides worlds reach in
+    let one = (local p).asks.good_asked work letter good in
+    let other = (local q).asks.good_asked work2 letter good2 in
+    (always_spent names unique sides worlds reach).once p q work work2 letter (one.1, one.0) (other.1, other.0)

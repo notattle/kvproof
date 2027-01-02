@@ -36,6 +36,10 @@ pub struct Task {
     pub ticket: u64,
     pub person: u64,
     pub places: Vec<usize>,
+    /// Whether another manager gets these places.
+    pub sends: bool,
+    /// The sender and the number of the message whose context a transfer brings.
+    pub letter: Option<(Vec<u8>, u64)>,
 }
 
 pub struct Slow {
@@ -46,17 +50,6 @@ pub struct Slow {
     pub persons: Vec<Person>,
     pub tasks: Vec<Task>,
     pub tickets: u64,
-    /// Each message that was used: its sender and its number.
-    pub used: Vec<(Vec<u8>, u64)>,
-    /// The messages that got a yes, and that no transfer took yet.
-    pub waiting: Vec<Letter>,
-}
-
-pub struct Letter {
-    pub sender: Vec<u8>,
-    pub number: u64,
-    pub user: Vec<u8>,
-    pub text: Vec<u32>,
 }
 
 #[partial]
@@ -76,7 +69,7 @@ impl Slow {
         for _ in 0..count {
             places.push(Place { holders: Vec::new(), text: None, reader: Some(Vec::new()) });
         }
-        Slow { size, public: public.to_vec(), places, persons: Vec::new(), tasks: Vec::new(), tickets: 0, used: Vec::new(), waiting: Vec::new() }
+        Slow { size, public: public.to_vec(), places, persons: Vec::new(), tasks: Vec::new(), tickets: 0 }
     }
 
     #[partial]
@@ -230,7 +223,7 @@ impl Slow {
         for &place in &places {
             self.places[place].holders.push(ticket);
         }
-        self.tasks.push(Task { ticket, person: self.persons[person].ticket, places });
+        self.tasks.push(Task { ticket, person: self.persons[person].ticket, places, sends: false, letter: None });
         Some(ticket)
     }
 
@@ -249,7 +242,7 @@ impl Slow {
     /// The work that only reads, and whose text the first `count` tokens are: `None` is no.
     #[partial]
     #[unconfined]
-    pub fn send(&mut self, person: usize, count: usize) -> Option<(u64, Vec<u8>, Vec<u32>)> {
+    pub fn send(&mut self, person: usize, count: usize) -> Option<(u64, Vec<u8>, Vec<u32>, usize)> {
         if self.persons[person].spoiled || count > self.written(person) {
             return None;
         }
@@ -258,66 +251,79 @@ impl Slow {
         for &place in &places {
             self.places[place].holders.push(ticket);
         }
-        self.tasks.push(Task { ticket, person: self.persons[person].ticket, places });
-        Some((ticket, self.persons[person].user.to_vec(), self.persons[person].text[..count].to_vec()))
+        let mut public = 0;
+        while public < places.len() && self.places[places[public]].reader.is_none() {
+            public += 1;
+        }
+        self.tasks.push(Task { ticket, person: self.persons[person].ticket, places, sends: true, letter: None });
+        Some((ticket, self.persons[person].user.to_vec(), self.persons[person].text[..count].to_vec(), public))
     }
 
-    /// Whether a message may be used, which the sender made for this user and this text.
+    /// The sender's answer to a receiver that copied the places.
     #[partial]
     #[unconfined]
-    pub fn accept(&mut self, same: bool, user: &[u8], text: &[u32], sender: &[u8], number: u64) -> bool {
-        for (name, used) in &self.used {
-            if name.as_slice() == sender && *used == number {
-                return false;
-            }
-        }
-        if same {
-            self.used.push((sender.to_vec(), number));
-            self.waiting.push(Letter { sender: sender.to_vec(), number, user: user.to_vec(), text: text.to_vec() });
-        }
-        same
-    }
-
-    #[partial]
-    #[unconfined]
-    fn letter(&self, sender: &[u8], number: u64) -> Option<usize> {
-        for at in 0..self.waiting.len() {
-            if self.waiting[at].number == number && self.waiting[at].sender.as_slice() == sender {
-                return Some(at);
-            }
-        }
-        None
-    }
-
-    /// Whether this message waited.
-    #[partial]
-    #[unconfined]
-    pub fn discard(&mut self, sender: &[u8], number: u64) -> bool {
-        match self.letter(sender, number) {
-            None => false,
-            Some(at) => {
-                self.waiting.remove(at);
+    pub fn confirm(&mut self, number: u64) -> bool {
+        match self.task(number) {
+            Some(at) if self.tasks[at].sends => {
+                self.finish(at, true);
                 true
             }
+            _ => false,
         }
+    }
+
+    /// How many whole blocks of this text are the operator's.
+    #[partial]
+    #[unconfined]
+    pub fn public_blocks(&self, text: &[u32]) -> usize {
+        let mut count = 0;
+        while (count + 1) * self.size <= text.len() && self.public.starts_with(&text[..(count + 1) * self.size]) {
+            count += 1;
+        }
+        count
     }
 
     /// Whether a transfer may start with this message: `None` is no.
     #[partial]
     #[unconfined]
-    pub fn receive(&mut self, person: usize, to: usize, sender: &[u8], number: u64) -> Option<u64> {
-        let at = self.letter(sender, number)?;
-        if self.waiting[at].user != self.persons[person].user || self.waiting[at].text != self.persons[person].text {
+    pub fn receive(
+        &mut self, person: usize, to: usize, user: &[u8], text: &[u32], public: usize, sender: &[u8], number: u64,
+    ) -> Option<u64> {
+        // A request can get more text later, and its public blocks stay those of the start.
+        let shared = self.persons[person].public / self.size;
+        if user != self.persons[person].user.as_slice() || text != self.persons[person].text.as_slice() || shared > public {
             return None;
         }
         let work = self.begin(person, to)?;
-        self.waiting.remove(at);
+        let last = self.tasks.len() - 1;
+        self.tasks[last].letter = Some((sender.to_vec(), number));
         Some(work)
     }
 
     #[partial]
     #[unconfined]
     pub fn end(&mut self, task: usize, well: bool) {
+        let step = self.tasks[task].letter.is_none();
+        self.finish(task, well && step);
+    }
+
+    /// A transfer went well, and its sender said yes for this message.
+    #[partial]
+    #[unconfined]
+    pub fn arrive(&mut self, task: usize, sender: &[u8], number: u64) -> bool {
+        let same = match &self.tasks[task].letter {
+            None => false,
+            Some((name, own)) => name.as_slice() == sender && *own == number,
+        };
+        if same {
+            self.finish(task, true);
+        }
+        same
+    }
+
+    #[partial]
+    #[unconfined]
+    fn finish(&mut self, task: usize, well: bool) {
         let task = self.tasks.remove(task);
         for &place in &task.places {
             self.places[place].holders.retain(|&holder| holder != task.ticket);
