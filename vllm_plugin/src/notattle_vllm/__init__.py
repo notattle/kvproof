@@ -8,7 +8,7 @@ vLLM calls `load` in each of its processes, before it does anything else.
 import importlib.metadata
 import logging
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 VLLM = "0.36.0"
 SCHEDULER = "notattle_vllm.NoTattleScheduler"
 
